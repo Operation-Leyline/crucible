@@ -368,8 +368,8 @@ pub(crate) fn guide(service: &Service, options: &ClientOptions) -> Guide {
     // A Cargo SDK is released by Git tag unless it is published to a
     // registry (docs/sdk-releases.md): a Git-released one is depended on at
     // its tag, and a private one without a channel names no source at all.
-    let source = match &options.metadata.git {
-        Some(git) => {
+    let source = match (&options.metadata.git, &options.metadata.registry) {
+        (Some(git), _) => {
             // Cargo reads a private repository with the caller's own Git
             // credentials, which it does not use by default.
             if options.metadata.private {
@@ -387,9 +387,8 @@ pub(crate) fn guide(service: &Service, options: &ClientOptions) -> Guide {
                 literal(&git.tag)
             ))
         }
-        None if let Some(crucible_codegen_common::Registry::Cargo(registry)) =
-            &options.metadata.registry
-            && registry != "crates-io" =>
+        (None, Some(crucible_codegen_common::Registry::Cargo(registry)))
+            if registry != "crates-io" =>
         {
             Some(format!(
                 "{{ version = {}, registry = {} }}",
@@ -397,7 +396,7 @@ pub(crate) fn guide(service: &Service, options: &ClientOptions) -> Guide {
                 literal(registry)
             ))
         }
-        None if guide.published() => {
+        (None, _) if guide.published() => {
             guide.install = vec![
                 match &version {
                     Some(version) => format!("cargo add {package}@{version}"),
@@ -407,7 +406,7 @@ pub(crate) fn guide(service: &Service, options: &ClientOptions) -> Guide {
             ];
             Some(literal(version.as_deref().unwrap_or("*")))
         }
-        None => {
+        (None, _) => {
             guide.install_note = Some(guide.release_note(&package));
             None
         }
