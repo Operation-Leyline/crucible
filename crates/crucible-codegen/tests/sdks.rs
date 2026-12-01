@@ -1470,6 +1470,14 @@ out = "out/python"
 private = false
 channel = { pypi = "https://upload.pypi.org/legacy/" }
 
+[sdk.python-test]
+language = "python"
+package = "weather-test"
+module_name = "weather_test"
+out = "out/python-test"
+private = false
+channel = { pypi = "https://test.pypi.org/legacy/" }
+
 [sdk.python-private]
 language = "python"
 package = "weather-private"
@@ -1506,12 +1514,20 @@ channel = { pypi = "https://packages.example/legacy/" }
         let versions = sdks::Versions::from([
             ("python".into(), "1.2.3".into()),
             ("python-private".into(), "1.2.3".into()),
+            ("python-test".into(), "1.2.3".into()),
         ]);
         let output = sdks::file_at(&file, &service, Audience::External, &versions).unwrap();
         let doc: serde_json::Value = serde_json::from_str(&output.contents).unwrap();
         assert_eq!(
             doc["sdks"]["python"]["guide"]["install"]["commands"],
             serde_json::json!(["pip install weather-client==1.2.3"])
+        );
+        assert_eq!(
+            doc["sdks"]["python-test"]["guide"]["install"]["commands"],
+            serde_json::json!([
+                "pip install 'httpx>=0.28,<1'",
+                "pip install --no-deps --index-url https://test.pypi.org/simple/ weather-test==1.2.3"
+            ])
         );
         let private = &doc["sdks"]["python-private"]["guide"]["install"];
         assert_eq!(private["commands"], serde_json::json!([]));

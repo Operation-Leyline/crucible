@@ -17,6 +17,8 @@ pub const OWNERSHIP_FILE: &str = ".crucible";
 pub const SCHEMA_VERSION: u32 = 2;
 /// The content digest format. A change to any of its rules is a new label.
 pub const CONTENT_LABEL: &str = "crucible-content-1";
+/// Python also excludes provenance copied inside the importable module.
+pub const PYTHON_CONTENT_LABEL: &str = "crucible-content-2";
 
 /// The reviewed log of generator and runtime changes that move SDKs.
 pub const CHANGE_LOG: &str = include_str!("../sdk-changes.toml");
@@ -103,6 +105,7 @@ pub fn records<'a>(
     audience: Audience,
     package: &Package<'_>,
     stamp: &Stamp,
+    generator_revision: Option<String>,
     files: impl IntoIterator<Item = (&'a str, &'a [u8], bool)>,
 ) -> Result<[(&'static str, String); 2], String> {
     let schema = serde_json::to_string(&crate::schema(service, str::to_owned))
@@ -112,7 +115,7 @@ pub fn records<'a>(
         schema_version: SCHEMA_VERSION,
         generator: "crucible",
         generator_version: env!("CARGO_PKG_VERSION"),
-        generator_revision: full.then(crucible_revision::recorded_revision).flatten(),
+        generator_revision: if full { generator_revision } else { None },
         generator_changes: change_counter(),
         language: package.language,
         package: package.name,
@@ -125,7 +128,7 @@ pub fn records<'a>(
         service_version: &service.version,
         schema_sha256: hex(&Sha256::digest(schema.as_bytes())),
         config_sha256: stamp.config_sha256.as_deref(),
-        content_digest: content_digest(files)?,
+        content_digest: package_content_digest(package.language, files)?,
         source: stamp.source.as_ref().filter(|_| full),
     };
     let mut text = serde_json::to_string_pretty(&record).expect("provenance serializes");
@@ -147,17 +150,39 @@ pub fn records<'a>(
 pub fn content_digest<'a>(
     files: impl IntoIterator<Item = (&'a str, &'a [u8], bool)>,
 ) -> Result<String, String> {
-    let mut records: Vec<(&str, &[u8], bool)> = files
+    digest(CONTENT_LABEL, files)
+}
+
+/// The generated files of a package using the digest format for its language.
+pub fn package_content_digest<'a>(
+    language: &str,
+    files: impl IntoIterator<Item = (&'a str, &'a [u8], bool)>,
+) -> Result<String, String> {
+    if language != "python" {
+        return content_digest(files);
+    }
+    let files = files.into_iter().filter(|(path, _, _)| {
+        !path
+            .strip_prefix("src/")
+            .and_then(|path| path.split_once('/'))
+            .is_some_and(|(module, name)| {
+                !module.is_empty()
+                    && module
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                    && matches!(name, PROVENANCE_FILE | MODEL_FILE)
+            })
+    });
+    digest(PYTHON_CONTENT_LABEL, files)
+}
+
+fn digest<'a>(
+    label: &str,
+    files: impl IntoIterator<Item = (&'a str, &'a [u8], bool)>,
+) -> Result<String, String> {
+    let mut records: Vec<_> = files
         .into_iter()
-        .filter(|(path, _, _)| {
-            if matches!(*path, PROVENANCE_FILE | MODEL_FILE | OWNERSHIP_FILE) {
-                return false;
-            }
-            !path
-                .strip_prefix("src/")
-                .and_then(|path| path.split_once('/'))
-                .is_some_and(|(_, name)| matches!(name, PROVENANCE_FILE | MODEL_FILE))
-        })
+        .filter(|(path, _, _)| !matches!(*path, PROVENANCE_FILE | MODEL_FILE | OWNERSHIP_FILE))
         .collect();
     for (path, _, _) in &records {
         if path.is_empty()
@@ -177,7 +202,7 @@ pub fn content_digest<'a>(
         return Err(format!("{} appears twice", pair[0].0));
     }
     let mut hasher = Sha256::new();
-    hasher.update(CONTENT_LABEL.as_bytes());
+    hasher.update(label.as_bytes());
     for (path, content, executable) in records {
         hasher.update((path.len() as u64).to_be_bytes());
         hasher.update(path.as_bytes());
@@ -185,12 +210,35 @@ pub fn content_digest<'a>(
         hasher.update(content);
         hasher.update([u8::from(executable)]);
     }
-    Ok(format!(
-        "{CONTENT_LABEL}:sha256:{}",
-        hex(&hasher.finalize())
-    ))
+    Ok(format!("{label}:sha256:{}", hex(&hasher.finalize())))
 }
 
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{content_digest, package_content_digest};
+
+    #[test]
+    fn only_the_python_format_excludes_module_records() {
+        let code = ("src/weather_client/client.py", &b"client"[..], false);
+        let provenance = ("src/weather_client/crucible.json", &b"metadata"[..], false);
+        let model = (
+            "src/weather_client/crucible-model.json",
+            &b"snapshot"[..],
+            false,
+        );
+        assert_ne!(
+            content_digest([code]).unwrap(),
+            content_digest([code, provenance, model]).unwrap(),
+        );
+        let python = package_content_digest("python", [code]).unwrap();
+        assert!(python.starts_with("crucible-content-2:sha256:"));
+        assert_eq!(
+            python,
+            package_content_digest("python", [code, provenance, model]).unwrap(),
+        );
+    }
 }

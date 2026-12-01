@@ -144,6 +144,11 @@ impl PackageMetadata {
                 ));
             }
         }
+        if let Some(Registry::Pypi(url)) = &self.registry
+            && let Some(problem) = url_problem(url).or_else(|| pypi_url_problem(url))
+        {
+            problems.push(format!("the PyPI registry {problem}"));
+        }
         if self.private && self.registry.as_ref().is_some_and(Registry::is_public) {
             problems.push("a private package never names a public registry".into());
         }
@@ -323,19 +328,37 @@ pub fn is_public_npm_channel(url: &str, access: Option<&str>, package: &str) -> 
     }
 }
 
-/// Whether the URL names PyPI or TestPyPI.
+/// Whether the URL names PyPI or TestPyPI. An unreadable URL counts as public.
 pub fn is_public_pypi_registry(url: &str) -> bool {
+    canonical_host(url).is_none_or(|host| {
+        matches!(
+            host.as_str(),
+            "pypi.org" | "upload.pypi.org" | "test.pypi.org"
+        ) || is_legacy_pypi_host(&host)
+    })
+}
+
+fn is_legacy_pypi_host(host: &str) -> bool {
     matches!(
-        canonical_host(url).as_deref(),
-        Some(
-            "pypi.org"
-                | "upload.pypi.org"
-                | "test.pypi.org"
-                | "pypi.python.org"
-                | "testpypi.python.org"
-                | "upload.pypi.io"
-        )
+        host,
+        "pypi.python.org" | "testpypi.python.org" | "upload.pypi.io"
     )
+}
+
+/// Additional restrictions on a PyPI upload URL, beyond [`url_problem`].
+pub fn pypi_url_problem(value: &str) -> Option<String> {
+    if let Ok(url) = url::Url::parse(value)
+        && (url.scheme() != "https" || url.query().is_some() || url.fragment().is_some())
+    {
+        return Some("requires an HTTPS URL without a query or fragment".into());
+    }
+    if canonical_host(value)
+        .as_deref()
+        .is_some_and(is_legacy_pypi_host)
+    {
+        return Some("names a retired PyPI host. Use upload.pypi.org or test.pypi.org".into());
+    }
+    None
 }
 
 /// Whether `url` is the public npm registry, however it is spelled. A URL

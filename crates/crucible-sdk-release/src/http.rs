@@ -149,11 +149,29 @@ impl<T: HttpTransport + ?Sized> HttpTransport for &T {
     fn get(&self, request: &HttpRequest<'_>) -> Result<HttpResponse, String> {
         (**self).get(request)
     }
+
+    fn exchange(
+        &self,
+        url: &Url,
+        bearer: Option<&str>,
+        json: Option<&str>,
+    ) -> Result<Vec<u8>, String> {
+        (**self).exchange(url, bearer, json)
+    }
 }
 
 impl<T: HttpTransport + ?Sized> HttpTransport for std::rc::Rc<T> {
     fn get(&self, request: &HttpRequest<'_>) -> Result<HttpResponse, String> {
         (**self).get(request)
+    }
+
+    fn exchange(
+        &self,
+        url: &Url,
+        bearer: Option<&str>,
+        json: Option<&str>,
+    ) -> Result<Vec<u8>, String> {
+        (**self).exchange(url, bearer, json)
     }
 }
 
@@ -195,6 +213,9 @@ impl HttpTransport for UreqTransport {
         bearer: Option<&str>,
         json: Option<&str>,
     ) -> Result<Vec<u8>, String> {
+        if json.is_some() && bearer.is_some() {
+            return Err("OIDC JSON exchanges cannot carry bearer authorization".into());
+        }
         let response = if let Some(json) = json {
             self.agent
                 .post(url.as_str())

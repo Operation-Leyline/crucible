@@ -218,9 +218,14 @@ fn stamped(mut files: Vec<File>) -> Vec<File> {
     let provenance = take("crucible.json");
     let record: serde_json::Value = serde_json::from_str(&provenance.contents).unwrap();
     assert_eq!(record["schemaVersion"], 2);
-    assert_eq!(
-        record["contentDigest"],
-        crucible_codegen::provenance::files_digest(&files).unwrap()
-    );
+    let digest = if record["language"] == "python" {
+        crucible_codegen::provenance::sdk_files_digest(
+            crucible_codegen::sdk::Language::Python,
+            &files,
+        )
+    } else {
+        crucible_codegen::provenance::files_digest(&files)
+    };
+    assert_eq!(record["contentDigest"], digest.unwrap());
     files
 }

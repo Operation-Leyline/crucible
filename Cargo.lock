@@ -734,7 +734,6 @@ dependencies = [
  "base64 0.22.1",
  "crucible-ir",
  "crucible-lang",
- "crucible-revision",
  "crucible-wire",
  "pulldown-cmark",
  "regex",
@@ -872,6 +871,7 @@ dependencies = [
  "crucible-codegen-common",
  "crucible-ir",
  "crucible-lang",
+ "crucible-revision",
  "serde_json",
 ]
 

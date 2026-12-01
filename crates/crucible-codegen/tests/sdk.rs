@@ -1361,12 +1361,12 @@ fn pypi_channels_require_https_and_keep_private_sdks_off_public_pypi() {
     }
     assert_error(
         &errors(&config("http://packages.example/legacy/", "")),
-        "sdk.python.channel",
+        "sdk.python.channel.pypi",
         "HTTPS",
     );
     assert_error(
         &errors(&config("https://packages.example/legacy/?token=value", "")),
-        "sdk.python.channel",
+        "sdk.python.channel.pypi",
         "without a query",
     );
     assert!(

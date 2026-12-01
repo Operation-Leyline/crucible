@@ -15,7 +15,6 @@ rust-version.workspace = true
 
 [dependencies]
 crucible-ir.workspace = true
-crucible-revision.workspace = true
 sha2 = "0.10"
 toml = "0.8"
 serde_json = { workspace = true, features = ["preserve_order"] }

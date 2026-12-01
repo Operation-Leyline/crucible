@@ -102,6 +102,7 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
             provenance: options.metadata.provenance,
             ..Stamp::default()
         },
+        crucible_revision::recorded_revision(),
         files
             .iter()
             .map(|file| (file.path.as_str(), file.contents.as_bytes(), false)),
@@ -704,10 +705,12 @@ pub(crate) fn python_doc(service: &Service, out: &mut String, indent: &str, docs
     ));
 }
 
+const HTTPX_REQUIREMENT: &str = "httpx>=0.28,<1";
+
 fn manifest(options: &Options) -> String {
     let metadata = &options.metadata;
     let mut out = format!(
-        "[build-system]\nrequires = [\"setuptools>=77.0.3\"]\nbuild-backend = \"setuptools.build_meta\"\n\n[project]\nname = {}\nversion = {}\nreadme = \"README.md\"\nrequires-python = \">=3.11\"\ndependencies = [\"httpx>=0.28,<1\"]\n",
+        "[build-system]\nrequires = [\"setuptools>=77.0.3\"]\nbuild-backend = \"setuptools.build_meta\"\n\n[project]\nname = {}\nversion = {}\nreadme = \"README.md\"\nrequires-python = \">=3.11\"\ndependencies = [\"{HTTPX_REQUIREMENT}\"]\n",
         literal(&options.package_name),
         literal(&options.package_version),
     );

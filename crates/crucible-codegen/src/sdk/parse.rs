@@ -960,18 +960,15 @@ fn channel(
         if language.is_some_and(|language| language != Language::Python) {
             context.error(at, "a PyPI channel publishes Python SDKs");
         }
-        if let Some(problem) = crucible_codegen_common::metadata::url_problem(&url) {
-            context.error(at, problem);
-            return None;
+        let problems = [
+            crucible_codegen_common::metadata::url_problem(&url),
+            crucible_codegen_common::metadata::pypi_url_problem(&url),
+        ];
+        for problem in problems.into_iter().flatten() {
+            context.error(&format!("{at}.pypi"), problem);
+            valid = false;
         }
-        if !url.starts_with("https://") || url.contains(['?', '#']) {
-            context.error(
-                at,
-                "a PyPI channel requires an HTTPS URL without a query or fragment",
-            );
-            return None;
-        }
-        return Some(Channel::Pypi { url });
+        return valid.then_some(Channel::Pypi { url });
     }
     if *kind == "npm" {
         if let Some(language) = language

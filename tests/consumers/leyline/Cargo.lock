@@ -392,7 +392,6 @@ version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "crucible-ir",
- "crucible-revision",
  "crucible-wire",
  "pulldown-cmark",
  "regex",

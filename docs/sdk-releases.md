@@ -228,8 +228,10 @@ label `crucible-content-1` followed by one record per generated file
 except `crucible.json`, `crucible-model.json` and `.crucible`, sorted by
 path bytes: the path's length as 8 bytes big-endian, the path (UTF-8,
 relative, `/`-separated), the content's length the same way, the content,
-and one byte, 1 for an executable file and 0 otherwise. The other
-languages use schema-1 provenance. The release artifact's root
+and one byte, 1 for an executable file and 0 otherwise. Python uses
+`crucible-content-2` as its label and also excludes the copies of
+`crucible.json` and `crucible-model.json` in `src/<module>/`. Languages
+without schema 2 continue to use schema-1 provenance. The release artifact's root
 `crucible.json` records `generatorChanges` for every language.
 
 ## Release declared SDKs: `crucible sdk plan|build|verify|publish`

@@ -124,7 +124,7 @@ impl Guide {
                 code_span(url)
             ),
             (None, Some(Registry::Pypi(url))) => format!(
-                "{package} is distributed through the configured Python package index ({}).",
+                "{package} is distributed through the configured Python package index ({}). Use that index to install this package. Installing the same name from public PyPI can fetch a different package.",
                 code_span(url)
             ),
             (None, Some(Registry::Git)) => format!(

@@ -285,7 +285,11 @@ fn python_package_copies_schema_2_records_into_its_installable_module() {
     assert_eq!(record(&full)["source"]["commit"], "a".repeat(40));
     assert_eq!(
         record(&full)["contentDigest"],
-        crucible_codegen::provenance::files_digest(&full).unwrap()
+        crucible_codegen::provenance::sdk_files_digest(
+            crucible_codegen::sdk::Language::Python,
+            &full
+        )
+        .unwrap()
     );
     let minimal = client
         .emit_with_provenance(

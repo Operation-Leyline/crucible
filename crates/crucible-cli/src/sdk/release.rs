@@ -9,7 +9,9 @@ use std::process::Command;
 
 use clap::Args;
 use crucible_codegen::File;
-use crucible_codegen::provenance::{self, Source, Stamp, files_digest, generator_changes};
+use crucible_codegen::provenance::{
+    self, Source, Stamp, files_digest, generator_changes, sdk_files_digest,
+};
 use crucible_codegen::sdk::{self, Channel, Docs, Language, Sdk, SdkFile};
 use crucible_codegen::sdks::Versions;
 use crucible_ir::ir::Service;
@@ -246,13 +248,10 @@ fn plan_one(
     // version digest the same as that release.
     let current = match read.last() {
         Some(last) => Some(
-            files_digest(&emit(
-                file,
-                sdk,
-                full,
-                Some(&last.version.to_string()),
-                None,
-            )?)
+            sdk_files_digest(
+                sdk.language,
+                &emit(file, sdk, full, Some(&last.version.to_string()), None)?,
+            )
             .map_err(|error| format!("sdk.{name}: {error}"))?,
         ),
         None => None,
@@ -930,8 +929,10 @@ fn package(
     let mut files = emit(file, sdk, full, plan.version.as_deref(), Some(source))?;
     provenance::record_release_changes(&mut files)
         .map_err(|error| format!("sdk.{}: {error}", sdk.name))?;
-    plan.content_digest =
-        Some(files_digest(&files).map_err(|error| format!("sdk.{}: {error}", sdk.name))?);
+    plan.content_digest = Some(
+        sdk_files_digest(sdk.language, &files)
+            .map_err(|error| format!("sdk.{}: {error}", sdk.name))?,
+    );
     if plan.package.is_none() {
         // The name the generator chose, for commits and messages.
         plan.package = cargo_package_name(&files);
@@ -1181,6 +1182,12 @@ fn run_tests(file: &SdkFile, sdk: &Sdk, plan: &SdkPlan, out: &Path) -> Result<()
         .find(|file| file.path.ends_with(".tar.gz"))
         .map(|file| file.locate(out).map_err(|error| error.to_string()))
         .transpose()?;
+    if sdist.is_none() && sdk.test.iter().flatten().any(|arg| arg.contains("{sdist}")) {
+        return Err(format!(
+            "sdk.{}: test uses {{sdist}}, but this build has no source distribution",
+            sdk.name
+        ));
+    }
     let package = out.join(&sdk.name).join("package");
     for command in &sdk.test {
         let argv: Vec<String> = command
@@ -1189,10 +1196,11 @@ fn run_tests(file: &SdkFile, sdk: &Sdk, plan: &SdkPlan, out: &Path) -> Result<()
                 let arg = arg
                     .replace("{artifact}", &artifact.to_string_lossy())
                     .replace("{package}", &package.to_string_lossy());
-                sdist.as_ref().map_or_else(
-                    || arg.clone(),
-                    |path| arg.replace("{sdist}", &path.to_string_lossy()),
-                )
+                if let Some(path) = &sdist {
+                    arg.replace("{sdist}", &path.to_string_lossy())
+                } else {
+                    arg
+                }
             })
             .collect();
         let Some((name, args)) = argv.split_first() else {

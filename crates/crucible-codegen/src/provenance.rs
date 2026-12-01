@@ -201,7 +201,14 @@ pub(crate) fn stamp(
     let files_to_digest = files
         .iter()
         .map(|file| (file.path.as_str(), file.contents.as_bytes(), false));
-    let records = records(service, audience, package, stamp, files_to_digest)?;
+    let records = records(
+        service,
+        audience,
+        package,
+        stamp,
+        crucible_revision::recorded_revision(),
+        files_to_digest,
+    )?;
     files.extend(records.map(|(path, contents)| File {
         path: path.into(),
         contents,
@@ -212,6 +219,16 @@ pub(crate) fn stamp(
 /// The content digest of generated files, which are never executable.
 pub fn files_digest(files: &[File]) -> Result<String, String> {
     content_digest(
+        files
+            .iter()
+            .map(|file| (file.path.as_str(), file.contents.as_bytes(), false)),
+    )
+}
+
+/// The generated files' digest using the SDK language's provenance format.
+pub fn sdk_files_digest(language: Language, files: &[File]) -> Result<String, String> {
+    crucible_codegen_common::provenance::package_content_digest(
+        language.name(),
         files
             .iter()
             .map(|file| (file.path.as_str(), file.contents.as_bytes(), false)),

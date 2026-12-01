@@ -170,8 +170,7 @@ those setters.
 
 The common keys live in one `PackageMetadata` in
 `crucible-codegen-common`, which every client generator already depends
-on; each language's `Options` gains it as a `metadata` field *(built for
-Rust and TypeScript, with the builders' common setters)*.
+on. Rust, TypeScript and Python use it to set native manifest fields.
 
 There is no general escape hatch for native manifests. Crucible owns the
 generated manifest, and a hatch could override the version, the
@@ -201,8 +200,9 @@ whatever `private` says.
 |---|---|---|---|---|---|---|
 | Rust | `Cargo.toml` `description`, `repository`, `homepage`, `documentation` | `license` / `license-file` | `authors` | `readme`; crate docs are `#![doc = include_str!("../README.md")]` | `keywords` | `publish = false` (git channel), `publish = ["<registry>"]` |
 | TypeScript | `package.json` `description`, `repository`, `homepage` | `license` | `author`, `contributors` | `README.md` in `files` | `keywords` | `publishConfig.registry`, `.access`; `"private": true` when unpublishable |
+| Python | `[project]` `description`, `urls` | PEP 639 `license`, `license-files` | `authors` | `readme` | `keywords` | classifier `Private :: Do Not Upload` |
 
-The other twelve languages are mapped in the [appendix](#appendix-the-other-ecosystems).
+The remaining languages are mapped in the [appendix](#appendix-the-other-ecosystems).
 
 ## 2. What never goes in a generated package
 
@@ -340,8 +340,9 @@ the current line should move npm's `latest`. Its `serviceVersion` is its
 release in every release it makes, so the "`version` changed" signal
 never fires on it, and its releases are classified by the other signals:
 an excepted break that reaches the release's projection is a major of
-that line, found by the model check above *(built)*. Rust, TypeScript and Python packages carry `crucible-model.json`. A line
-in another language has no snapshot to compare: its next release is
+that line, found by the model check above *(built)*. Rust, TypeScript and
+Python packages carry `crucible-model.json`. A line in another language
+has no snapshot to compare: its next release is
 never planned on its own, but needs `--bump <name>=patch|minor|major`
 *(built)*.
 
@@ -379,12 +380,13 @@ never planned on its own, but needs `--bump <name>=patch|minor|major`
 
 ## 4. Provenance
 
-Rust, TypeScript, Python and API reference packages carry `crucible.json` and
+Rust, TypeScript and API reference packages carry `crucible.json` and
 `crucible-model.json` at the package root. Other SDK release packages
 record the generator change counter in a schema-1 root `crucible.json`.
 Cargo includes the root provenance files, and npm's `files` lists both
-for TypeScript SDKs. Python also places both files inside the importable
-module and includes them in wheels and source distributions. A full schema-2
+for TypeScript SDKs. Python packages place both files inside the importable
+module in wheels and source distributions. The generated source tree also
+keeps both files at its root for Git channel readers. A full schema-2
 record looks like this.
 
 ```json
@@ -441,8 +443,10 @@ record looks like this.
 when a built archive holds something else: npm's holds `dist/`, not
 `src/`. The format is versioned:
 
-- the label `crucible-content-1`, then one record per file, sorted by path
-  bytes;
+- the label `crucible-content-1` or `crucible-content-2`, then one record
+  per file, sorted by path bytes. The Python format uses
+  `crucible-content-2` and also excludes
+  `src/<module>/crucible.json` and `src/<module>/crucible-model.json`;
 - each record is the path's length as 8 bytes big-endian, then the path
   (UTF-8, relative, `/`-separated, no `.` or `..` segments), then the
   content's length the same way, then the content, then one byte that is
@@ -786,7 +790,7 @@ pointing here.
 4. **Later:** Maven, NuGet, pub.dev, RubyGems, CRAN, C and C++ archives;
    `--prerelease rc` (`-rc.N`, `rcN` for Python, never a baseline, npm's
    `next` dist-tag); `--version <name>=<x.y.z> --reason`; `build` and
-   `publish` command arrays for other channels; `provenance = "minimal"`;
+   `publish` command arrays for other channels;
    per-release SDK lines; OIDC trusted publishing (npmjs.com,
    crates.io; `id-token: write`).
 
@@ -830,7 +834,6 @@ pointing here.
 
 | Ecosystem | description / URLs | license | authors | readme | keywords | private, channel |
 |---|---|---|---|---|---|---|
-| Python | `[project]` `description`, `urls` | PEP 639 `license`, `license-files` | `authors` | `readme` | `keywords` | classifier `Private :: Do Not Upload` |
 | Go | none (module) | `LICENSE` | none | `README.md` | none | git channel only |
 | Java, Kotlin | POM `name`, `description`, `url`, `scm` | `licenses` | `developers` | `README.md` | none | `publishing.repositories` |
 | C# | `Description`, `RepositoryUrl`, `PackageProjectUrl` | `PackageLicenseExpression` / `PackageLicenseFile` | `Authors` | `PackageReadmeFile` | `PackageTags` | `IsPackable=false` when unpublishable |

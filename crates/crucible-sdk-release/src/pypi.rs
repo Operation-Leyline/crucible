@@ -14,6 +14,7 @@ use url::Url;
 
 use crate::archive::{extract_tree_archive, read_tarball_matching, sha256_bytes, sha256_file};
 use crate::channel::{Channel, ChannelError, PublishOutcome, PublishRequest, Published};
+use crate::command::CommandLine;
 use crate::http::{self, Credential, HttpTransport, UreqTransport};
 use crate::provenance::{MODEL_FILE, PROVENANCE_FILE, Provenance};
 use crate::release::{LastRelease, ReleaseRef};
@@ -107,6 +108,11 @@ impl PypiChannel {
             channel: "PyPI".into(),
             reason: reason.into(),
         };
+        if let Some(problem) =
+            crucible_codegen_common::metadata::pypi_url_problem(&config.repository)
+        {
+            return Err(invalid(&problem));
+        }
         let upload = secure_url(&config.repository).ok_or_else(|| {
             invalid("the upload URL must use HTTPS and contain no credentials, query, or fragment")
         })?;
@@ -452,6 +458,26 @@ impl PypiChannel {
         self.oidc_field(&mint, None, Some(&identity), "token")
     }
 
+    fn upload_command(&self, files: &[PathBuf]) -> CommandLine {
+        CommandLine::new("python3")
+            .args([
+                "-m",
+                "twine",
+                "upload",
+                "--non-interactive",
+                "--disable-progress-bar",
+                "--repository-url",
+            ])
+            .arg(self.upload.as_str())
+            .arg("--config-file")
+            .arg(".pypirc")
+            .args(
+                files
+                    .iter()
+                    .filter_map(|file| file.file_name().and_then(|name| name.to_str())),
+            )
+    }
+
     fn oidc_field(
         &self,
         url: &Url,
@@ -460,10 +486,18 @@ impl PypiChannel {
         field: &str,
     ) -> Result<String, ChannelError> {
         let body = identity.map(|token| serde_json::json!({"token": token}).to_string());
-        self.http.exchange(url, bearer, body.as_deref())
-            .ok().and_then(|response| serde_json::from_slice::<serde_json::Value>(&response).ok())
+        let response = self
+            .http
+            .exchange(url, bearer, body.as_deref())
+            .map_err(|reason| {
+                self.publish_error(format!(
+                    "Trusted Publishing could not obtain {field}: {reason}"
+                ))
+            })?;
+        serde_json::from_slice::<serde_json::Value>(&response)
+            .ok()
             .and_then(|value| value[field].as_str().filter(|value| !value.is_empty()).map(str::to_owned))
-            .ok_or_else(|| self.publish_error(format!("Trusted Publishing could not obtain {field} (check the publisher and workflow permissions)")))
+            .ok_or_else(|| self.publish_error(format!("Trusted Publishing returned no {field} (check the publisher and workflow permissions)")))
     }
 }
 
@@ -549,14 +583,12 @@ impl Channel for PypiChannel {
     fn describe_publish(&self, request: &PublishRequest<'_>) -> Result<Vec<String>, ChannelError> {
         let (_temp, files) = self.bundle(request.version, request.artifact)?;
         let files = self.upload_files(request.version, files)?;
-        let names = files
-            .iter()
-            .filter_map(|file| file.file_name().and_then(|name| name.to_str()))
-            .collect::<Vec<_>>();
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let command = self.upload_command(&files);
         Ok(vec![format!(
-            "python3 -m twine upload --non-interactive --repository-url {} {} (from {})",
-            self.upload,
-            names.join(" "),
+            "{command} (from {}, with an empty .pypirc)",
             request.artifact.display()
         )])
     }
@@ -573,27 +605,34 @@ impl Channel for PypiChannel {
             Some(token) => (token_username(), token),
             None => ("__token__".into(), self.trusted_token()?),
         };
-        let config = tempfile::NamedTempFile::new()
+        std::fs::File::create_new(temp.path().join(".pypirc"))
             .map_err(|error| self.publish_error(error.to_string()))?;
-        let result = Command::new("python3")
-            .args([
-                "-m",
-                "twine",
-                "upload",
-                "--non-interactive",
-                "--repository-url",
-            ])
-            .arg(self.upload.as_str())
-            .arg("--config-file")
-            .arg(config.path())
-            .args(files.iter().filter_map(|file| file.file_name()))
+        let command = self.upload_command(&files);
+        let result = Command::new(&command.program)
+            .args(&command.args)
             .current_dir(temp.path())
-            .env("TWINE_USERNAME", username)
-            .env("TWINE_PASSWORD", token)
+            .env("NO_COLOR", "1")
+            .env("TWINE_USERNAME", &username)
+            .env("TWINE_PASSWORD", &token)
             .output()
             .map_err(|error| self.publish_error(format!("could not run Twine: {error}")))?;
         if !result.status.success() {
-            return Err(self.publish_error(format!("Twine exited with {}; check the upload URL, project permissions, and Twine installation", result.status)));
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            let basic =
+                base64::engine::general_purpose::STANDARD.encode(format!("{username}:{token}"));
+            let output = format!("{stdout}\n{stderr}")
+                .replace(&token, "<redacted>")
+                .replace(&basic, "<redacted>");
+            let detail: String = output
+                .trim()
+                .chars()
+                .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+                .take(4096)
+                .collect();
+            return Err(
+                self.publish_error(format!("Twine exited with {}:\n{detail}", result.status))
+            );
         }
         Ok(PublishOutcome {
             detail: format!("uploaded {} distribution(s)", files.len()),
@@ -751,7 +790,7 @@ mod tests {
         assert!(channel.read_release(&release).is_err());
     }
 
-    struct Warehouse;
+    struct Warehouse(Option<serde_json::Value>);
     impl HttpTransport for Warehouse {
         fn get(&self, request: &HttpRequest<'_>) -> Result<HttpResponse, String> {
             assert_eq!(
@@ -760,9 +799,12 @@ mod tests {
             );
             assert!(request.authorization.is_none());
             Ok(HttpResponse {
-                status: 404,
+                status: if self.0.is_some() { 200 } else { 404 },
                 location: None,
-                body: Vec::new(),
+                body: self
+                    .0
+                    .as_ref()
+                    .map_or_else(Vec::new, |body| serde_json::to_vec(body).unwrap()),
             })
         }
     }
@@ -774,10 +816,38 @@ mod tests {
                 repository: "https://upload.pypi.org/legacy/".into(),
                 package: "weather_sdk".into(),
             },
-            Box::new(Warehouse),
+            Box::new(Warehouse(None)),
             Some("upload-token"),
         )
         .unwrap();
         assert!(channel.latest().unwrap().is_none());
+    }
+
+    #[test]
+    fn warehouse_json_uses_release_digests_and_skips_yanked_files() {
+        let hash = "c".repeat(64);
+        let entry = |filename: &str, yanked| {
+            serde_json::json!({
+                "filename": filename,
+                "url": format!("https://files.example/{filename}"),
+                "digests": {"sha256": &hash},
+                "yanked": yanked,
+            })
+        };
+        let channel = PypiChannel::with_transport(
+            &PypiChannelConfig {
+                repository: "https://upload.pypi.org/legacy/".into(),
+                package: "weather_sdk".into(),
+            },
+            Box::new(Warehouse(Some(serde_json::json!({"releases": {
+                "1.2.3": [entry("weather_sdk-1.2.3-py3-none-any.whl", false)],
+                "1.2.4": [entry("weather_sdk-1.2.4.tar.gz", true)],
+            }})))),
+            Some("upload-token"),
+        )
+        .unwrap();
+        let latest = channel.latest().unwrap().unwrap();
+        assert_eq!(latest.version, Version::new(1, 2, 3));
+        assert_eq!(latest.artifact, format!("sha256:{hash}"));
     }
 }

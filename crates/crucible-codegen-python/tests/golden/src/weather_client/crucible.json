@@ -10,5 +10,5 @@
   "service": "example.weather#Weather",
   "serviceVersion": "2026-10-01",
   "schemaSha256": "6d506a25de4e9c3af9b17009affa51c3276c279f661dab02af48cd85ed34f4fb",
-  "contentDigest": "crucible-content-1:sha256:275cc98017d4cf5a31b63784579e7cf22849eb296c68f1e8431489477183e27c"
+  "contentDigest": "crucible-content-2:sha256:b29ef563e8ecc47906b72153ae0457bd57dd9cc6b1a214725ee142b84fc0abaa"
 }

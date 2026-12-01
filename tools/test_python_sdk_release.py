@@ -29,8 +29,8 @@ class Index(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def reply(self, status, body=b"", content_type="application/json"):
-        self.send_response(status)
+    def reply(self, status, body=b"", content_type="application/json", message=None):
+        self.send_response(status, message)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -89,7 +89,7 @@ class Index(http.server.BaseHTTPRequestHandler):
                     self.reply(409)
                     return
                 if self.server.allow_uploads == 0:
-                    self.reply(400)
+                    self.reply(400, message=f"Bad Request {MINTED_TOKEN}")
                     return
                 if self.server.allow_uploads is not None:
                     self.server.allow_uploads -= 1
@@ -253,8 +253,13 @@ with tarfile.open(sdist) as archive:
                     ACTIONS_ID_TOKEN_REQUEST_TOKEN="fake-actions-token")
     cli("publish", second, environment=oidc_env)
     assert server.mints == 0 and len(server.files) == 2
+    bad_oidc_env = dict(oidc_env, ACTIONS_ID_TOKEN_REQUEST_TOKEN="wrong-token")
+    denied = cli("publish", second, "--execute", environment=bad_oidc_env, succeeds=False)
+    assert "OIDC returned HTTP 403" in denied and "wrong-token" not in denied, denied
+    assert server.mints == 0 and len(server.files) == 2
     server.allow_uploads = 1
-    cli("publish", second, "--execute", environment=oidc_env, succeeds=False)
+    rejected = cli("publish", second, "--execute", environment=oidc_env, succeeds=False)
+    assert "400 Bad Request" in rejected and MINTED_TOKEN not in rejected, rejected
     assert len(server.files) == 3 and server.mints == 1
     server.allow_uploads = None
     cli("publish", second, "--execute", environment=oidc_env)
