@@ -70,11 +70,24 @@ test("a response timestamp decodes to the exact sub-millisecond instant the serv
   }
 });
 
-test("resending the same input replays instead of creating twice", async () => {
-  const input = { name: unique("bergen") };
+test("resending an explicit idempotency token replays the first call", async () => {
+  const input = { name: unique("bergen"), clientToken: crypto.randomUUID() };
   const first = await client.createCity(input);
   const second = await client.createCity(input);
   assert.equal(second.city.id, first.city.id);
+});
+
+test("reusing a tokenless input starts a new call without changing the input", async () => {
+  const name = unique("bergen");
+  const input = { name };
+  await client.createCity(input);
+  assert.deepEqual(input, { name });
+
+  const conflict = await client.createCity(input).catch(error => error);
+  assert.ok(conflict instanceof ConflictError);
+  assert.equal(conflict.$metadata.status, 409);
+  assert.match(conflict.message, /exists/);
+  assert.deepEqual(input, { name });
 });
 
 test("a modelled error arrives as its class", async () => {
