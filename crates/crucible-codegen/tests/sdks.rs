@@ -1425,8 +1425,15 @@ private = false
 channel = { git = "https://example.com/weather-public.git" }
 
 [sdk.ts]
-package = "@example/weather"
+package = "weather"
 out = "out/ts"
+private = false
+channel = { npm = "https://registry.npmjs.org" }
+
+[sdk.ts-scoped]
+language = "ts"
+package = "@example/weather"
+out = "out/ts-scoped"
 private = false
 channel = { npm = "https://registry.npmjs.org" }
 
@@ -1464,6 +1471,7 @@ private = false
         ("rust", false),
         ("rust-public", true),
         ("ts", true),
+        ("ts-scoped", false),
         ("ts-restricted", false),
         ("ts-hosted", false),
         ("ts-public", true),

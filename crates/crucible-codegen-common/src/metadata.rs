@@ -310,11 +310,11 @@ pub fn canonical_host(url: &str) -> Option<String> {
 }
 
 /// Whether an npm channel is configured for public installs.
-pub fn is_public_npm_channel(url: &str, access: Option<&str>) -> bool {
+pub fn is_public_npm_channel(url: &str, access: Option<&str>, package: &str) -> bool {
     match access {
         Some("public") => true,
         Some("restricted") => false,
-        _ => is_public_npm_registry(url),
+        _ => !package.starts_with('@') && is_public_npm_registry(url),
     }
 }
 

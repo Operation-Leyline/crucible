@@ -557,8 +557,9 @@ A failed test leaves the directory for inspection and writes no
 `crucible sdk describe` and the packaged API reference emit
 `crucible.sdks/1` with a boolean `public` per SDK. It is true for an
 external, non-private SDK on a Git channel or on an npm channel with
-public access. For npm, omitted access counts as public on
-`registry.npmjs.org`. For Git, set `private = true` when access to the
+public access. With access omitted, an unscoped package on
+`registry.npmjs.org` counts as public. Set `access = "public"` to
+declare a scoped npm package public. For Git, set `private = true` when access to the
 distribution repository is restricted. Crucible uses the configured flag
 without checking remote repository permissions. An SDK without a channel
 has `public: false`. The separate `released` field records whether the

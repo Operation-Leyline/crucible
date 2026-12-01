@@ -289,7 +289,11 @@ fn entry(
         && !sdk.metadata.private
         && match &sdk.channel {
             Some(Channel::Npm { url, access, .. }) => {
-                crucible_codegen_common::metadata::is_public_npm_channel(url, access.as_deref())
+                crucible_codegen_common::metadata::is_public_npm_channel(
+                    url,
+                    access.as_deref(),
+                    &surface.package.name,
+                )
             }
             Some(Channel::Git { .. }) => true,
             None => false,
