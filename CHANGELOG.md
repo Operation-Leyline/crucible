@@ -22,6 +22,14 @@ version's section when it is prepared.
 
 - Publishable Rust crate packages include the repository NOTICE.
 
+- TypeScript SDK calls generate an idempotency token per invocation without
+  changing the caller’s input. Retries reuse the same token and serialized
+  body. Supply a token explicitly to replay a request across calls.
+- TypeScript content digest middleware forwards a fresh request with the exact
+  bytes it hashed, avoiding request body cancellation in Node.
+- TypeScript SDK outputs and modeled errors read header-bound fields only
+  from their HTTP headers.
+
 - A number in place of a tagged enum keeps its member, map-entry or list-index
   path when the JSON is valid. Malformed bodies still have an empty path.
 

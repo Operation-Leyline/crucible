@@ -157,7 +157,7 @@ test("bodies carry body members only, with a digest and a filled idempotency tok
   const body = JSON.parse(sent[0].body!);
   assert.deepEqual(Object.keys(body).sort(), ["clientToken", "location", "name"]);
   assert.match(body.clientToken, /^[0-9a-f-]{36}$/);
-  assert.equal((input as { clientToken?: string }).clientToken, body.clientToken, "written back for replay");
+  assert.equal(Object.hasOwn(input, "clientToken"), false);
   assert.equal(sent[0].headers.get("x-expected-revision"), "3");
   assert.equal(sent[0].headers.get("content-type"), "application/json");
 
@@ -200,11 +200,42 @@ test("a frozen input gets a token on a copy", async () => {
   assert.ok(JSON.parse(sent[0].body!).clientToken);
 });
 
-test("a retried request reuses its token", async () => {
-  const { sent, fetch } = fake(json(503, { message: "busy" }), json(201, { city: { id: "c-1", name: "Oslo" } }));
-  await new WeatherClient({ fetch, retry: quick }).createCity({ name: "Oslo" });
-  assert.equal(sent.length, 2);
-  assert.equal(JSON.parse(sent[0].body!).clientToken, JSON.parse(sent[1].body!).clientToken);
+test("idempotency tokens belong to an invocation and survive its retries", async () => {
+  const tokens = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"] as const;
+  const randomUUID = crypto.randomUUID;
+  let generated = 0;
+  crypto.randomUUID = () => tokens[generated++];
+  try {
+    const { sent, fetch } = fake(...Array.from({ length: 4 }, () => [
+      json(503, { message: "busy" }), json(201, { city: { id: "c-1", name: "Oslo" } }),
+    ]).flat());
+    const client = new WeatherClient({ fetch, retry: { maxAttempts: 2, baseDelayMs: 0 } });
+    const input = { name: "Oslo" };
+    const explicit = { ...input, clientToken: "caller-token" };
+    await client.createCity(input);
+    await client.createCity(input);
+    await client.createCity(explicit);
+    await client.createCity(explicit);
+
+    assert.deepEqual(input, { name: "Oslo" });
+    assert.deepEqual(explicit, { name: "Oslo", clientToken: "caller-token" });
+    assert.equal(generated, 2);
+    assert.equal(sent.length, 8);
+    for (const [call, token] of [...tokens, "caller-token", "caller-token"].entries()) {
+      assert.equal(sent[call * 2].body, sent[call * 2 + 1].body);
+      assert.equal(JSON.parse(sent[call * 2].body!).clientToken, token);
+    }
+  } finally {
+    crypto.randomUUID = randomUUID;
+  }
+});
+
+test("output members bound to headers ignore colliding body fields", async () => {
+  const body = { city: { id: "c-1", name: "Oslo" }, requestId: "from-body" };
+  const { fetch } = fake(json(200, body), json(200, body, { "x-request-id": "from-header" }));
+  const client = new WeatherClient({ fetch });
+  assert.equal((await client.getCity({ cityId: "c-1" })).requestId, undefined);
+  assert.equal((await client.getCity({ cityId: "c-1" })).requestId, "from-header");
 });
 
 test("errors decode to their class by status when unambiguous", async () => {

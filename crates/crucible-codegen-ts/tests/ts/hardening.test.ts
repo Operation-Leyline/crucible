@@ -65,7 +65,7 @@ test("null in a dense request fails before dispatch and malformed success never 
   assert.equal(calls, 1);
 });
 
-test("retries snapshot nested mutable input while preserving token write-back", async () => {
+test("retries snapshot nested mutable input without adding a token to caller input", async () => {
   const input = { name: 'original', location: { coordinates: { latitude: 1, longitude: 2 } } };
   const bodies: string[] = [];
   const client = new WeatherClient({ retry: { maxAttempts: 2, baseDelayMs: 0 }, fetch: async request => {
@@ -79,7 +79,8 @@ test("retries snapshot nested mutable input while preserving token write-back", 
   const wire = JSON.parse(bodies[0]);
   assert.equal(wire.name, 'original');
   assert.equal(wire.location.coordinates.latitude, 1);
-  assert.equal(wire.clientToken, (input as typeof input & { clientToken: string }).clientToken);
+  assert.match(wire.clientToken, /^[0-9a-f-]{36}$/);
+  assert.equal(Object.hasOwn(input, 'clientToken'), false);
 });
 
 test("dot-segment labels reject before hooks or dispatch while ordinary dots survive", async () => {
