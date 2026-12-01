@@ -86,8 +86,28 @@ pub(crate) fn emit(service: &Service, client: bool, diagnostics: &mut Diagnostic
         };
         let throttling = error.retryable.is_some_and(|r| r.throttling);
         let retryable = error.retryable.is_some();
+        let selective = error
+            .retryable_reasons
+            .as_ref()
+            .map(|retry| {
+                let values = retry
+                    .values
+                    .iter()
+                    .map(|value| literal(value))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let member = error.reason_member.as_deref().map_or_else(
+                    || "::std::option::Option::None".to_owned(),
+                    |name| format!("::std::option::Option::Some({})", literal(name)),
+                );
+                format!(
+                    ".with_retryable_reasons({member}, &[{values}], {})",
+                    retry.throttling
+                )
+            })
+            .unwrap_or_default();
         out.push_str(&format!(
-            "pub(super) static {}: ::crucible_server_runtime_rust::__generated::operation::ErrorInfo = ::crucible_server_runtime_rust::__generated::error_info(\n    {},\n    {},\n    ::crucible_server_runtime_rust::__generated::operation::Fault::{fault},\n    {retryable},\n    {throttling},\n    {},\n);\n\n",
+            "pub(super) static {}: ::crucible_server_runtime_rust::__generated::operation::ErrorInfo = ::crucible_server_runtime_rust::__generated::error_info(\n    {},\n    {},\n    ::crucible_server_runtime_rust::__generated::operation::Fault::{fault},\n    {retryable},\n    {throttling},\n    {},\n){selective};\n\n",
             info_static(name),
             literal(&error.wire_code),
             error.status,

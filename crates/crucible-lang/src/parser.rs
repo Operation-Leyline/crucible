@@ -1770,8 +1770,14 @@ impl<'s> Parser<'s> {
         {
             let start = self.bump().expect("checked").span;
             let throttling = self.eat_word("throttling");
+            let reasons = (self.at_word("reasons") && self.kind(1) == Some(TokenKind::LBracket))
+                .then(|| {
+                    self.pos += 1;
+                    self.ident_list()
+                });
             return Some(ErrorEntry::Retryable {
                 throttling,
+                reasons,
                 span: start.to(self.last_end()),
             });
         }

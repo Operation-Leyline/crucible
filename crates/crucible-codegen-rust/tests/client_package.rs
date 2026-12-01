@@ -753,3 +753,39 @@ async fn main() {
         .unwrap();
     successful(output);
 }
+
+#[test]
+fn generated_consumer_retries_only_selected_wire_reasons() {
+    let directory = tempfile::tempdir().unwrap();
+    let sdk = directory.path().join("sdk");
+    let consumer = directory.path().join("consumer");
+    let service = common::load("retryable-reasons");
+    let mut options = explicit();
+    options.package_name = Some("retry-reasons-sdk".into());
+    options.runtime = RuntimeDependency::Path(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../crucible-client-runtime-rust")
+            .canonicalize()
+            .unwrap(),
+    );
+    save(&sdk, &emit_client_package(&service, &options).unwrap());
+    fs::create_dir_all(consumer.join("src")).unwrap();
+    fs::write(
+        consumer.join("Cargo.toml"),
+        "[package]\nname = 'retry-reasons-consumer'\nversion = '0.1.0'\nedition = '2024'\n[dependencies]\nretry-reasons-sdk = { path = '../sdk' }\nserde_json = '1'\ntokio = { version = '1', features = ['rt', 'macros'] }\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(
+        consumer.join("src/main.rs"),
+        include_str!("fixtures/retryable_reasons.rs"),
+    )
+    .unwrap();
+    let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+        .args(["run", "--manifest-path"])
+        .arg(consumer.join("Cargo.toml"))
+        .env("CARGO_TARGET_DIR", cargo_target::target_dir())
+        .env("CARGO_BUILD_JOBS", "1")
+        .output()
+        .unwrap();
+    successful(output);
+}

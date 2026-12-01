@@ -618,6 +618,14 @@ fn error_table(
         if let Some(retry) = error.retryable {
             fields.push(format!("retryable: {{ throttling: {} }}", retry.throttling));
         }
+        if let Some(retry) = &error.retryable_reasons {
+            let rule = serde_json::json!({
+                "member": error.reason_member,
+                "values": retry.values,
+                "throttling": retry.throttling,
+            });
+            fields.push(format!("selectiveRetry: {rule}"));
+        }
         if converting.contains(id) {
             fields.push(format!("schema: {}", schema_name(service, id)));
         }

@@ -3254,14 +3254,14 @@ impl<'a> Lowerer<'a> {
                 let modifiers = self.modifiers(file, item, &["internal", "sensitive"]);
                 let (mut traits, notes, docs) = self.shape_traits(file, item, "error", &modifiers);
                 let mut status = None;
-                let mut retryable = None;
+                let mut retry = None;
                 let mut members = Vec::new();
                 for entry in &error.entries {
                     match entry {
                         ErrorEntry::Status(literal) if status.is_some() => {
                             self.error(file, literal.span, "an error has one `status`");
                         }
-                        ErrorEntry::Retryable { span, .. } if retryable.is_some() => {
+                        ErrorEntry::Retryable { span, .. } if retry.is_some() => {
                             self.error(file, *span, "an error is `retryable` once");
                         }
                         ErrorEntry::Status(literal) => match literal.text.parse::<u16>() {
@@ -3272,10 +3272,12 @@ impl<'a> Lowerer<'a> {
                                 "an error status is a 4xx or 5xx HTTP status code",
                             ),
                         },
-                        ErrorEntry::Retryable { throttling, .. } => {
-                            retryable = Some(Retryable {
-                                throttling: *throttling,
-                            });
+                        ErrorEntry::Retryable {
+                            throttling,
+                            reasons,
+                            span,
+                        } => {
+                            retry = Some((*throttling, reasons.as_deref(), *span));
                         }
                         ErrorEntry::Member(member) => members.push(member.clone()),
                     }
@@ -3305,7 +3307,10 @@ impl<'a> Lowerer<'a> {
                     ),
                 );
                 traits.insert(builtin("httpError"), Json::Number(status.into()));
-                if let Some(retryable) = &retryable {
+                let retryable = retry.and_then(|(throttling, reasons, _)| {
+                    reasons.is_none().then_some(Retryable { throttling })
+                });
+                if let Some(retryable) = retryable {
                     let mut value = JsonMap::new();
                     if retryable.throttling {
                         value.insert("throttling".into(), Json::Bool(true));
@@ -3325,7 +3330,11 @@ impl<'a> Lowerer<'a> {
                     view: false,
                 };
                 let members = self.members(file, &members, context);
-                let info = self.error_info(id, &members, fault, status, retryable);
+                let mut info = self.error_info(id, &members, fault, status, retryable);
+                if let Some((throttling, Some(reasons), span)) = retry {
+                    info.retryable_reasons =
+                        self.retryable_reasons(file, &members, &info, reasons, span, throttling);
+                }
                 Shape::Structure(IrStructure {
                     internal: modifiers.contains("internal"),
                     sensitive: modifiers.contains("sensitive"),
@@ -4771,8 +4780,67 @@ impl<'a> Lowerer<'a> {
             fault,
             status,
             retryable,
+            retryable_reasons: None,
             headers: bindings.headers,
         }
+    }
+
+    fn retryable_reasons(
+        &mut self,
+        file: usize,
+        members: &[IrMember],
+        info: &ErrorInfo,
+        reasons: &[crate::ast::Ident],
+        span: Span,
+        throttling: bool,
+    ) -> Option<crucible_ir::ir::RetryableReasons> {
+        if reasons.is_empty() {
+            self.error(
+                file,
+                span,
+                "`retryable reasons` must list at least one enum variant",
+            );
+        }
+        let target = info
+            .reason_member
+            .as_ref()
+            .and_then(|name| members.iter().find(|member| &member.name == name));
+        let Some(target) = target else {
+            self.error(
+                file,
+                span,
+                "`retryable reasons` requires an `@errorReason` member",
+            );
+            return None;
+        };
+        let Some(Shape::Enum(enumeration)) = self.shapes.get(&target.target) else {
+            return None;
+        };
+        let variants: BTreeMap<_, _> = enumeration
+            .values
+            .iter()
+            .map(|value| (value.name.clone(), value.value.clone()))
+            .collect();
+        let mut values = BTreeSet::new();
+        let mut names = BTreeSet::new();
+        for reason in reasons {
+            if !names.insert(&reason.name) {
+                self.error(
+                    file,
+                    reason.span,
+                    format!("duplicate retryable reason `{}`", reason.name),
+                );
+            } else if let Some(value) = variants.get(&reason.name) {
+                values.insert(value.clone());
+            } else {
+                self.error(
+                    file,
+                    reason.span,
+                    format!("unknown retryable reason `{}`", reason.name),
+                );
+            }
+        }
+        (!values.is_empty()).then_some(crucible_ir::ir::RetryableReasons { values, throttling })
     }
 
     /// `paginated(inputToken: a, outputToken: b, items: c, pageSize: d)`:

@@ -127,6 +127,7 @@ pub fn client_capabilities() -> crucible_ir::Capabilities {
         Feature::MediaTypeHeaders,
         Feature::ServerStreaming,
         Feature::ErrorDocumentation,
+        Feature::RetryableReasons,
         Feature::VersionHeader,
         Feature::UnversionedRequired,
     ])

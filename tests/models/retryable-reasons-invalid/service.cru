@@ -1,0 +1,44 @@
+service Invalid {
+    version "1"
+    protocol json
+    errors [Missing, Empty, InvalidVariant, Combined, WrongType]
+}
+
+enum Reason {
+    AGAIN = "again"
+}
+
+error Missing {
+    status 400
+    retryable reasons [AGAIN]
+    reason?: Reason
+}
+
+error Empty {
+    status 401
+    retryable reasons []
+    @errorReason
+    reason?: Reason
+}
+
+error InvalidVariant {
+    status 402
+    retryable reasons [AGAIN, AGAIN, UNKNOWN]
+    @errorReason
+    reason?: Reason
+}
+
+error Combined {
+    status 403
+    retryable
+    retryable throttling reasons [AGAIN]
+    @errorReason
+    reason?: Reason
+}
+
+error WrongType {
+    status 404
+    retryable reasons [AGAIN]
+    @errorReason
+    reason?: string
+}

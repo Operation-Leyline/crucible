@@ -497,6 +497,17 @@ impl Service {
         capabilities: &crate::Capabilities,
     ) -> Result<(), crate::Diagnostics> {
         let mut requirements = self.requirements.clone();
+        requirements.extend(self.shapes.iter().filter_map(|(id, shape)| {
+            let Shape::Structure(shape) = shape else {
+                return None;
+            };
+            shape.error.as_ref()?.retryable_reasons.as_ref()?;
+            Some(crate::FeatureUse {
+                feature: crate::Feature::RetryableReasons,
+                shape: id.clone(),
+                source: ShapeId::prelude("retryable"),
+            })
+        }));
         if self.error_docs_base.is_some() {
             requirements.push(crate::FeatureUse {
                 feature: crate::Feature::ErrorDocumentation,
@@ -1015,6 +1026,9 @@ pub struct ErrorInfo {
     pub fault: Fault,
     pub status: u16,
     pub retryable: Option<Retryable>,
+    /// Retry classification limited to designated reason enum wire values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retryable_reasons: Option<RetryableReasons>,
     /// Members sent as response headers; the rest form the body.
     pub headers: Vec<Binding>,
 }
@@ -1027,6 +1041,12 @@ pub enum Fault {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Retryable {
+    pub throttling: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RetryableReasons {
+    pub values: BTreeSet<String>,
     pub throttling: bool,
 }
 

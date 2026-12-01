@@ -1,0 +1,58 @@
+service Writes {
+    version "1"
+    protocol json
+    operations [Write]
+    errors [RateLimited, HiddenRetry, LegacyError]
+}
+
+operation Write {
+    http POST "/writes"
+    input {
+        value: string
+        @token
+        clientToken?: string
+    }
+    output { value: string }
+    errors [Conflict]
+}
+
+error Conflict {
+    status 409
+    retryable reasons [CONCURRENT_MODIFICATION, WRITE_OUTCOME_UNKNOWN,]
+    attempt?: integer
+    @errorReason
+    reason?: ConflictReason
+}
+
+enum ConflictReason {
+    CONCURRENT_MODIFICATION = "concurrentModification"
+    WRITE_OUTCOME_UNKNOWN = "writeOutcomeUnknown"
+    ORGANIZATION_SUSPENDED = "organizationSuspended"
+    VERSION_MISMATCH = "versionMismatch"
+    INVALID_STATE = "invalidState"
+}
+
+error RateLimited {
+    status 429
+    retryable throttling reasons [WRITE_OUTCOME_UNKNOWN]
+    @errorReason
+    reason?: ConflictReason
+}
+
+error HiddenRetry {
+    status 503
+    retryable reasons [INTERNAL]
+    @errorReason
+    reason?: HiddenReason
+}
+
+enum HiddenReason {
+    OTHER = "other"
+    internal INTERNAL = "internal"
+}
+
+error LegacyError {
+    status 500
+    retryable
+    reasons?: string
+}

@@ -2,7 +2,7 @@
 //! the errors it declares, and a method on the service client; `*_pages` for a
 //! `@paginated` operation.
 
-use crucible_ir::ir::{Member, Operation, Service, SimpleKind};
+use crucible_ir::ir::{Member, Operation, Service, Shape, SimpleKind};
 use crucible_ir::{Diagnostics, ShapeId};
 
 use crate::errors::info_static;
@@ -396,8 +396,40 @@ fn error_enum(service: &Service, op: &Operation) -> String {
     } else {
         String::new()
     };
+    let reason_arms: Vec<_> = op
+        .errors
+        .iter()
+        .filter_map(|id| {
+            let Shape::Structure(shape) = service.shape(id)? else {
+                return None;
+            };
+            let info = shape.error.as_ref()?;
+            info.retryable_reasons.as_ref()?;
+            let member = shape.member(info.reason_member.as_deref()?)?;
+            let access = format!("error.{}", field(&member.name));
+            let reason = if member.optional_on_client() {
+                format!("{access}.value().map(|reason| reason.as_str())")
+            } else {
+                format!("::std::option::Option::Some({access}.as_str())")
+            };
+            Some(format!("Self::{}(error) => {reason},", service.name_of(id)))
+        })
+        .collect();
+    let reasons = if reason_arms.is_empty() {
+        String::new()
+    } else {
+        let fallback = if reason_arms.len() == op.errors.len() {
+            ""
+        } else {
+            "_ => ::std::option::Option::None,"
+        };
+        let reason_arms = reason_arms.join(" ");
+        format!(
+            "    fn retry_reason(&self) -> ::std::option::Option<&str> {{ match self {{ {reason_arms} {fallback} }} }}\n"
+        )
+    };
     out.push_str(&format!(
-        "impl ::crucible_server_runtime_rust::__generated::OperationErrors for {name} {{\n{document_decoder}    fn decode(status: u16, type_name: ::std::option::Option<&str>, headers: &::crucible_server_runtime_rust::__generated::http::HeaderMap, body: &[u8]) -> ::std::option::Option<Self> {{\n{decode_body}    }}\n\n    fn info(&self) -> &'static ::crucible_server_runtime_rust::__generated::operation::ErrorInfo {{\n        {info_body}\n    }}\n\n    fn classify(status: u16, type_name: ::std::option::Option<&str>) -> ::std::option::Option<&'static ::crucible_server_runtime_rust::__generated::operation::ErrorInfo> {{\n        {classify}\n    }}\n{documentation}}}\n\n"
+        "impl ::crucible_server_runtime_rust::__generated::OperationErrors for {name} {{\n{document_decoder}    fn decode(status: u16, type_name: ::std::option::Option<&str>, headers: &::crucible_server_runtime_rust::__generated::http::HeaderMap, body: &[u8]) -> ::std::option::Option<Self> {{\n{decode_body}    }}\n\n    fn info(&self) -> &'static ::crucible_server_runtime_rust::__generated::operation::ErrorInfo {{\n        {info_body}\n    }}\n\n    fn classify(status: u16, type_name: ::std::option::Option<&str>) -> ::std::option::Option<&'static ::crucible_server_runtime_rust::__generated::operation::ErrorInfo> {{\n        {classify}\n    }}\n{reasons}{documentation}}}\n\n"
     ));
     out.push_str(&format!(
         "impl ::std::fmt::Display for {name} {{\n    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {{\n        {display_body}\n    }}\n}}\n\nimpl ::std::error::Error for {name} {{}}\n"

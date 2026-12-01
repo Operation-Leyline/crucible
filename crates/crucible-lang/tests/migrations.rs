@@ -2472,3 +2472,87 @@ fn reason_designation_survives_three_release_retypes_and_member_renames() {
         assert!(scalar.reasons.is_empty());
     }
 }
+
+#[test]
+fn historical_error_retry_classification_remains_frozen() {
+    for (fixture, old_rule, expected_values) in [
+        ("permanent", "", None),
+        ("blanket", "retryable", None),
+        (
+            "selective",
+            "retryable reasons [FIRST]",
+            Some(["first".to_owned()].into()),
+        ),
+    ] {
+        let baseline = format!(
+            r#"service Writes {{ version "v1" protocol json errors [Conflict] operations [Write] }}
+            idempotent operation Write {{ http POST "/writes" output {{}} }}
+            error Conflict {{ status 409 {old_rule} @errorReason reason?: Reason detail?: Reason }}
+            enum Reason {{ FIRST = "first", PERMANENT = "permanent" }}"#
+        );
+        let current = baseline
+            .replace(
+                &format!("{old_rule} @errorReason reason?: Reason detail?: Reason"),
+                "retryable reasons [FIRST, PERMANENT, SECOND] reason?: Reason @errorReason detail?: Reason",
+            )
+            .replace(
+                "PERMANENT = \"permanent\"",
+                "PERMANENT = \"permanent\", SECOND = \"second\"",
+            );
+        let dir = package_from(
+            &format!("historic-retry-{fixture}"),
+            &baseline,
+            &current,
+            r#"migration "v2" from "v1" { add Reason.SECOND downgrade FIRST }"#,
+        );
+        if fixture == "blanket" {
+            // Moving from blanket retries is an intentional compatibility
+            // change. The exception does not alter the previously frozen rule.
+            let manifest = dir.join("crucible.toml");
+            let text = std::fs::read_to_string(&manifest).unwrap();
+            std::fs::write(
+                manifest,
+                format!("{text}\n[[exceptions]]\nrule = 'compatibility.error'\nshape = 'example.shop#Conflict'\nreason = 'The current release narrows retry eligibility'\n"),
+            )
+            .unwrap();
+        }
+        let service = crucible_lang::load_versioned_service(&dir)
+            .unwrap_or_else(|error| panic!("{fixture}: {error}"));
+        let id = crucible_ir::ShapeId::new("example.shop", "Conflict");
+        let info = |model: &crucible_ir::ir::Service| {
+            let Some(crucible_ir::ir::Shape::Structure(error)) = model.shape(&id) else {
+                panic!("expected conflict");
+            };
+            error.error.clone().unwrap()
+        };
+        let current = info(&service);
+        assert!(current.retryable.is_none());
+        assert_eq!(current.reason_member.as_deref(), Some("detail"));
+        assert_eq!(
+            current.retryable_reasons.unwrap().values,
+            [
+                "first".to_owned(),
+                "permanent".to_owned(),
+                "second".to_owned()
+            ]
+            .into()
+        );
+        let line = crucible_ir::versions::line(&service, "v1").unwrap();
+        for historical in [
+            service.versions[0].release.as_ref(),
+            service.versions[0].service.as_ref(),
+            &line,
+        ] {
+            let info = info(historical);
+            assert_eq!(info.retryable.is_some(), fixture == "blanket", "{fixture}");
+            assert_eq!(
+                info.retryable_reasons.as_ref().map(|rule| &rule.values),
+                expected_values.as_ref(),
+                "{fixture}"
+            );
+            if expected_values.is_some() {
+                assert_eq!(info.reason_member.as_deref(), Some("reason"), "{fixture}");
+            }
+        }
+    }
+}

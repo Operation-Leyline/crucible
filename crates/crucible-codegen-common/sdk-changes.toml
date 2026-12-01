@@ -202,3 +202,9 @@ id = 31
 languages = ["python"]
 kind = "patch"
 summary = "Python SDK releases include schema-2 provenance, the projected model, and configured Python distribution metadata."
+
+[[change]]
+id = 32
+languages = ["rust", "ts", "python"]
+kind = "additive"
+summary = "Generated clients honor reason-selective retry rules on modeled errors and add bounded jitter above Retry-After for matching responses."

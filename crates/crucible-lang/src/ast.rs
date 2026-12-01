@@ -583,7 +583,11 @@ pub struct ErrorDecl {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ErrorEntry {
     Status(NumLit),
-    Retryable { throttling: bool, span: Span },
+    Retryable {
+        throttling: bool,
+        reasons: Option<Vec<Ident>>,
+        span: Span,
+    },
     Member(Member),
 }
 

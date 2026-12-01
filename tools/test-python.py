@@ -59,6 +59,12 @@ def qualify(package):
         "tests/models/version-header-named", "--out", str(named_header),
         "--package-name", "version-header-client", "--module-name", "version_header_client")
     protocols = [error_docs, named_header]
+    retry_reasons = package.parent / "retry-reasons"
+    run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "python",
+        "tests/models/retryable-reasons", "--out", str(retry_reasons),
+        "--package-name", "retry-reasons-client", "--module-name", "retry_reasons_client")
+    run(sys.executable, "-m", "mypy", str(retry_reasons / "src"))
+    protocols.append(retry_reasons)
     docs = package.parent / "docs"
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "python",
         "tests/models/client-docs", "--out", str(docs),

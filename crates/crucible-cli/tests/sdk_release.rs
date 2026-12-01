@@ -973,7 +973,7 @@ fn plans_use_the_last_artifacts_generator_change_counter() {
         (Some(25), "0.2.3", "0.2.4", "additive"),
         (Some(0), "1.2.3", "2.0.0", "breaking"),
         (Some(0), "0.2.3", "0.3.0", "breaking"),
-        (Some(28), "1.2.3", "1.2.4", "patch"),
+        (Some(28), "1.2.3", "1.3.0", "additive"),
         (Some(current), "1.2.3", "1.2.4", "patch"),
         (None, "1.2.3", "1.2.4", "patch"),
         (Some(current + 1), "1.2.3", "1.2.4", "patch"),

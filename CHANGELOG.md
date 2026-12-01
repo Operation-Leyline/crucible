@@ -72,6 +72,10 @@ version's section when it is prepared.
 - SDK and API reference packages support minimal provenance. `sdks.json`
   exposes the configured public channel visibility of each SDK.
 
+- Error shapes can declare `retryable reasons [VARIANT]` on an `@errorReason`
+  enum member. Rust, TypeScript, and Python SDKs retry matching reasons on
+  retry-safe calls and reuse the original request body and idempotency token.
+
 - API policy can limit operation and error example coverage to public
   operations with `[rules.examples]` and `public_only = true`.
 

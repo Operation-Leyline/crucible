@@ -199,6 +199,7 @@ pub fn capabilities() -> crucible_ir::Capabilities {
         Feature::MediaTypeHeaders,
         Feature::ServerStreaming,
         Feature::ErrorDocumentation,
+        Feature::RetryableReasons,
         Feature::VersionHeader,
         Feature::UnversionedRequired,
     ])
@@ -358,7 +359,6 @@ fn runtime(service: &Service) -> String {
         }
     }
     if !configured {
-        result = result.replace("spec.retryable\n      );", "spec.retryable);");
         result = result.replace(
             "extends ServiceError {}\n\n\ntype DebugMember",
             "extends ServiceError {}\n\ntype DebugMember",

@@ -1189,6 +1189,19 @@ impl<'a> Model<'a> {
                             };
                             facts.push(format!("Sent with status {}{fault}.", status.text));
                         }
+                        ErrorEntry::Retryable {
+                            throttling,
+                            reasons: Some(reasons),
+                            ..
+                        } => {
+                            let names = reasons
+                                .iter()
+                                .map(|reason| reason.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let classification = if *throttling { " as throttling" } else { "" };
+                            facts.push(format!("Retryable{classification} for reasons [{names}]."));
+                        }
                         ErrorEntry::Retryable { throttling, .. } => facts.push(
                             if *throttling {
                                 "Retryable; it means throttling, so clients back off first."
@@ -1817,12 +1830,25 @@ fn render_item(item: &Item) -> String {
                 .iter()
                 .map(|entry| match entry {
                     ErrorEntry::Status(status) => format!("status {}", status.text),
-                    ErrorEntry::Retryable { throttling, .. } => if *throttling {
-                        "retryable throttling"
-                    } else {
-                        "retryable"
+                    ErrorEntry::Retryable {
+                        throttling,
+                        reasons,
+                        ..
+                    } => {
+                        let mut clause = "retryable".to_owned();
+                        if *throttling {
+                            clause.push_str(" throttling");
+                        }
+                        if let Some(reasons) = reasons {
+                            let names = reasons
+                                .iter()
+                                .map(|reason| reason.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            clause.push_str(&format!(" reasons [{names}]"));
+                        }
+                        clause
                     }
-                    .to_owned(),
                     ErrorEntry::Member(member) => render_member(member),
                 })
                 .collect(),

@@ -407,7 +407,7 @@ fn modeled_and_unknown_errors_expose_identical_http_metadata() {
     headers.insert("retry-after", HeaderValue::from_static("2"));
     for name in ["Known", "Future"] {
         let wire = format!("{{\"__type\":\"{name}\"}}");
-        let error = decode_error::<Known>(429, &headers, wire.as_bytes());
+        let (error, _) = decode_error::<Known>(429, &headers, wire.as_bytes());
         let metadata = error.metadata().unwrap();
         assert_eq!(metadata.status, 429);
         assert_eq!(metadata.request_id.as_deref(), Some("request-17"));
@@ -729,4 +729,75 @@ fn raw_payloads_preserve_bytes() {
     let body = Bytes::from_static(b" \x0b\x0c\xc2\xa0\xff");
     let decoded: Blob = read_response(&BLOB, &headers, &body, || body.clone()).unwrap();
     assert_eq!(decoded.data.as_ref(), body.as_ref());
+}
+
+#[tokio::test]
+async fn selective_stream_opening_errors_do_not_fall_back_to_status_on_body_limit() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    struct StreamingProbe;
+    impl Operation for StreamingProbe {
+        const INFO: &'static OperationInfo = &crate::__generated::operation_info(
+            "test#StreamingProbe",
+            "StreamingProbe",
+            None,
+            "POST",
+            &[],
+            &[],
+            200,
+            &[],
+            &[],
+            &[],
+            true,
+            false,
+            false,
+            None,
+            &[],
+        )
+        .with_server_stream();
+        type Input = Unit;
+        type Output = Unit;
+    }
+
+    #[derive(Debug)]
+    struct Selective;
+    static INFO: ErrorInfo =
+        crate::__generated::error_info("Selective", 503, Fault::Server, false, false, &[])
+            .with_retryable_reasons(None, &["transient"], false);
+    impl OperationErrors for Selective {
+        fn decode(_: u16, _: Option<&str>, _: &HeaderMap, _: &[u8]) -> Option<Self> {
+            None
+        }
+        fn info(&self) -> &'static ErrorInfo {
+            &INFO
+        }
+        fn classify(status: u16, name: Option<&str>) -> Option<&'static ErrorInfo> {
+            (status == 503 && name == Some("Selective")).then_some(&INFO)
+        }
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        let mut buffer = [0; 1024];
+        while !request.windows(4).any(|part| part == b"\r\n\r\n") {
+            let count = socket.read(&mut buffer).await.unwrap();
+            assert!(count > 0);
+            request.extend_from_slice(&buffer[..count]);
+        }
+        socket.write_all(b"HTTP/1.1 503 Unavailable\r\nX-Crucible-Error: ns#Selective:detail\r\nContent-Length: 300\r\nRetry-After: 120\r\n\r\n").await.unwrap();
+        socket.write_all(&[b'x'; 300]).await.unwrap();
+    });
+    let transport = Transport::new(
+        Config::new(endpoint)
+            .max_stream_event_bytes(256)
+            .timeout(Duration::from_secs(2)),
+    );
+    assert!(matches!(
+        transport.send_stream::<StreamingProbe, Selective>(&Unit {}).await,
+        Err(Error::Decode(message)) if message.contains("body exceeds the byte limit")
+    ));
+    server.await.unwrap();
 }

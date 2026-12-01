@@ -104,6 +104,7 @@ pub const fn error_info(
         retryable,
         throttling,
         members,
+        retryable_reasons: None,
     }
 }
 

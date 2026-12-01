@@ -79,9 +79,22 @@ pub(crate) fn emit(service: &Service, links: &Links<'_>, diagnostics: &mut Diagn
             Fault::Client => "client",
             Fault::Server => "server",
         };
-        let retryable = error.retryable.map_or("undefined".to_owned(), |r| {
+        let mut retryable = error.retryable.map_or("undefined".to_owned(), |r| {
             format!("{{ throttling: {} }}", r.throttling)
         });
+        if let Some((retry, member)) = error
+            .retryable_reasons
+            .as_ref()
+            .filter(|retry| !retry.values.is_empty())
+            .zip(error.reason_member.as_ref())
+        {
+            let member = crate::names::literal(member);
+            let values = serde_json::to_string(&retry.values).expect("string array");
+            retryable = format!(
+                "typeof fields[{member}] === \"string\" && {values}.includes(fields[{member}]) ? {{ throttling: {} }} : undefined",
+                retry.throttling
+            );
+        }
         if !out.ends_with("{\n") {
             out.push('\n');
         }

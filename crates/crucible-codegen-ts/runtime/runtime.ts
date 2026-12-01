@@ -750,6 +750,11 @@ export interface ErrorSpec {
   readonly status: number;
   readonly fault?: "client" | "server";
   readonly retryable?: { readonly throttling: boolean };
+  readonly selectiveRetry?: {
+    readonly member: string | null;
+    readonly values: readonly string[];
+    readonly throttling: boolean;
+  };
   readonly schema?: Schema;
   readonly headers?: readonly (readonly [member: string, header: string, schema?: Schema])[];
   readonly create: (fields: Record<string, unknown>, metadata: ResponseMetadata) => ServiceError;
@@ -1083,11 +1088,14 @@ export class Transport {
         continue;
       }
       if (response.ok) return (operation.stream !== undefined ? response : this.#decodeOutput(operation, response, text, bytes)) as O;
-      const error = this.#decodeError(operation, response, text, bytes ?? new Uint8Array());
+      const [error, selective] = this.#decodeError(operation, response, text, bytes ?? new Uint8Array());
       const throttled = error.$retryable?.throttling === true;
-      const transient = error.$retryable !== undefined || RETRYABLE_STATUS.has(response.status);
+      const transient = error.$retryable !== undefined || (!selective && RETRYABLE_STATUS.has(response.status));
       if (!(throttled || (operation.retrySafe && transient)) || attempt >= maxAttempts) throw error;
-      await sleep(retryAfter(response) ?? backoff(attempt, retry), options.signal);
+      const floor = retryAfter(response);
+      const delay = floor === undefined ? backoff(attempt, retry)
+        : selective ? Math.min(Number.MAX_SAFE_INTEGER, floor + backoff(attempt, retry)) : floor;
+      await sleep(delay, options.signal);
     }
   }
 
@@ -1186,7 +1194,7 @@ export class Transport {
     return fromWire(output.schema, fields);
   }
 
-  #decodeError(operation: OperationSpec, response: Response, text: string, bytes: Uint8Array): ServiceError {
+  #decodeError(operation: OperationSpec, response: Response, text: string, bytes: Uint8Array): [ServiceError, boolean] {
     let parsed: unknown;
     try { parsed = readJson(text); } catch { /* An HTTP error may have a non-JSON body. */ }
     // BEGIN ERROR DOCUMENTATION
@@ -1210,7 +1218,7 @@ export class Transport {
       ? this.#errors[name] : undefined;
     if (spec === undefined) {
       const message = stringField(body, "message") ?? `${operation.name} failed with HTTP ${response.status}`;
-      return new ServiceException(name ?? "UnknownError", message, metadata, response.status >= 500 ? "server" : "client");
+      return [new ServiceException(name ?? "UnknownError", message, metadata, response.status >= 500 ? "server" : "client"), false];
     }
     // BEGIN ERROR DOCUMENTATION
     const documentationMessage = stringField(body, "message");
@@ -1234,20 +1242,41 @@ export class Transport {
       fields = fromWire(spec.schema, body) as Record<string, unknown>;
     } catch (error) {
       if (!(error instanceof TypeError || error instanceof RangeError || error instanceof DOMException)) throw error;
+      const retryable = spec.retryable ?? retryableReason(spec, response, body, bytes);
       // BEGIN ERROR DOCUMENTATION
-      return new ServiceException(name!, stringField(body, "message") ?? documentationMessage ?? `${operation.name} failed with HTTP ${response.status}`,
+      return [new ServiceException(name!, stringField(body, "message") ?? documentationMessage ?? `${operation.name} failed with HTTP ${response.status}`,
       // END ERROR DOCUMENTATION
       // BEGIN LEGACY ERROR MEMBERS
-      return new ServiceException(name!, stringField(body, "message") ?? `${operation.name} failed with HTTP ${response.status}`,
+      return [new ServiceException(name!, stringField(body, "message") ?? `${operation.name} failed with HTTP ${response.status}`,
       // END LEGACY ERROR MEMBERS
-        metadata, spec.fault ?? (response.status >= 500 ? "server" : "client"), spec.retryable
+        metadata, spec.fault ?? (response.status >= 500 ? "server" : "client"), retryable
         // BEGIN ERROR DOCUMENTATION
         , spec.documentation?.url
         // END ERROR DOCUMENTATION
-      );
+      ), spec.selectiveRetry !== undefined];
     }
-    return spec.create(fields, metadata);
+    return [spec.create(fields, metadata), spec.selectiveRetry !== undefined];
   }
+}
+
+// Even if another member failed to decode, an intact reason can classify the HTTP failure.
+function retryableReason(spec: ErrorSpec, response: Response, body: Record<string, unknown>, bytes: Uint8Array): ServiceError["$retryable"] {
+  const rule = spec.selectiveRetry;
+  if (rule === undefined || rule.member === null || rule.values.length === 0) return undefined;
+  const binding = spec.headers?.find(([member]) => member === rule.member);
+  let reason: unknown;
+  if (binding !== undefined) {
+    reason = response.headers.get(binding[1]);
+  } else if (spec.payload === rule.member) {
+    try { reason = decodePayload(spec.payloadKind, bytes); }
+    catch (error) {
+      if (!(error instanceof TypeError || error instanceof RangeError || error instanceof DOMException)) throw error;
+      return undefined;
+    }
+  } else if (Object.hasOwn(body, rule.member)) {
+    reason = body[rule.member];
+  }
+  return typeof reason === "string" && rule.values.includes(reason) ? {throttling: rule.throttling} : undefined;
 }
 
 /** An absolute HTTP(S) URL with a plain host and no credentials, query or fragment. */
