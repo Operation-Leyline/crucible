@@ -294,7 +294,10 @@ fn publish_item(
             .locate(release)
             .map_err(|error| format!("{unit}: {error}"))?,
         artifact_sha256: Some(built.artifact.sha256.clone()),
-        source_commit: planned.source_commit.clone(),
+        source_commit: planned
+            .source_commit
+            .clone()
+            .filter(|_| planned.config["provenance"] != "minimal"),
         package: planned.package.clone(),
     })
 }

@@ -1400,3 +1400,76 @@ fn big_integer_examples_are_written_in_full_digits() {
         "the exponent's digits"
     );
 }
+
+#[test]
+fn sdk_channel_visibility_uses_the_resolved_configuration() {
+    let (_directory, path) = repository(
+        "weather",
+        r#"
+schema_version = 1
+model = "model"
+
+[defaults]
+private = true
+
+[sdk.rust]
+package = "weather-sdk"
+out = "out/rust"
+channel = { git = "https://example.com/weather-rs.git" }
+
+[sdk.rust-public]
+language = "rust"
+package = "weather-public"
+out = "out/rust-public"
+private = false
+channel = { git = "https://example.com/weather-public.git" }
+
+[sdk.ts]
+package = "@example/weather"
+out = "out/ts"
+private = false
+channel = { npm = "https://registry.npmjs.org" }
+
+[sdk.ts-restricted]
+language = "ts"
+package = "@example/restricted"
+out = "out/ts-restricted"
+private = false
+channel = { npm = "https://registry.npmjs.org", access = "restricted" }
+
+[sdk.ts-hosted]
+language = "ts"
+package = "@example/hosted"
+out = "out/ts-hosted"
+private = false
+channel = { npm = "https://npm.example.com" }
+
+[sdk.ts-public]
+language = "ts"
+package = "@example/public"
+out = "out/ts-public"
+private = false
+channel = { npm = "https://npm.example.com", access = "public" }
+
+[sdk.ts-dev]
+language = "ts"
+package = "@example/dev"
+out = "out/ts-dev"
+private = false
+"#,
+    );
+    let doc: serde_json::Value =
+        serde_json::from_str(&describe(&path, "weather", Audience::External).unwrap()).unwrap();
+    for (name, public) in [
+        ("rust", false),
+        ("rust-public", true),
+        ("ts", true),
+        ("ts-restricted", false),
+        ("ts-hosted", false),
+        ("ts-public", true),
+        ("ts-dev", false),
+    ] {
+        assert_eq!(doc["sdks"][name]["public"], public, "{name}");
+        assert_eq!(doc["sdks"][name]["released"], false, "{name}");
+    }
+}

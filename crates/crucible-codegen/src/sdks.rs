@@ -9,7 +9,7 @@ use crucible_ir::Audience;
 use crucible_ir::ir::Service;
 use serde_json::{Value, json};
 
-use crate::sdk::{Endpoint, Sdk, SdkFile};
+use crate::sdk::{Channel, Endpoint, Sdk, SdkFile};
 
 mod http;
 
@@ -285,5 +285,15 @@ fn entry(
     // describes a development build, whose version is on no registry, so a
     // site shows its steps only as how the package is built, not installed.
     object.insert("released".into(), json!(version.is_some()));
+    let public = sdk.audience == Audience::External
+        && !sdk.metadata.private
+        && match &sdk.channel {
+            Some(Channel::Npm { url, access, .. }) => {
+                crucible_codegen_common::metadata::is_public_npm_channel(url, access.as_deref())
+            }
+            Some(Channel::Git { .. }) => true,
+            None => false,
+        };
+    object.insert("public".into(), json!(public));
     Ok(entry)
 }

@@ -56,7 +56,7 @@ channel = { git = "git@github.com:Operation-Pigeon/mailpigeon-rs.git", tag = "v{
 
 - **`[defaults]`** holds only the common keys: `description`,
   `repository`, `homepage`, `documentation`, `license` or `license_file`,
-  `authors`, `readme`, `agents`, `keywords`, `private` and `provenance` (`"full"`).
+  `authors`, `readme`, `agents`, `keywords`, `private` and `provenance` (`"full"` or `"minimal"`).
   An SDK inherits each key it does not set; a list it sets replaces the
   default's, and setting `license` or `license_file` replaces both.
 - **`[sdk.<name>]`** is one SDK, named like a build output: a lowercase
@@ -212,6 +212,12 @@ Rust and TypeScript packages carry two files at their root, which npm's
   which no compatibility comparison reads. An external package reveals
   nothing `@internal`.
 
+Set `provenance = "minimal"` in `[defaults]`, an SDK, or `[docs]` to
+omit the source and generator Git identities from its package. The release
+directory's `plan.json` keeps that information. Git distribution commit
+messages also omit the service commit in minimal mode. The service
+repository can use `contents: read` for either mode.
+
 A Rust package with a Git channel, or a private one, has `publish = false`;
 a TypeScript package that is private with no npm registry, or released
 through Git, has `"private": true`. A README used as crate documentation
@@ -223,7 +229,8 @@ except `crucible.json`, `crucible-model.json` and `.crucible`, sorted by
 path bytes: the path's length as 8 bytes big-endian, the path (UTF-8,
 relative, `/`-separated), the content's length the same way, the content,
 and one byte, 1 for an executable file and 0 otherwise. The other
-languages keep their schema-1 `crucible.json` for now.
+languages use schema-1 provenance. The release artifact's root
+`crucible.json` records `generatorChanges` for every language.
 
 ## Release declared SDKs: `crucible sdk plan|build|verify|publish`
 
@@ -300,9 +307,13 @@ SDK changed, the next version and why. *Unchanged* means the current
 inputs, generated at the last release's version, have the same
 `contentDigest`; then there is no release unless the `version` floor is
 above the last version. Otherwise the version is the highest of the last
-version plus a patch, the floor, and `--bump <name>=patch|minor|major`
-(Cargo's and npm's caret rules: below 1.0, `major` moves the minor). The
-model the SDK exposes is compared with the last release's
+version raised by the strongest applicable generator change, the floor,
+and `--bump <name>=patch|minor|major`. A content change with no matching
+generator entry starts as a patch. Below 1.0, a breaking change raises
+the minor version and additive and patch changes raise the patch
+version. A newer artifact counter requires an explicit `--bump` when a
+release is due. A missing counter uses the full applicable history.
+The model the SDK exposes is compared with the last release's
 `crucible-model.json`, with the compatibility guard's comparison at error
 for both families and no exception applied: a finding makes the release
 breaking, with a `model-break` reason that lists it (an excepted break is

@@ -30,6 +30,7 @@ const DOCS_KEYS: &[&str] = &[
 /// The common keys a reference package has a use for. The others describe
 /// a client package (a README it ships, its authors, its keywords).
 const DOCS_COMMON_KEYS: &[&str] = &[
+    "provenance",
     "description",
     "repository",
     "homepage",
@@ -439,6 +440,7 @@ fn docs(context: &mut Context<'_>, table: &Table, defaults: &Common) -> Option<D
         homepage: metadata.homepage,
         license: metadata.license,
         private: metadata.private,
+        provenance: metadata.provenance,
         channel,
     })
 }
@@ -871,15 +873,12 @@ fn common(context: &mut Context<'_>, at: &str, table: &Table) -> Common {
         None => None,
         Some(value) => match string(context, &key("provenance"), value).as_deref() {
             Some("full") => Some(Provenance::Full),
-            Some("minimal") => {
+            Some("minimal") => Some(Provenance::Minimal),
+            Some(other) => {
                 context.error(
                     &key("provenance"),
-                    "\"minimal\" provenance is not built yet; use \"full\"",
+                    format!("{other:?} is not \"full\" or \"minimal\""),
                 );
-                None
-            }
-            Some(other) => {
-                context.error(&key("provenance"), format!("{other:?} is not \"full\""));
                 None
             }
             None => None,

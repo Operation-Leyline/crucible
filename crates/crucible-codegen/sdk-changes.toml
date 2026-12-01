@@ -3,7 +3,8 @@
 #
 # A pull request that changes a generator's public output or a runtime's
 # public API adds an entry: the next `id`, the languages whose SDKs it moves,
-# its kind (`breaking`, `additive` or `patch`) and a one-line summary. The Rust
+# its kind (`breaking`, `additive` or `patch`) and a one-line summary. Use
+# languages = ["*"] for a change that affects every client language. The Rust
 # SDK re-exports its whole runtime, so a change to that runtime's public API is
 # a Rust entry; bundled runtimes and minimum toolchain versions count the same
 # way. Entries are per language, never per feature, and ordered by `id`, not by
@@ -189,3 +190,9 @@ id = 29
 languages = ["ts"]
 kind = "breaking"
 summary = "TypeScript calls generate tokens without mutating input, digest middleware forwards buffered request bodies, and response decoders read header-bound fields only from their headers."
+
+[[change]]
+id = 30
+languages = ["*"]
+kind = "patch"
+summary = "SDK releases record the generator change counter at the package root. Minimal provenance can omit Git source and generator revisions."

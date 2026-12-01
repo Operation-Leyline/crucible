@@ -5,10 +5,9 @@
 //! 2. Otherwise the highest of the last version raised by the change's
 //!    kind, the floor, and anything `--bump` asks for.
 //!
-//! Phase 1 calls every change a patch; evidence (phase 2) only ever raises
-//! the kind passed in as [`Inputs::change`]. One piece of that evidence is
-//! read already: a break in the model the SDK exposes, found by comparing
-//! the last release's `crucible-model.json` with the current one
+//! The planner passes the generator change kind as [`Inputs::change`].
+//! A break in the model the SDK exposes, found by comparing the last
+//! release's `crucible-model.json` with the current one
 //! ([`Inputs::model_breaks`]), is a breaking change. On an SDK line of an
 //! older release (decision 76) the service's `version` never changes, so
 //! that comparison is what makes a break which reaches the line, excepted
@@ -194,7 +193,7 @@ pub struct Inputs<'a> {
     pub current_digest: Option<&'a str>,
     /// The SDK's `version` floor.
     pub floor: Option<&'a Version>,
-    /// The change's kind. Phase 1: always [`ChangeKind::Patch`].
+    /// The strongest applicable generator change.
     pub change: ChangeKind,
     /// `--bump <sdk>=<kind>`.
     pub bump: Option<ChangeKind>,
@@ -211,16 +210,14 @@ pub struct Inputs<'a> {
     /// finding is still a break. Empty when nothing breaks, or when the
     /// last release carries no model to compare.
     pub model_breaks: &'a [String],
-    /// Why the model could not be compared when it must be: the last
-    /// release's `crucible-model.json` cannot be read, or an SDK line's
-    /// last release has none (a line's `serviceVersion` never changes, so
-    /// nothing else would see a break that reaches it). A release then
-    /// needs `--bump`; it is never planned as a patch on its own.
+    /// Why the change could not be classified. For example, an SDK line
+    /// has no readable model snapshot, or the baseline was built with a
+    /// newer generator change log. A release then needs an explicit bump.
     pub unjudged: Option<&'a str>,
 }
 
 impl<'a> Inputs<'a> {
-    /// Phase 1's inputs: a patch, no floor, bump or first release.
+    /// Defaults to a patch, with no floor, bump or first release.
     pub fn new(sdk: &'a str, read: &'a ChannelRead) -> Self {
         Self {
             sdk,
@@ -354,7 +351,7 @@ pub fn choose(inputs: &Inputs<'_>) -> Result<Decision, VersionError> {
             });
         }
     };
-    // A release whose model cannot be compared is the publisher's to judge.
+    // The publisher judges a release when planning lacks enough evidence.
     if let (Some(reason), None) = (inputs.unjudged, inputs.bump) {
         return Err(VersionError::NeedsBump {
             sdk,

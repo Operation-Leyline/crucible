@@ -309,6 +309,15 @@ pub fn canonical_host(url: &str) -> Option<String> {
     (!host.is_empty()).then_some(host)
 }
 
+/// Whether an npm channel is configured for public installs.
+pub fn is_public_npm_channel(url: &str, access: Option<&str>) -> bool {
+    match access {
+        Some("public") => true,
+        Some("restricted") => false,
+        _ => is_public_npm_registry(url),
+    }
+}
+
 /// Whether `url` is the public npm registry, however it is spelled. A URL
 /// that cannot be read counts as public, so it never passes a private guard.
 pub fn is_public_npm_registry(url: &str) -> bool {

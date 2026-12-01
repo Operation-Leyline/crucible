@@ -733,6 +733,12 @@ fn a_line_without_a_model_snapshot_needs_a_bump() {
         "go-v1",
     ]));
     success(service.crucible(&["sdk", "publish", release_arg, "--execute"]));
+    let remote = service.remote();
+    let provenance = json(&service.git_in(&remote, &["show", "v0.1.0:crucible.json"]));
+    assert_eq!(
+        provenance["generatorChanges"],
+        crucible_codegen::provenance::generator_changes()
+    );
     // Any change since: the plan asks, rather than calling it a patch.
     let source = repo.join("shop/shop.cru");
     let text = fs::read_to_string(&source).unwrap().replace("\r\n", "\n");
@@ -894,4 +900,118 @@ fn a_release_builds_the_reference_at_the_sdk_versions_it_ships_with() {
         ["docs"]
     );
     assert_eq!(rust_guide(&again.join("docs/package"))["version"], "0.2.0");
+}
+
+#[test]
+fn minimal_provenance_survives_build_verify_publish_and_replanning() {
+    let service = Service::new(
+        r#"
+[sdk.rust]
+package = "weather-sdk"
+out = "generated/rust"
+provenance = "minimal"
+{runtime}
+channel = { git = "{remote}" }
+"#,
+    );
+    let repo = service.repo();
+    let private = "https://github.com/example/private-service";
+    service.git_in(&repo, &["remote", "add", "origin", private]);
+    let head = service.git_in(&repo, &["rev-parse", "HEAD"]);
+    let release = service.release();
+    let out = release.to_str().unwrap();
+    success(service.crucible(&["sdk", "build", "--out", out, "--first-release", "rust"]));
+    let plan = json(&fs::read_to_string(release.join("plan.json")).unwrap());
+    assert_eq!(plan["sdks"]["rust"]["sourceCommit"], head.as_str());
+    assert_eq!(plan["sdks"]["rust"]["sourceRepository"], private);
+    assert_eq!(
+        plan["generator"]["revision"].as_str(),
+        crucible_revision::recorded_revision().as_deref()
+    );
+
+    let package = release.join("rust/package/crucible.json");
+    let provenance = json(&fs::read_to_string(package).unwrap());
+    assert!(provenance.get("source").is_none());
+    assert!(provenance.get("generatorRevision").is_none());
+    assert_eq!(provenance["generatorChanges"], plan["generator"]["changes"]);
+    assert_eq!(
+        provenance["configSha256"],
+        plan["sdks"]["rust"]["configSha256"]
+    );
+    assert_eq!(
+        provenance["contentDigest"],
+        plan["sdks"]["rust"]["contentDigest"]
+    );
+    assert_eq!(provenance["packageVersion"], "0.1.0");
+    assert!(provenance["schemaSha256"].is_string());
+
+    success(service.crucible(&["sdk", "verify", out]));
+    success(service.crucible(&["sdk", "publish", out, "--execute"]));
+    assert!(service.git_in(&repo, &["tag", "--list"]).is_empty());
+    let remote = service.remote();
+    assert_eq!(
+        json(&service.git_in(&remote, &["show", "v0.1.0:crucible.json"])),
+        provenance
+    );
+    let commit = service.git_in(&remote, &["log", "-1", "--format=%B", "v0.1.0"]);
+    assert!(!commit.contains(&head[..12]), "{commit}");
+    let next = json(&success(service.crucible(&["sdk", "plan", "--json"])));
+    assert!(next["sdks"]["rust"]["version"].is_null(), "{next}");
+}
+
+#[test]
+fn plans_use_the_last_artifacts_generator_change_counter() {
+    let current = crucible_codegen::provenance::generator_changes();
+    for (previous, last, expected, kind) in [
+        (Some(25), "1.2.3", "1.3.0", "additive"),
+        (Some(25), "0.2.3", "0.2.4", "additive"),
+        (Some(0), "1.2.3", "2.0.0", "breaking"),
+        (Some(0), "0.2.3", "0.3.0", "breaking"),
+        (Some(28), "1.2.3", "1.2.4", "patch"),
+        (Some(current), "1.2.3", "1.2.4", "patch"),
+        (None, "1.2.3", "2.0.0", "breaking"),
+        (Some(current + 1), "1.2.3", "1.2.4", "patch"),
+    ] {
+        let service = Service::new(
+            r#"
+[sdk.rust]
+package = "weather-sdk"
+out = "generated/rust"
+{runtime}
+channel = { git = "{remote}" }
+"#,
+        );
+        let repo = service.repo();
+        let mut provenance = serde_json::json!({
+            "schemaVersion": 2,
+            "contentDigest": "crucible-content-1:sha256:00"
+        });
+        if let Some(previous) = previous {
+            provenance["generatorChanges"] = previous.into();
+        }
+        fs::write(repo.join("crucible.json"), provenance.to_string()).unwrap();
+        service.commit("baseline package");
+        let tag = format!("v{last}");
+        service.git_in(&repo, &["tag", &tag]);
+        service.git_in(&repo, &["push", &service.remote_url(), &tag]);
+        let mut args = vec!["sdk", "plan", "--json"];
+        if previous == Some(current + 1) {
+            let error = failure(service.crucible(&args));
+            assert!(error.contains("newer than this generator"), "{error}");
+            assert!(error.contains("--bump rust="), "{error}");
+            args.extend(["--bump", "rust=patch"]);
+        }
+        let plan = json(&success(service.crucible(&args)));
+        assert_eq!(
+            plan["sdks"]["rust"]["version"], expected,
+            "{previous:?}: {plan}"
+        );
+        let reasons = plan["sdks"]["rust"]["decision"]["reasons"]
+            .as_array()
+            .unwrap();
+        assert!(
+            reasons.contains(&serde_json::json!({"reason": "change", "kind": kind})),
+            "{previous:?}: {plan}"
+        );
+    }
 }

@@ -146,6 +146,7 @@ fn the_record_tracks_the_service_and_the_stamp() {
     assert_ne!(before["serviceVersion"], after["serviceVersion"]);
     assert_ne!(before["contentDigest"], after["contentDigest"]);
     let stamp = Stamp {
+        provenance: Default::default(),
         config_sha256: Some("51d2".into()),
         source: Some(Source {
             repository: Some("https://github.com/example/weather".into()),
@@ -165,6 +166,7 @@ fn the_record_tracks_the_service_and_the_stamp() {
     );
     // Clean sources leave `dirty` out.
     let clean = Stamp {
+        provenance: Default::default(),
         config_sha256: None,
         source: Some(Source {
             repository: None,
@@ -178,6 +180,43 @@ fn the_record_tracks_the_service_and_the_stamp() {
             .unwrap(),
     );
     assert_eq!(record["source"], serde_json::json!({ "commit": "20ccb55" }));
+}
+
+#[test]
+fn minimal_provenance_only_removes_the_git_identity() {
+    let service = weather();
+    let source = Source {
+        repository: Some("https://github.com/example/private".into()),
+        commit: "20ccb55".into(),
+        dirty: true,
+    };
+    for client in [rust(), ts()] {
+        let mut stamp = Stamp {
+            config_sha256: Some("config-digest".into()),
+            source: Some(source.clone()),
+            ..Stamp::default()
+        };
+        let mut full = record(
+            &client
+                .emit_with_provenance(&service, Audience::External, &stamp)
+                .unwrap(),
+        );
+        assert_eq!(full["source"]["commit"], "20ccb55");
+        assert_eq!(
+            full["generatorRevision"],
+            serde_json::json!(crucible_revision::recorded_revision())
+        );
+        stamp.provenance = crucible_codegen::sdk::Provenance::Minimal;
+        let minimal = record(
+            &client
+                .emit_with_provenance(&service, Audience::External, &stamp)
+                .unwrap(),
+        );
+        let expected = full.as_object_mut().unwrap();
+        expected.remove("source");
+        expected.remove("generatorRevision");
+        assert_eq!(minimal, full);
+    }
 }
 
 /// `crucible-model.json` is the model as the package's audience sees it:

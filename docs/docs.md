@@ -976,6 +976,7 @@ describe`, which describes every SDK it selects.
 | `middleware` | Default middleware, in order: `{name, headers}`, such as `{"name": "content-sha256", "headers": ["x-amz-content-sha256"]}` |
 | `operations` | Operation ID to the operation object below |
 | `guide` | The package's generated guide, below: how to install it, construct its client, page, handle errors and retry |
+| `public` | Whether configuration declares a publicly installable channel. The SDK must be external and have `private = false`. Git qualifies, as do npm channels with `access = "public"` or the public npm registry with access omitted. Restricted channels and SDKs without a channel have `false` |
 | `released` | Whether a released version was named for the SDK (`--sdk-version`, or the release that built the reference). `true`: `guide.install` fetches that release. `false`: the SDK is described as a development build, whose version is on no registry, so a site shows no install step for it |
 
 #### SDK guides

@@ -497,6 +497,7 @@
         "name": "shop_v1",
         "qualifier": ""
       },
+      "public": false,
       "released": false
     },
     "cpp-v1": {
@@ -842,6 +843,7 @@
         "name": "shop_v1",
         "qualifier": "example::shop_v1::"
       },
+      "public": false,
       "released": false
     },
     "csharp-v1": {
@@ -1186,6 +1188,7 @@
         "name": "Example.Shop.V1",
         "qualifier": ""
       },
+      "public": false,
       "released": false
     },
     "dart-v1": {
@@ -1529,6 +1532,7 @@
         "name": "shop_v1",
         "qualifier": ""
       },
+      "public": false,
       "released": false
     },
     "go-v1": {
@@ -1869,6 +1873,7 @@
         "name": "example.com/shop/v1",
         "qualifier": "shop."
       },
+      "public": false,
       "released": false
     },
     "java-v1": {
@@ -2211,6 +2216,7 @@
         "name": "com.example:shop-v1",
         "qualifier": "com.example.shop.v1.model."
       },
+      "public": false,
       "released": false
     },
     "kotlin-v1": {
@@ -2554,6 +2560,7 @@
         "name": "com.example:shop-v1-kotlin",
         "qualifier": ""
       },
+      "public": false,
       "released": false
     },
     "php-v1": {
@@ -2892,6 +2899,7 @@
         "name": "example/shop-v1",
         "qualifier": "\\Example\\ShopV1\\"
       },
+      "public": false,
       "released": false
     },
     "python-v1": {
@@ -3232,6 +3240,7 @@
         "name": "shop-v1",
         "qualifier": "shop_v1."
       },
+      "public": false,
       "released": false
     },
     "r-v1": {
@@ -3572,6 +3581,7 @@
         "name": "shopv1",
         "qualifier": ""
       },
+      "public": false,
       "released": false
     },
     "ruby-v1": {
@@ -3912,6 +3922,7 @@
         "name": "example_shop_v1",
         "qualifier": "ExampleShopV1::"
       },
+      "public": false,
       "released": false
     },
     "rust-v1": {
@@ -4262,6 +4273,7 @@
         "name": "shop-sdk",
         "qualifier": ""
       },
+      "public": false,
       "released": false
     },
     "swift-v1": {
@@ -4601,6 +4613,7 @@
         "name": "ShopV1",
         "qualifier": ""
       },
+      "public": false,
       "released": false
     },
     "ts-v1": {
@@ -4948,6 +4961,7 @@
         "name": "@example/shop-v1",
         "qualifier": "models."
       },
+      "public": false,
       "released": false
     }
   },

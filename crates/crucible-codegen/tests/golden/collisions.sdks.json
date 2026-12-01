@@ -318,6 +318,7 @@
         "name": "surface-sdk",
         "qualifier": ""
       },
+      "public": false,
       "released": false
     },
     "ts": {
@@ -508,6 +509,7 @@
         "name": "@example/surface",
         "qualifier": "models."
       },
+      "public": false,
       "released": false
     }
   },

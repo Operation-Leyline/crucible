@@ -15,7 +15,15 @@ version's section when it is prepared.
 
 ## [Unreleased]
 
+### Added
+
+- SDK and API reference packages support minimal provenance. `sdks.json`
+  exposes the configured public channel visibility of each SDK.
+
 ### Fixed
+
+- SDK release planning uses the strongest applicable change recorded in
+  `sdk-changes.toml` since the previous release.
 
 - The Rust client rejects form feed in JSON response bodies while preserving
   omitted document payloads and explicit JSON null.

@@ -310,7 +310,8 @@ fn generate(file: &SdkFile, names: &[String]) -> Result<(), String> {
         let client = sdk.client(file, None)?;
         let stamp = crucible_codegen::provenance::Stamp {
             config_sha256: Some(sdk.config_sha256(file)),
-            source: None,
+            provenance: sdk.metadata.provenance,
+            ..Default::default()
         };
         let files = client
             .emit_with_provenance(&*sdk.model(&full)?, sdk.audience, &stamp)
@@ -338,7 +339,7 @@ fn generate(file: &SdkFile, names: &[String]) -> Result<(), String> {
         // release's to choose.
         let stamp = crucible_codegen::provenance::Stamp {
             config_sha256: Some(docs.config_sha256(file)),
-            source: None,
+            ..Default::default()
         };
         let files = sdk::docs_package(
             file,

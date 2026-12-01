@@ -12,6 +12,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::File;
+use crate::sdk::{Language, Provenance};
 
 /// The provenance record's file name, at the package root.
 pub const PROVENANCE_FILE: &str = "crucible.json";
@@ -59,9 +60,42 @@ pub fn generator_changes() -> u64 {
     changes().last().map_or(0, |change| change.id)
 }
 
-/// Reads a change log: `id`s start at 0 and increase by one, every
-/// language is one `crucible generate` names, and every entry says what
-/// changed.
+/// The strongest recorded change for an SDK since its last release.
+pub fn generator_change_kind(
+    language: Language,
+    previous: Option<u64>,
+) -> Result<ChangeKind, String> {
+    change_kind_since(changes(), language, previous)
+}
+
+fn change_kind_since(
+    changes: &[Change],
+    language: Language,
+    previous: Option<u64>,
+) -> Result<ChangeKind, String> {
+    let current = changes.last().map_or(0, |change| change.id);
+    if let Some(previous) = previous.filter(|id| *id > current) {
+        return Err(format!(
+            "the last release records generatorChanges {previous}, newer than this generator's {current}"
+        ));
+    }
+    // A legacy release could predate any applicable entry.
+    Ok(changes
+        .iter()
+        .filter(|change| previous.is_none_or(|id| change.id > id))
+        .filter(|change| {
+            change
+                .languages
+                .iter()
+                .any(|name| name == "*" || name == language.name())
+        })
+        .map(|change| change.kind)
+        .max()
+        .unwrap_or(ChangeKind::Patch))
+}
+
+/// Reads a change log with consecutive IDs starting at 0. Each entry names
+/// the affected client languages (or `*` for all) and describes the change.
 pub fn parse_changes(text: &str) -> Result<Vec<Change>, String> {
     let table: toml::Table = text.parse().map_err(|error| format!("{error}"))?;
     if let Some(key) = table.keys().find(|key| *key != "change") {
@@ -99,7 +133,7 @@ pub fn parse_changes(text: &str) -> Result<Vec<Change>, String> {
             .map(|language| {
                 language
                     .as_str()
-                    .filter(|name| crate::sdk::Language::parse(name).is_some())
+                    .filter(|name| *name == "*" || Language::parse(name).is_some())
                     .map(str::to_owned)
                     .ok_or_else(|| at(format!("{language} is not a client language")))
             })
@@ -133,6 +167,29 @@ pub fn parse_changes(text: &str) -> Result<Vec<Change>, String> {
     Ok(changes)
 }
 
+/// Records the change log counter at the package root, where release
+/// channels read it. Packages with schema-2 provenance already carry it.
+pub fn record_release_changes(files: &mut Vec<File>) -> Result<(), String> {
+    if let Some(file) = files.iter_mut().find(|file| file.path == PROVENANCE_FILE) {
+        let mut record: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&file.contents)
+                .map_err(|error| format!("invalid {PROVENANCE_FILE}: {error}"))?;
+        if !record.contains_key("generatorChanges") {
+            record.insert("generatorChanges".into(), generator_changes().into());
+            file.contents = format!(
+                "{}\n",
+                serde_json::to_string_pretty(&record).expect("provenance serializes")
+            );
+        }
+    } else {
+        files.push(File {
+            path: PROVENANCE_FILE.into(),
+            contents: format!("{{\n  \"generatorChanges\": {}\n}}\n", generator_changes()),
+        });
+    }
+    Ok(())
+}
+
 /// The Git checkout a release was built from (`crucible sdk build` only:
 /// development exports carry no source).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -153,6 +210,7 @@ pub struct Stamp {
     /// in `crucible-sdk.toml`.
     pub config_sha256: Option<String>,
     pub source: Option<Source>,
+    pub provenance: Provenance,
 }
 
 #[derive(Serialize)]
@@ -205,11 +263,12 @@ pub(crate) fn stamp(
     }
     let schema = serde_json::to_string(&crucible_codegen_common::schema(service, str::to_owned))
         .expect("the wire schema serializes");
+    let full = stamp.provenance == Provenance::Full;
     let record = Record {
         schema_version: SCHEMA_VERSION,
         generator: "crucible",
         generator_version: env!("CARGO_PKG_VERSION"),
-        generator_revision: crucible_revision::recorded_revision(),
+        generator_revision: full.then(crucible_revision::recorded_revision).flatten(),
         generator_changes: generator_changes(),
         language: package.language,
         package: package.name,
@@ -223,7 +282,7 @@ pub(crate) fn stamp(
         schema_sha256: hex(&Sha256::digest(schema.as_bytes())),
         config_sha256: stamp.config_sha256.as_deref(),
         content_digest: files_digest(files)?,
-        source: stamp.source.as_ref(),
+        source: stamp.source.as_ref().filter(|_| full),
     };
     let mut text = serde_json::to_string_pretty(&record).expect("provenance serializes");
     text.push('\n');
@@ -324,6 +383,60 @@ mod tests {
         assert!(parse_changes(&entry(0, "cobol", "patch")).is_err());
         assert!(parse_changes(&entry(0, "rust", "major")).is_err());
         assert!(parse_changes("").is_err());
+    }
+
+    #[test]
+    fn generator_kinds_use_the_strongest_matching_entry_after_the_last_counter() {
+        use super::{ChangeKind, Language, change_kind_since};
+        let changes = parse_changes(
+            r#"
+[[change]]
+id = 0
+languages = ["*"]
+kind = "patch"
+summary = "start"
+
+[[change]]
+id = 1
+languages = ["rust"]
+kind = "breaking"
+summary = "Rust break"
+
+[[change]]
+id = 2
+languages = ["ts"]
+kind = "additive"
+summary = "TypeScript addition"
+
+[[change]]
+id = 3
+languages = ["*"]
+kind = "additive"
+summary = "common addition"
+
+[[change]]
+id = 4
+languages = ["*"]
+kind = "patch"
+summary = "common fix"
+"#,
+        )
+        .unwrap();
+        for (language, previous, expected) in [
+            (Language::Rust, None, ChangeKind::Breaking),
+            (Language::Rust, Some(0), ChangeKind::Breaking),
+            (Language::Rust, Some(1), ChangeKind::Additive),
+            (Language::Ts, Some(0), ChangeKind::Additive),
+            (Language::Ts, Some(2), ChangeKind::Additive),
+            (Language::Ts, Some(3), ChangeKind::Patch),
+            (Language::Ts, Some(4), ChangeKind::Patch),
+        ] {
+            assert_eq!(
+                change_kind_since(&changes, language, previous),
+                Ok(expected)
+            );
+        }
+        assert!(change_kind_since(&changes, Language::Rust, Some(5)).is_err());
     }
 
     /// The format, spelled out: a reader in another language must agree.

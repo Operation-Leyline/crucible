@@ -192,7 +192,7 @@ cannot set the name, version, `crucible`, `files`, `private` or
 | `agents` | a Markdown file copied into the package as `AGENTS.md`, in place of the generated one (every language) |
 | `keywords` | where the ecosystem has them, checked against its rules (crates.io: at most 5, at most 20 characters, ASCII letters, digits, `_`, `-`, `+`, starting with a letter); a keyword that breaks them is an error |
 | `private` | never a public registry: a channel must be named and must not be a public default (registry.npmjs.org, crates.io, pypi.org, ...), and the package carries the native guard |
-| `provenance` | `"full"`; `"minimal"` comes later (section 4) |
+| `provenance` | `"full"` (default) or `"minimal"` (section 4) |
 
 An SDK with `audience = "internal"` is refused on a public channel,
 whatever `private` says.
@@ -251,14 +251,11 @@ release on its channel:
 These are Cargo's and npm's caret rules. 1.0 is never computed; raising
 the floor to `1.0.0` makes it.
 
-**Phase 1 takes Pigeon's rule.** Every change is a patch unless a human
-says more, with the floor in the file or `--bump rust=minor` on the run.
-Both are recorded in the release record. For a `.cru` service, it warns
-when `serviceVersion` changed since the last release (schema-1
-`crucible.json` records it) and suggests `--bump major`; it compares the
-SDK's own release, which on an SDK line never changes. Computed kinds
-come later, and only ever raise the bump; the model check (below) is
-built.
+The planner combines the generator change log with the model check below.
+The version floor and any explicit `--bump rust=minor` can raise the
+result. For a `.cru` service, it warns when `serviceVersion` changed
+since the last release and suggests `--bump major`. On an SDK line,
+the service version is fixed.
 
 **First release.** An empty channel looks the same as a private channel
 read without credentials: npm answers 404 to both. So the first release
@@ -321,10 +318,17 @@ same way. Entries are per language, not per feature: a coarse entry can
 bump an SDK that never touches the changed code, but never misses a break.
 They are ordered by `id`, not by Crucible version, because services pin
 Crucible by Git revision and the workspace version moves only at a
-release. The generator embeds the log, `crucible.json` records the highest
-`id`, and the plan counts the entries in between, so a change on `main`
-counts as soon as a service builds with it. Phase 1 seeds the log with
-entry `0` *(built)*. The *stable-surface diff* checklist in
+release. The generator embeds the log, and the release artifact's root
+`crucible.json` records the highest `id` as `generatorChanges`. The
+planner uses the strongest entry strictly above that counter for the
+SDK's language, including entries with `languages = ["*"]`. If no entry
+matches, a content change is a patch. When an older artifact has no
+counter, the planner considers the full applicable history. If the
+artifact's counter is newer than the running generator's, a changed
+release or higher version floor needs an explicit `--bump`. Unchanged
+content at the same floor still skips the release.
+
+The *stable-surface diff* checklist in
 [releases.md](releases.md) gains the rule: a PR that changes a generator's
 public output or a runtime's public API adds an entry.
 
@@ -372,10 +376,11 @@ never planned on its own, but needs `--bump <name>=patch|minor|major`
 
 ## 4. Provenance
 
-*(Built for Rust and TypeScript packages, except `source`, which only
-`crucible sdk build` writes, and `provenance = "minimal"`.)* Every package carries `crucible.json` and `crucible-model.json`, side by
-side, where `crucible.json` is today. Rust gains both at the crate root,
-which `cargo package` includes, and npm's `files` lists both:
+Rust, TypeScript and API reference packages carry `crucible.json` and
+`crucible-model.json` at the package root. Other SDK release packages
+record the generator change counter in a schema-1 root `crucible.json`.
+Cargo includes the root provenance files, and npm's `files` lists both
+for TypeScript SDKs. A full schema-2 record looks like this.
 
 ```json
 {
@@ -415,11 +420,15 @@ which `cargo package` includes, and npm's `files` lists both:
   `source.commit` reproduces it. An untracked or modified input fails the
   build, unless `--allow-dirty`, which records `"dirty": true` in
   provenance. Development exports carry no `source`. Today's files have no `schemaVersion` and read as 1.
-- **`provenance = "minimal"` (later)** leaves `source` and
-  `generatorRevision` out of a public package built from a private
-  repository. The release record keeps them, and `publish` tags the
-  service repository `sdk/<name>/v<version>` at the source commit, which
-  needs `contents: write`.
+- **`provenance = "minimal"`** omits `source` and `generatorRevision`
+  from the package record. Set it in `[defaults]`, or override it per SDK
+  or in `[docs]`. The build's `plan.json` keeps the source repository
+  and commit, plus the generator revision when available.
+  Git distribution commit messages also omit the service commit in
+  minimal mode. Publication writes to the configured distribution
+  channel only. The service repository can use `contents: read` in
+  both modes. If a provenance-only change needs to replace the current
+  published artifact, raise the SDK's version floor to trigger a release.
 
 **Content digest.** `contentDigest` covers the package's files as
 *generated*, except `crucible.json`, `crucible-model.json` and
@@ -543,6 +552,14 @@ it takes its floor or the development version.
 A failed test leaves the directory for inspection and writes no
 `release.json`. **`verify`** re-hashes every artifact against
 `release.json`, so the directory can move between jobs.
+
+`crucible sdk describe` and the packaged API reference emit
+`crucible.sdks/1` with a boolean `public` per SDK. It is true for an
+external, non-private SDK on a Git channel or on an npm channel with
+public access. For npm, omitted access counts as public on
+`registry.npmjs.org`. An SDK without a channel has `public: false`.
+The separate `released` field records whether the description names a
+released version.
 
 **`publish`** prints its commands unless `--execute`. For each SDK it
 checks the channel (section 3), uploads, and journals the upload:
