@@ -17,6 +17,11 @@ version's section when it is prepared.
 
 ### Fixed
 
+- The Rust client rejects form feed in JSON response bodies while preserving
+  omitted document payloads and explicit JSON null.
+
+- Publishable Rust crate packages include the repository NOTICE.
+
 - A number in place of a tagged enum keeps its member, map-entry or list-index
   path when the JSON is valid. Malformed bodies still have an empty path.
 

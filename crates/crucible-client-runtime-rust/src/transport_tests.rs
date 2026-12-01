@@ -587,13 +587,22 @@ fn documentation_body_guard_distinguishes_null_from_effective_omission() {
         reason: String,
     }
     let headers = HeaderMap::new();
-    // Preserve the ordinary runtime's existing null-as-empty behavior.
-    assert_eq!(
-        decode_modelled::<Defaulted>(&INFO, &headers, b"null")
-            .unwrap()
-            .reason,
-        "access/needed"
-    );
+    for body in [b"null".as_slice(), b" \tnull\r\n"] {
+        assert_eq!(
+            decode_modelled::<Defaulted>(&INFO, &headers, body)
+                .unwrap()
+                .reason,
+            "access/needed"
+        );
+    }
+    for body in [
+        b"\x0cnull".as_slice(),
+        b"null\x0c",
+        b"null\x0b",
+        b"null\xc2\xa0",
+    ] {
+        assert!(decode_modelled::<Defaulted>(&INFO, &headers, body).is_none());
+    }
     for body in [b"".as_slice(), b"{}", b" \t\r\n "] {
         assert_eq!(
             decode_documented_modelled::<Defaulted>(&INFO, &headers, body)
@@ -616,7 +625,7 @@ fn documentation_body_guard_distinguishes_null_from_effective_omission() {
 }
 
 #[test]
-fn documentation_json_payload_guard_preserves_values_and_absence() {
+fn json_payload_responses_preserve_values_and_absence() {
     use crucible_wire::field::Field;
 
     static MEMBERS: [MemberInfo; 1] = [crate::__generated::member_info(
@@ -628,36 +637,35 @@ fn documentation_json_payload_guard_preserves_values_and_absence() {
     )];
     static INFO: ErrorInfo =
         crate::__generated::error_info("Document", 423, Fault::Client, false, false, &MEMBERS);
-    #[derive(Debug, serde::Deserialize)]
+    #[derive(Debug, serde::Deserialize, serde::Serialize)]
     struct Document {
         #[serde(default)]
         data: Field<Value>,
     }
+    struct DocumentOutput;
+    impl Operation for DocumentOutput {
+        const INFO: &'static OperationInfo = Probe::INFO;
+        type Input = Unit;
+        type Output = Document;
+    }
     let headers = HeaderMap::new();
-    for body in [b"".as_slice(), b" \t\r\n"] {
-        assert_eq!(
-            decode_documented_modelled::<Document>(&INFO, &headers, body)
-                .unwrap()
-                .data,
-            Field::Absent,
-            "payload {body:?}"
-        );
+    let assert_payload = |body: &'static [u8], expected: Field<Value>| {
+        let output =
+            decode_output::<DocumentOutput, Known>(&MEMBERS, &headers, &Bytes::from_static(body))
+                .unwrap();
+        let modelled = decode_modelled::<Document>(&INFO, &headers, body).unwrap();
+        let documented = decode_documented_modelled::<Document>(&INFO, &headers, body).unwrap();
+        for decoded in [output, modelled, documented] {
+            assert_eq!(decoded.data, expected, "payload {body:?}");
+        }
+    };
+    for body in [b"".as_slice(), b" ", b"\t", b"\r", b"\n", b" \t\r\n"] {
+        assert_payload(body, Field::Absent);
     }
     for body in [b"{}".as_slice(), b"[]", b"42", b"true", br#""NaN""#] {
-        let expected = Field::Value(serde_json::from_slice::<Value>(body).unwrap());
-        let decoded = decode_documented_modelled::<Document>(&INFO, &headers, body).unwrap();
-        assert_eq!(decoded.data, expected, "payload {body:?}");
+        assert_payload(body, Field::Value(serde_json::from_slice(body).unwrap()));
     }
-    assert_eq!(
-        decode_documented_modelled::<Document>(&INFO, &headers, b"null")
-            .unwrap()
-            .data,
-        Field::Null
-    );
-    // Preserve the legacy reader's existing form-feed-as-absence behavior;
-    // configured documentation enforces the canonical JSON syntax boundary.
-    assert!(decode_modelled::<Document>(&INFO, &headers, b"\x0c").is_some());
-    assert!(decode_modelled::<Document>(&INFO, &headers, b"\x0b").is_none());
+    assert_payload(b" \tnull\r\n", Field::Null);
     for body in [
         b"NaN".as_slice(),
         b"Infinity",
@@ -667,8 +675,24 @@ fn documentation_json_payload_guard_preserves_values_and_absence() {
         b"\x0c",
         b"\xc2\xa0",
     ] {
+        assert!(
+            matches!(
+                decode_output::<DocumentOutput, Known>(
+                    &MEMBERS,
+                    &headers,
+                    &Bytes::from_static(body)
+                ),
+                Err(Error::Decode(_))
+            ),
+            "payload {body:?}"
+        );
+        assert!(decode_modelled::<Document>(&INFO, &headers, body).is_none());
         assert!(decode_documented_modelled::<Document>(&INFO, &headers, body).is_none());
     }
+}
+
+#[test]
+fn raw_payloads_preserve_bytes() {
     static TEXT: [MemberInfo; 1] = [crate::__generated::member_info(
         "data",
         Location::TextPayload("text/plain"),
@@ -682,7 +706,8 @@ fn documentation_json_payload_guard_preserves_values_and_absence() {
     struct Text {
         data: String,
     }
-    for body in ["", "NaN", " \t\r\n", "\u{000b}"] {
+    let headers = HeaderMap::new();
+    for body in ["", "NaN", " \t\r\n", "\u{000b}\u{000c}\u{00a0}"] {
         assert_eq!(
             decode_documented_modelled::<Text>(&RAW_INFO, &headers, body.as_bytes())
                 .unwrap()
@@ -690,4 +715,18 @@ fn documentation_json_payload_guard_preserves_values_and_absence() {
             body
         );
     }
+    static BLOB: [MemberInfo; 1] = [crate::__generated::member_info(
+        "data",
+        Location::Payload("application/octet-stream"),
+        Scalar::Json,
+        &crucible_wire::operation::Redaction::Public,
+        &[],
+    )];
+    #[derive(serde::Deserialize)]
+    struct Blob {
+        data: crate::Blob,
+    }
+    let body = Bytes::from_static(b" \x0b\x0c\xc2\xa0\xff");
+    let decoded: Blob = read_response(&BLOB, &headers, &body, || body.clone()).unwrap();
+    assert_eq!(decoded.data.as_ref(), body.as_ref());
 }

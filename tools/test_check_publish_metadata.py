@@ -78,6 +78,30 @@ class ProblemsTest(unittest.TestCase):
         self.assertEqual(check.problems(crate, {"a": True, "c": False}), ["missing readme"])
 
 
+class NoticeTest(unittest.TestCase):
+    def test_notice_must_match_repository_and_ship_in_cargo_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "Cargo.toml"
+            manifest_text = '[package]\nname = "notice-test"\nversion = "0.1.0"\n'
+            manifest.write_text(manifest_text, encoding="utf-8")
+            (root / "src").mkdir()
+            (root / "src/lib.rs").touch()
+            crate = package("notice-test", manifest_path=str(manifest))
+            notice = b"Canonical notice\n"
+            self.assertEqual(check.notice_problems(crate, notice), ["missing NOTICE"])
+            (root / "NOTICE").write_bytes(b"Stale notice\n")
+            self.assertEqual(check.notice_problems(crate, notice), [
+                "NOTICE differs from the repository NOTICE",
+            ])
+            (root / "NOTICE").write_bytes(notice)
+            self.assertEqual(check.notice_problems(crate, notice), [])
+            manifest.write_text(manifest_text + 'exclude = ["NOTICE"]\n', encoding="utf-8")
+            self.assertEqual(check.notice_problems(crate, notice), [
+                "NOTICE is excluded from the Cargo package",
+            ])
+
+
 class OrderTest(unittest.TestCase):
     def test_dependencies_come_first_and_ties_sort_by_name(self):
         packages = [

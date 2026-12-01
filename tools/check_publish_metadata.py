@@ -94,6 +94,25 @@ def problems(package, members):
     return found
 
 
+def notice_problems(package, notice):
+    """Check the canonical NOTICE is present in Cargo's package file list."""
+    manifest = Path(package["manifest_path"])
+    copy = manifest.parent / "NOTICE"
+    if not copy.is_file():
+        return ["missing NOTICE"]
+    if copy.read_bytes() != notice:
+        return ["NOTICE differs from the repository NOTICE"]
+    result = subprocess.run(
+        ["cargo", "package", "--list", "--allow-dirty", "--manifest-path", str(manifest)],
+        capture_output=True, text=True,
+    )
+    if result.returncode:
+        return [f"cargo package --list failed: {result.stderr.strip()}"]
+    if "NOTICE" not in result.stdout.splitlines():
+        return ["NOTICE is excluded from the Cargo package"]
+    return []
+
+
 def publish_order(packages):
     """Dependencies first; ties broken by name so the order is deterministic.
 
@@ -129,11 +148,19 @@ def main(argv=None):
     packages = workspace_packages(args.root)
     members = {p["name"]: publishable(p) for p in packages}
     report = {p["name"]: problems(p, members) for p in sorted(packages, key=lambda p: p["name"])}
+    notice = args.root / "NOTICE"
+    if notice.is_file():
+        canonical_notice = notice.read_bytes()
+        for p in packages:
+            if publishable(p):
+                report[p["name"]].extend(notice_problems(p, canonical_notice))
+    else:
+        report["<workspace>"] = ["missing repository NOTICE"]
     try:
         order = publish_order(packages)
     except ValueError as error:
         order = None
-        report["<workspace>"] = [str(error)]
+        report.setdefault("<workspace>", []).append(str(error))
 
     if args.json:
         print(json.dumps({"problems": report, "order": order}, indent=2))
