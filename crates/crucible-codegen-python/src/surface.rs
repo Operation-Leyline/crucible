@@ -30,6 +30,9 @@ pub fn surface(service: &Service, options: &Options) -> surface::Surface {
     let mut platform = BTreeSet::new();
     let mut out = surface::Surface::new("python", package, ClientType::new(client, construct));
     out.endpoint.clone_from(&options.endpoint);
+    if options.content_sha256 {
+        out.middleware.push(surface::Middleware::content_sha256());
+    }
     for operation in &service.operations {
         let mut entry = Operation::new(method_name(operation.name()));
         entry.paginators = operation

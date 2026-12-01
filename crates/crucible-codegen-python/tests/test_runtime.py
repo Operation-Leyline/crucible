@@ -31,7 +31,7 @@ def assert_error_metadata(test, error, case):
 
 
 def retry_schema(safe):
-    return {"bearer": False, "shapes": {name: {"name": name, "members": {}, "error": {
+    return {"bearer": False, "shapes": {name: {"name": name, "kind": "structure", "members": {}, "error": {
         "status": 429 if name == "Throttled" else 400,
         "retryable": name != "Ordinary", "throttling": name == "Throttled", "headers": [],
     }} for name in ("Ordinary", "Transient", "Throttled")}, "operations": {"RetryCase": {

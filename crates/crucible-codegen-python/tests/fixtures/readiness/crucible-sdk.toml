@@ -1,0 +1,8 @@
+schema_version = 1
+model = "model"
+
+[sdk.python]
+out = "generated"
+package = "notes-client"
+module_name = "notes_client"
+middleware = ["content-sha256"]

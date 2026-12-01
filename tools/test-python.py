@@ -1,6 +1,7 @@
 """Generate, type-check, and exercise a Python SDK with this interpreter."""
 import os
 import queue
+import shutil
 from sdk_test_support import version_header_model
 from pathlib import Path
 import subprocess
@@ -63,6 +64,16 @@ def qualify(package):
         "--package-name", "docs-client", "--module-name", "docs_client")
     run(sys.executable, "-m", "mypy", str(docs / "src"))
     protocols.append(docs)
+    readiness = package.parent / "readiness"
+    shutil.copytree(ROOT / "crates/crucible-codegen-python/tests/fixtures/readiness", readiness)
+    run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "sdk", "generate",
+        "--file", str(readiness / "crucible-sdk.toml"))
+    notes = readiness / "generated"
+    run(sys.executable, "-m", "mypy", str(notes / "src"))
+    run(sys.executable, "-m", "mypy", "--strict", "--follow-imports=silent",
+        "crates/crucible-codegen-python/tests/fixtures/readiness/consumer.py",
+        env=dict(os.environ, MYPYPATH=str(notes / "src")))
+    protocols.append(notes)
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(str(item / "src") for item in (package, extended, payload, policy, permissions, *protocols, *payload_bindings)))
     run(sys.executable, "-m", "mypy", str(package / "src"))
     run(sys.executable, "-m", "mypy", str(extended / "src"))

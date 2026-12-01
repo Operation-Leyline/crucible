@@ -5,6 +5,7 @@ import asyncio
 import base64
 import binascii
 import copy
+import hashlib
 import inspect
 import ipaddress
 import json
@@ -17,7 +18,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from email.utils import format_datetime, parsedate_to_datetime
 from enum import IntEnum, StrEnum
-from typing import Any, Callable, Self
+from typing import Any, Callable, Never, Self
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 import httpx
@@ -135,10 +136,9 @@ class ResourcePermissions:
     permissions: tuple[PermissionDescription, ...]
 
 
-# BEGIN ERROR DOCUMENTATION
-def _reject_json_constant(value: str) -> Any:
+def _reject_json_constant(value: str) -> Never:
     raise ValueError(f"invalid JSON constant: {value}")
-# END ERROR DOCUMENTATION
+
 
 def _json(value: Any) -> str:
     """Write Decimal as a JSON number without passing through binary floats."""
@@ -458,6 +458,8 @@ class _Codec:
 
 
 class _Base:
+    _content_sha256 = False
+
     def __init__(self, *, endpoint: str, schema: dict[str, Any], classes: dict[str, Any],
                  token: Any = None, headers: dict[str, str] | None = None,
                  max_attempts: int = 3, base_delay: float = 0.1, max_delay: float = 20,
@@ -614,6 +616,14 @@ class _Base:
         op["sensitiveQuery"] = frozenset(sensitive_query)
         return op, self._endpoint + uri, body, headers
 
+    def _apply_content_sha256(self, request: httpx.Request, *, has_body: bool) -> None:
+        header = "x-amz-content-sha256"
+        if not self._content_sha256 or header in request.headers:
+            return
+        body = request.content
+        if has_body or body or request.method in ("POST", "PUT", "PATCH"):
+            request.headers[header] = hashlib.sha256(body).hexdigest()
+
     def _bearer(self, op: dict[str, Any], request: httpx.Request) -> Any:
         """The token to send, or None when the operation is anonymous, the request already has one, or none is set."""
         if not op["bearer"] or preset_auth(request):
@@ -664,24 +674,16 @@ class _Base:
                 parsed = self._codec.read_header(m, response.headers[header], bindings.get("headerEncodings", {}).get(member),
                                                 bindings.get("timestampFormats", {}).get(member))
                 values[member] = self._codec.convert(m["target"], parsed, fmt=m["format"])
+            elif isinstance(values, dict):
+                # This member belongs to the header even when the header is absent.
+                values.pop(member, None)
 
     @staticmethod
-    def _payload(bindings: dict[str, Any], body: bytes,
-# BEGIN ERROR DOCUMENTATION
-                 *, error_json: tuple[bool, Any] | None = None,
-# END ERROR DOCUMENTATION
-                 ) -> Any:
+    def _payload(bindings: dict[str, Any], body: bytes) -> Any:
         kind = bindings.get("payloadKind", "blob")
         if kind == "string":
             return body.decode("utf-8")
         if kind == "document":
-# BEGIN ERROR DOCUMENTATION
-            if error_json is not None:
-                valid, value = error_json
-                if not valid:
-                    raise ValueError("error document payload requires valid JSON")
-                return value
-# END ERROR DOCUMENTATION
             return json.loads(body, parse_float=Decimal) if body else None
         return body
 
@@ -697,26 +699,14 @@ class _Base:
                                       if payload is not None else json.loads(body, parse_float=Decimal) if body else {})
             self._response_bindings(target, op["response"], response, values)
             return self._codec.convert(target, values, decode=True)
-# BEGIN ERROR DOCUMENTATION
-        documentation_body_absent = not body.strip(b" \t\r\n")
-        documentation_body_valid = documentation_body_absent
-        documentation_json: tuple[bool, Any] = (documentation_body_absent, None)
-# END ERROR DOCUMENTATION
+        body_absent = not body.strip(b" \t\r\n")
+        valid_json = True
         try:
-            fields = json.loads(
-                body, parse_float=Decimal,
-# BEGIN ERROR DOCUMENTATION
-                parse_constant=_reject_json_constant,
-# END ERROR DOCUMENTATION
-            )
-# BEGIN ERROR DOCUMENTATION
-            documentation_body_valid = isinstance(fields, dict)
-            documentation_json = (True, fields)
-# END ERROR DOCUMENTATION
+            parsed = json.loads(body, parse_float=Decimal, parse_constant=_reject_json_constant) if not body_absent else {}
         except (ValueError, UnicodeDecodeError):
-            fields = {}
-        if not isinstance(fields, dict):
-            fields = {}
+            valid_json = False
+            parsed = None
+        fields = parsed if isinstance(parsed, dict) else {}
         name = response.headers.get("x-crucible-error", fields.get("__type"))
         if not isinstance(name, str):
             name = None
@@ -737,25 +727,20 @@ class _Base:
             error = shape["error"]
             try:
                 payload = error.get("payload")
-                if payload is not None:
-# BEGIN ERROR DOCUMENTATION
-                    if error.get("payloadKind") == "document" and documentation_body_absent:
-                        fields = {}
-                    else:
-                        fields = {payload[0]: self._payload(error, body, error_json=documentation_json)}
-# END ERROR DOCUMENTATION
-# BEGIN LEGACY ERROR MEMBERS
+                if payload is None:
+                    if not valid_json or not isinstance(parsed, dict):
+                        raise ValueError("modeled error body requires an object")
+                elif error.get("payloadKind") == "document":
+                    if not valid_json:
+                        raise ValueError("error document payload requires valid JSON")
+                    fields = {} if body_absent else {payload[0]: parsed}
+                else:
                     fields = {payload[0]: self._payload(error, body)}
-# END LEGACY ERROR MEMBERS
                 self._response_bindings(target, error, response, fields)
-# BEGIN ERROR DOCUMENTATION
-                if payload is None and not documentation_body_valid:
-                    raise ValueError("modeled error body requires an object")
                 converted = self._codec.members(shape, fields, decode=True, strict=True)
-# END ERROR DOCUMENTATION
 # BEGIN LEGACY ERROR MEMBERS
-                for key, m in shape["members"].items():
-                    converted[m["attribute"]] = self._codec.convert(m["target"], fields.get(key, UNSET), decode=True, fmt=m["format"])
+                for member in shape["members"].values():
+                    converted.setdefault(member["attribute"], UNSET)
 # END LEGACY ERROR MEMBERS
                 cls = self._codec.classes[target]
             except (ValueError, TypeError, OverflowError, AttributeError):
@@ -773,7 +758,7 @@ class _Base:
                 if isinstance(reason, str):
                     doc_url = documentation["reasonUrls"].get(reason, doc_url)
 # END ERROR DOCUMENTATION
-        message = fields.get("message")
+        message = converted.get("message", fields.get("message"))
         raise cls(name=name if name is not None else "UnknownError",
                   message=message if isinstance(message, str) else f"HTTP {response.status_code}",
                   metadata=metadata, retryable=error.get("retryable", False),
@@ -938,6 +923,7 @@ class SyncClient(_Base):
                 raise TypeError("use AsyncClient with an async token provider")
             for middleware in self._middleware:
                 middleware(request)
+            self._apply_content_sha256(request, has_body=body is not None)
             if token is not None:
                 apply_auth(request, token)
             _check_credentials(request)
@@ -1067,6 +1053,7 @@ class AsyncClientBase(_Base):
                 result = middleware(request)
                 if inspect.isawaitable(result):
                     await result
+            self._apply_content_sha256(request, has_body=body is not None)
             if token is not None:
                 apply_auth(request, token)
             _check_credentials(request)

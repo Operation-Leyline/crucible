@@ -224,6 +224,7 @@ fn other_languages_are_not_stamped_yet() {
     #[cfg(feature = "python")]
     {
         let files = Client::Python(crucible_codegen::PythonOptions {
+            content_sha256: false,
             metadata: Default::default(),
             package_name: "weather".into(),
             module_name: "weather".into(),

@@ -24,6 +24,7 @@ impl<'a> PythonSdk<'a> {
             name: name.into(),
             audience: crucible_codegen::Audience::External,
             options: PythonOptions {
+                content_sha256: false,
                 metadata: Default::default(),
                 package_name: native_name.replace('_', "-"),
                 module_name: native_name,

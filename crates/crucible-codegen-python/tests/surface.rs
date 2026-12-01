@@ -14,6 +14,7 @@ fn load(name: &str) -> crucible_ir::ir::Service {
 
 fn options(endpoint: Option<&str>) -> Options {
     Options {
+        content_sha256: false,
         metadata: Default::default(),
         package_name: "weather-client".into(),
         module_name: "weather_client".into(),
@@ -66,7 +67,7 @@ fn assert_declared(service: &crucible_ir::ir::Service, options: &Options, surfac
         .unwrap();
     let block = class_block(&client, class);
     assert!(block.starts_with(&format!("class {class}(SyncClient):")));
-    assert!(init.contains(&format!("from .client import {class}, ")));
+    assert!(init.contains(&format!("from .client import {class} as {class}, ")));
     // The constructor takes the endpoint keyword the construct passes.
     assert!(block.contains("def __init__(self, endpoint: str | None = None, **kwargs: Any)"));
     assert_eq!(surface.operations.len(), service.operations.len());
@@ -115,7 +116,7 @@ fn assert_declared(service: &crucible_ir::ir::Service, options: &Options, surfac
                 .strip_prefix(qualifier.as_str())
                 .unwrap();
             assert!(
-                init.contains(&format!("    {name},\n")),
+                init.contains(&format!("    {name} as {name},\n")),
                 "{name} is exported"
             );
             let block = class_block(&models, name);
