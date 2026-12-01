@@ -11,7 +11,7 @@ use bytes::Bytes;
 use crucible_wire::bound::{self, BoundValue};
 use crucible_wire::operation::{ErrorInfo, Location, MemberInfo, Operation, Scalar, Segment};
 use crucible_wire::split;
-use crucible_wire::text::{header_text, scalar_text as text};
+use crucible_wire::text::{empty_json_body, header_text, scalar_text as text};
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -651,7 +651,7 @@ fn read_response<T: DeserializeOwned>(
                 bound.push((member.name, BoundValue::Text(Cow::Borrowed(text))));
             }
             // No body is an absent value.
-            Location::DocumentPayload(_) if body.trim_ascii().is_empty() => {}
+            Location::DocumentPayload(_) if empty_json_body(body) => {}
             Location::DocumentPayload(_) => bound.push((member.name, BoundValue::RawJson(body))),
             // The body is the payload, whatever it holds; it shares the
             // response's buffer.
@@ -660,7 +660,7 @@ fn read_response<T: DeserializeOwned>(
         return bound::read_http(&[], bound, members).map_err(|error| error.to_string());
     }
     // An operation without output answers `null` or nothing; both read as `{}`.
-    let body = if body.trim_ascii() == b"null" {
+    let body = if body.trim_ascii() == b"null" && serde_json::from_slice::<()>(body).is_ok() {
         &[]
     } else {
         body
@@ -732,7 +732,7 @@ pub fn decode_documented_modelled<T: DeserializeOwned>(
         Some((member, _)) if matches!(member.location, Location::DocumentPayload(_)) => true,
         Some(_) => return decode_modelled(info, headers, body),
     };
-    if !crucible_wire::text::empty_json_body(body)
+    if !empty_json_body(body)
         && ((!json_payload && body.trim_ascii().first() != Some(&b'{'))
             || serde_json::from_slice::<serde::de::IgnoredAny>(body).is_err())
     {

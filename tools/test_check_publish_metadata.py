@@ -1,6 +1,11 @@
+from contextlib import redirect_stdout
+from io import StringIO
+import json
 from pathlib import Path
+from subprocess import CompletedProcess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import check_publish_metadata as check
 
@@ -76,6 +81,69 @@ class ProblemsTest(unittest.TestCase):
     def test_dev_dependencies_do_not_block_publishing(self):
         crate = package("a", deps=[path_dep("c", req="*", kind="dev")])
         self.assertEqual(check.problems(crate, {"a": True, "c": False}), ["missing readme"])
+
+
+class NoticeTest(unittest.TestCase):
+    def test_notice_must_match_repository_and_ship_in_cargo_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "Cargo.toml"
+            manifest_text = '[package]\nname = "notice-test"\nversion = "0.1.0"\n'
+            manifest.write_text(manifest_text, encoding="utf-8")
+            (root / "src").mkdir()
+            (root / "src/lib.rs").touch()
+            crate = package("notice-test", manifest_path=str(manifest))
+            notice = b"Canonical notice\n"
+            self.assertEqual(check.notice_problems(crate, notice), ["missing NOTICE"])
+            (root / "NOTICE").write_bytes(b"Stale notice\n")
+            self.assertEqual(check.notice_problems(crate, notice), [
+                "NOTICE differs from the repository NOTICE",
+            ])
+            (root / "NOTICE").write_bytes(notice)
+            self.assertEqual(check.notice_problems(crate, notice), [])
+            manifest.write_text(manifest_text + 'exclude = ["NOTICE"]\n', encoding="utf-8")
+            self.assertEqual(check.notice_problems(crate, notice), [
+                "NOTICE is excluded from the Cargo package",
+            ])
+
+    def test_package_listing_failure_reports_cargo_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            notice = b"Canonical notice\n"
+            (root / "NOTICE").write_bytes(notice)
+            crate = package("a", manifest_path=str(root / "Cargo.toml"))
+            failure = CompletedProcess([], 101, stdout="", stderr="invalid manifest\n")
+            with patch.object(check.subprocess, "run", return_value=failure):
+                self.assertEqual(check.notice_problems(crate, notice), [
+                    "cargo package --list failed: invalid manifest",
+                ])
+
+    def test_missing_workspace_notice_and_cycle_are_both_reported(self):
+        packages = [
+            package("a", deps=[path_dep("b")]),
+            package("b", deps=[path_dep("a")]),
+        ]
+        output = StringIO()
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(output):
+            with patch.object(check, "workspace_packages", return_value=packages):
+                self.assertEqual(check.main(["--json", "--root", directory]), 1)
+        self.assertEqual(json.loads(output.getvalue())["problems"]["<workspace>"], [
+            "missing repository NOTICE",
+            "dependency cycle among: a, b",
+        ])
+
+    def test_notice_checked_only_for_publishable_crates(self):
+        published = package("a")
+        private = package("b", publish=[])
+        notice = b"Canonical notice\n"
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(StringIO()):
+            (Path(directory) / "NOTICE").write_bytes(notice)
+            with (
+                patch.object(check, "workspace_packages", return_value=[published, private]),
+                patch.object(check, "notice_problems", return_value=[]) as notice_check,
+            ):
+                check.main(["--json", "--root", directory])
+        notice_check.assert_called_once_with(published, notice)
 
 
 class OrderTest(unittest.TestCase):
