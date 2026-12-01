@@ -108,6 +108,26 @@ test("a write without a body still carries the empty body's digest; a bodiless r
     [empty, empty, empty, null, null]);
 });
 
+test("digest forwards a fresh buffered request after an async wait", async () => {
+  const body = new Uint8Array([0x00, 0xff, 0x80, 0x41]);
+  const request = new Request("https://example.test", { method: "POST", body, redirect: "manual" });
+  request.clone = () => { throw new Error("digest must not tee the request body"); };
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", body));
+  const expected = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+  await contentSha256(request, async pending => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.ok(pending !== request);
+    assert.equal(request.bodyUsed, true);
+    assert.equal(request.headers.get("x-amz-content-sha256"), null);
+    const outgoing = new Request(pending);
+    assert.equal(outgoing.method, "POST");
+    assert.equal(outgoing.redirect, "manual");
+    assert.equal(outgoing.headers.get("x-amz-content-sha256"), expected);
+    assert.deepEqual(new Uint8Array(await outgoing.arrayBuffer()), body);
+    return new Response(null);
+  });
+});
+
 test("bound longs, exact request body digest and pre-dispatch overflow", async () => {
   let attempts = 0;
   const schema = structure(() => ({ count: long }), {}, ["count"]);

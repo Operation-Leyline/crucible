@@ -760,7 +760,12 @@ export interface ErrorSpec {
 export type Fetch = (input: Request) => Promise<Response>;
 /** The next middleware or fetch transport in the request chain. */
 export type Next = (request: Request) => Promise<Response>;
-/** Sees every attempt of every request, in order, before it is sent. */
+/**
+ * Sees every attempt of every request, in order, before it is sent.
+ * Middleware that resends a request with a body should read the bytes once
+ * and build a fresh Request with those bytes for each attempt. Cloning tees
+ * the stream, and garbage collection can cancel a branch in Node.
+ */
 export type Middleware = (request: Request, next: Next) => Promise<Response>;
 /** A bearer token or a provider invoked for each request attempt; undefined means unavailable. */
 export type TokenProvider = string | (() => string | undefined | Promise<string | undefined>);
@@ -1030,15 +1035,21 @@ export class Transport {
   }
 
   async #send<O>(operation: OperationSpec, input: object, options: RequestOptions): Promise<O> {
-    // Preserve write-back of generated tokens, but replay one logical input even
-    // when the caller changes its mutable objects while a request is in flight.
-    const values = snapshotValue(withIdempotencyToken(operation, input)) as Record<string, unknown>;
+    // Prepare one logical request before middleware or the caller can change
+    // its inputs between attempts.
+    options.signal?.throwIfAborted();
+    const values = snapshotValue(input) as Record<string, unknown>;
+    const tokenMember = operation.idempotencyToken;
+    if (tokenMember !== undefined && values[tokenMember] === undefined) {
+      values[tokenMember] = globalThis.crypto.randomUUID();
+    }
+    const makeRequest = this.#prepareRequest(operation, values, options);
     const retry = this.#config.retry === false ? { maxAttempts: 1 } : (this.#config.retry ?? {});
     const maxAttempts = Math.max(1, retry.maxAttempts ?? 3);
     for (let attempt = 1; ; attempt++) {
       // Invalid inputs are caller errors, not transport failures.
       options.signal?.throwIfAborted();
-      let request = this.#request(operation, values, options);
+      let request = makeRequest();
       if (operation.stream !== undefined) request.headers.set("accept", "text/event-stream; crucible-stream=1");
       if (operation.bearer ?? this.#bearer) {
         try { request = await authenticate(request, this.#config); }
@@ -1094,7 +1105,7 @@ export class Transport {
     return chain(request);
   }
 
-  #request(operation: OperationSpec, values: Record<string, unknown>, options: RequestOptions): Request {
+  #prepareRequest(operation: OperationSpec, values: Record<string, unknown>, options: RequestOptions): () => Request {
     const encoded = toWire(operation.input, values) as Record<string, unknown>;
     const path = operation.path
       .map(segment => {
@@ -1161,7 +1172,7 @@ export class Transport {
     if (operation.apiVersion !== undefined) headers.set(operation.apiVersionHeader ?? "crucible-version", operation.apiVersion);
     // A followed redirect would resend credential headers to wherever the
     // Location points; the 3xx is returned to the caller instead.
-    return new Request(url, { method: operation.method, headers, body, signal: options.signal, redirect: "manual" });
+    return () => new Request(url, { method: operation.method, headers, body, signal: options.signal, redirect: "manual" });
   }
 
   #decodeOutput(operation: OperationSpec, response: Response, text: string, bytes: Uint8Array | undefined): unknown {
@@ -1266,20 +1277,6 @@ function errorName(
   return byStatus.length === 1 ? byStatus[0] : undefined;
 }
 
-function withIdempotencyToken(operation: OperationSpec, input: object): object {
-  const member = operation.idempotencyToken;
-  const record = input as Record<string, unknown>;
-  if (member === undefined || (Object.hasOwn(record, member) && record[member] !== undefined)) return input;
-  // Written into the caller's own object when it can be, so resending that
-  // object after a failure replays the request instead of repeating it.
-  const token = globalThis.crypto.randomUUID();
-  if (Object.isExtensible(input)) {
-    Object.defineProperty(record, member, { value: token, enumerable: true, writable: true, configurable: true });
-    return input;
-  }
-  return { ...record, [member]: token };
-}
-
 function scalar(value: unknown, schema: Schema | undefined): string {
   if (value instanceof Date) {
     const format = schema?.kind === "timestamp" ? schema.format : "date-time";
@@ -1311,7 +1308,8 @@ function readHeaders(
 ): void {
   for (const [member, header, schema] of bindings ?? []) {
     const text = headers.get(header);
-    if (text !== null) Object.defineProperty(into, member, { value: encodings?.[member]==="base64"?(schema?.kind==="list"?splitHeader(text).map(decodeMedia):decodeMedia(text)):parseHeader(text, schema, wire), enumerable: true, writable: true, configurable: true });
+    if (text === null) delete into[member];
+    else Object.defineProperty(into, member, { value: encodings?.[member]==="base64"?(schema?.kind==="list"?splitHeader(text).map(decodeMedia):decodeMedia(text)):parseHeader(text, schema, wire), enumerable: true, writable: true, configurable: true });
   }
 }
 
@@ -1377,10 +1375,11 @@ export const contentSha256: Middleware = async (request, next) => {
   if (request.headers.has("x-amz-content-sha256")) return next(request);
   const writes = request.method === "POST" || request.method === "PUT" || request.method === "PATCH";
   if (request.body === null && !writes) return next(request);
-  const bytes = request.body === null ? new ArrayBuffer(0) : await request.clone().arrayBuffer();
-  const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes));
-  request.headers.set("x-amz-content-sha256", Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join(""));
-  return next(request);
+  const body = request.body === null ? null : await request.arrayBuffer();
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", body ?? new ArrayBuffer(0)));
+  const headers = new Headers(request.headers);
+  headers.set("x-amz-content-sha256", Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join(""));
+  return next(new Request(request, { body, headers }));
 };
 
 /** Sets the bearer token, unless the caller already supplied one. */

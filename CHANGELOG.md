@@ -22,6 +22,14 @@ version's section when it is prepared.
 
 - Publishable Rust crate packages include the repository NOTICE.
 
+- TypeScript SDK calls generate an idempotency token per invocation without
+  changing the caller’s input. Retries reuse the same token and serialized
+  body.
+- TypeScript content digest middleware forwards a fresh request with the exact
+  bytes it hashed, avoiding request body cancellation in Node.
+- TypeScript SDK outputs and modeled errors read header-bound fields only
+  from their HTTP headers.
+
 - A number in place of a tagged enum keeps its member, map-entry or list-index
   path when the JSON is valid. Malformed bodies still have an empty path.
 
@@ -452,6 +460,11 @@ version's section when it is prepared.
 - Python client: text that `datetime.fromisoformat` accepted but RFC 3339 does
   not (a date alone, a time without seconds, an offset without a colon) is now
   refused when decoding a timestamp.
+- TypeScript SDKs no longer write generated idempotency tokens into caller
+  input. If you relied on reusing an input object to replay a request,
+  generate the token before the first invocation and supply the same token
+  on each replay. Token write-back is removed because it prevented callers
+  from starting independent operations with the same input object.
 
 ## [0.9.0] - 2026-11-04
 

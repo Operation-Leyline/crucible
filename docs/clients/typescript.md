@@ -227,14 +227,17 @@ same stages and rejects with its reason. Timers and signal listeners are removed
 when the call completes. Late credentials or middleware cannot dispatch another
 request after cancellation.
 
-A missing idempotency token is generated once. If the input object is extensible,
-the client writes the token back into it; sending that same object again then
-replays the logical request. Frozen inputs are copied, so supply an explicit
-token for replays involving them.
+The client generates a missing idempotency token once per invocation and
+reuses it across retries of that invocation. Caller input stays unchanged.
+Supply the same explicit token on each call to replay one logical request
+across separate invocations.
 
 Middleware is `(request, next) => Promise<Response>` and runs on every attempt.
 The order is bearer authentication, generated middleware, then caller
-middleware. Public operations bypass the bearer-token provider.
+middleware. Public operations bypass the bearer-token provider. Middleware
+that resends a request with a body should read the bytes once and build a fresh
+request with those bytes for each attempt. Cloning tees the stream, and garbage
+collection can cancel a branch in Node.
 `--middleware content-sha256` adds a SHA-256 body digest. Empty `POST`, `PUT`, and
 `PATCH` requests use the digest of zero bytes. It skips other bodyless requests
 and requests with an existing digest header.

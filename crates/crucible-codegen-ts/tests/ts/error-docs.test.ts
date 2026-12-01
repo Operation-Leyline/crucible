@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TroubleshootingClient, TroubleshootingException, Denied, DefaultReason, DefaultEmptyReason } from "./generated-error-docs/src/index.js";
+import { TroubleshootingClient, TroubleshootingException, Denied, DefaultReason, DefaultEmptyReason, HeaderError } from "./generated-error-docs/src/index.js";
 import { Transport, document, integer, string, structure } from "./generated-error-docs/src/runtime.js";
 import { errors, Inspect } from "./generated-error-docs/src/schemas.js";
 import { NotFoundError } from "./generated/src/index.js";
@@ -73,6 +73,23 @@ for (const [name, status, body, headers, expected] of [
     });
   });
 }
+
+test("a modeled error reads its reason only from the bound header", async () => {
+  for (const reason of [undefined, "access/needed"]) {
+    const headers = new Headers();
+    if (reason !== undefined) headers.set("X-Error-Reason", reason);
+    const client = new TroubleshootingClient({
+      endpoint: "https://api.example.test",
+      fetch: async () => new Response(JSON.stringify({ __type: "HeaderError", message: "denied", reason: ".." }), { status: 409, headers }),
+    });
+    await assert.rejects(client.inspect(), (error: unknown) => {
+      assert.ok(error instanceof HeaderError);
+      assert.equal(error.reason, reason);
+      assert.equal(error.docUrl, reason === undefined ? `${base}/HeaderError` : `${base}/HeaderError/reason-access%2Fneeded`);
+      return true;
+    });
+  }
+});
 
 test("unconfigured errors retain modeled fields and do not expose documentation", () => {
   const error = new NotFoundError({ message: "missing" }, { status: 404, headers: new Headers() });
