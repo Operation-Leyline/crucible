@@ -440,6 +440,31 @@ summary = "common fix"
         assert!(change_kind_since(&changes, Language::Rust, Some(5)).is_err());
     }
 
+    #[test]
+    fn release_changes_add_root_metadata_beside_nested_provenance() {
+        use super::{File, PROVENANCE_FILE, record_release_changes};
+
+        let nested = File {
+            path: "src/weather/crucible.json".into(),
+            contents: r#"{"generator":"crucible-codegen-python"}"#.into(),
+        };
+        let mut files = vec![nested.clone()];
+        let digest = super::files_digest(&files).unwrap();
+        record_release_changes(&mut files).unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].path, nested.path);
+        assert_eq!(files[0].contents, nested.contents);
+        assert_eq!(files[1].path, PROVENANCE_FILE);
+        let root: serde_json::Value = serde_json::from_str(&files[1].contents).unwrap();
+        assert_eq!(root["generatorChanges"], generator_changes());
+        assert_eq!(super::files_digest(&files).unwrap(), digest);
+
+        let contents = files[1].contents.clone();
+        record_release_changes(&mut files).unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[1].contents, contents);
+    }
+
     /// The format, spelled out: a reader in another language must agree.
     #[test]
     fn the_content_digest_is_the_documented_byte_format() {
