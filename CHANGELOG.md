@@ -460,9 +460,6 @@ version's section when it is prepared.
 - Python client: text that `datetime.fromisoformat` accepted but RFC 3339 does
   not (a date alone, a time without seconds, an offset without a colon) is now
   refused when decoding a timestamp.
-
-### Migration
-
 - TypeScript SDKs no longer write generated idempotency tokens into caller
   input. If you relied on reusing an input object to replay a request,
   generate the token before the first invocation and supply the same token
