@@ -52,6 +52,7 @@ impl Sdk {
         package.registry = match &self.channel {
             Some(Channel::Npm { url, access, .. }) => Some(Registry::npm(url, access.as_deref())),
             Some(Channel::Git { .. }) => Some(Registry::Git),
+            Some(Channel::Cargo { registry }) => Some(Registry::Cargo(registry.clone())),
             Some(Channel::Pypi { url }) => Some(Registry::Pypi(url.clone())),
             None => None,
         };
@@ -130,14 +131,20 @@ impl Sdk {
                     content_sha256: options.middleware.iter().any(|m| m == "content-sha256"),
                     ..Default::default()
                 };
-                if let Some(runtime) = &options.runtime {
+                let registry_release = release_version.is_some()
+                    && matches!(self.channel, Some(Channel::Cargo { .. }));
+                if registry_release {
+                    rust.runtime = crucible_codegen_rust::RuntimeDependency::Registry;
+                } else if let Some(runtime) = &options.runtime {
                     rust.runtime = crucible_codegen_rust::RuntimeDependency::Git {
                         repository: runtime.git.clone(),
                         revision: runtime.rev.clone(),
                         version_requirement: runtime.version.clone(),
                     };
                 }
-                if let Some(relative) = &options.runtime_path {
+                if let Some(relative) = &options.runtime_path
+                    && !registry_release
+                {
                     let path = file.join(relative);
                     let resolved = path.canonicalize().map_err(|error| {
                         format!(

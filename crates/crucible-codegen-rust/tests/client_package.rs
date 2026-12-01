@@ -789,3 +789,56 @@ fn generated_consumer_retries_only_selected_wire_reasons() {
         .unwrap();
     successful(output);
 }
+
+#[test]
+fn cargo_and_git_channels_emit_different_manifests_and_install_guidance() {
+    use crucible_codegen_common::Registry;
+
+    let mut options = explicit();
+    let service = service();
+    options.metadata.registry = Some(Registry::Cargo("crates-io".into()));
+    options.runtime = RuntimeDependency::Registry;
+    let archive = emit_client_package(&service, &options).unwrap();
+    let runtime = concat!("version = \"=", env!("CARGO_PKG_VERSION"), "\"");
+    assert!(archive[0].contents.contains(runtime));
+    golden(
+        "Cargo.registry.toml",
+        &archive[0]
+            .contents
+            .replace(runtime, "version = \"=WORKSPACE_VERSION\""),
+    );
+    let readme = archive
+        .iter()
+        .find(|file| file.path == "README.md")
+        .unwrap();
+    assert!(readme.contents.contains("weather-sdk = \"1.2.3\""));
+    assert!(readme.contents.contains("cargo add weather-sdk@1.2.3"));
+
+    options.metadata.registry = Some(Registry::Cargo("company".into()));
+    options.metadata.private = true;
+    let alternative = emit_client_package(&service, &options).unwrap();
+    assert!(alternative[0].contents.contains("publish = [\"company\"]"));
+    let readme = alternative
+        .iter()
+        .find(|file| file.path == "README.md")
+        .unwrap();
+    assert!(
+        readme
+            .contents
+            .contains("weather-sdk = { version = \"1.2.3\", registry = \"company\" }")
+    );
+    assert!(!readme.contents.contains("cargo add weather-sdk"));
+
+    options.metadata.private = false;
+    options.runtime = explicit().runtime;
+    options.metadata.registry = Some(Registry::Git);
+    let git = emit_client_package(&service, &options).unwrap();
+    assert!(git[0].contents.contains("publish = false"));
+    assert!(
+        git[0]
+            .contents
+            .contains("git = \"https://github.com/Operation-Leyline/crucible\"")
+    );
+    let readme = git.iter().find(|file| file.path == "README.md").unwrap();
+    assert!(!readme.contents.contains("cargo add weather-sdk@1.2.3"));
+}

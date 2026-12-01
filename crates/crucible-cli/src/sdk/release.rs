@@ -22,8 +22,8 @@ use crucible_sdk_release::record::{
 };
 use crucible_sdk_release::version::{Inputs, choose};
 use crucible_sdk_release::{
-    Bump, ChangeKind, ChannelConfig, GitChannelConfig, NpmAccess, NpmChannelConfig,
-    PypiChannelConfig, Version,
+    Bump, CargoChannelConfig, ChangeKind, ChannelConfig, GitChannelConfig, NpmAccess,
+    NpmChannelConfig, PypiChannelConfig, Version,
 };
 
 use super::lockfile::Reconciled;
@@ -131,6 +131,25 @@ fn lower(file: &SdkFile) -> Result<Service, String> {
 fn channel_config(sdk: &Sdk) -> Result<Option<ChannelConfig>, String> {
     Ok(match &sdk.channel {
         None => None,
+        Some(Channel::Cargo { registry }) => {
+            let mut config = CargoChannelConfig {
+                registry: registry.clone(),
+                package: sdk.options.package.clone().ok_or_else(|| {
+                    format!("sdk.{}: a Cargo registry channel needs `package`", sdk.name)
+                })?,
+                index: None,
+            };
+            if !config.is_public() {
+                let variable = config.index_variable();
+                config.index = Some(std::env::var(&variable).map_err(|_| {
+                    format!(
+                        "sdk.{}: set {variable} to the registry's HTTPS sparse index",
+                        sdk.name
+                    )
+                })?);
+            }
+            Some(ChannelConfig::Cargo(config))
+        }
         Some(Channel::Pypi { url }) => Some(ChannelConfig::Pypi(PypiChannelConfig {
             repository: url.clone(),
             package: sdk
@@ -231,6 +250,7 @@ fn plan_one(
         content_digest: None,
         tools: BTreeMap::new(),
         artifact: None,
+        source_tree: None,
         distributions: Vec::new(),
     };
     let Some(config) = config else {
@@ -479,6 +499,7 @@ fn plan_docs(
         content_digest: None,
         tools: BTreeMap::new(),
         artifact: None,
+        source_tree: None,
         distributions: Vec::new(),
     };
     let Some(config) = config else {
@@ -665,7 +686,9 @@ pub(crate) fn build(
         if !builds(plan) {
             continue;
         }
-        if sdk.options.runtime_path.is_some() {
+        if sdk.options.runtime_path.is_some()
+            && !matches!(plan.channel, Some(ChannelConfig::Cargo(_)))
+        {
             refused.push(format!(
                 "sdk.{}: a release refuses a local runtime_path, which no consumer can resolve; use runtime = {{ git, rev, version }}",
                 sdk.name
@@ -761,6 +784,7 @@ pub(crate) fn build(
                 config_sha256: plan.config_sha256.clone(),
                 content_digest: plan.content_digest.clone(),
                 artifact,
+                source_tree: plan.source_tree.clone(),
                 distributions: plan.distributions.clone(),
             },
         );
@@ -785,6 +809,7 @@ pub(crate) fn build(
                 config_sha256: plan.config_sha256.clone(),
                 content_digest: plan.content_digest.clone(),
                 artifact: plan.artifact.clone().expect("built above"),
+                source_tree: None,
                 distributions: Vec::new(),
             },
         );
@@ -960,6 +985,23 @@ fn package(
                 .map_err(|error| format!("cannot archive {}: {error}", shown(&archive)))?;
             archive
         }
+        (Some(ChannelConfig::Cargo(config)), _) => {
+            let tree = dir.join("package.tar");
+            write_tree_archive(&package, &tree)
+                .map_err(|error| format!("cannot archive {}: {error}", shown(&package)))?;
+            let artifact = cargo_pack(
+                config,
+                plan.version.as_deref().expect("built version"),
+                &tree,
+                &dir,
+                &mut plan.tools,
+            )?;
+            plan.source_tree = Some(
+                ArtifactRecord::of(out, &tree)
+                    .map_err(|error| format!("cannot hash {}: {error}", shown(&tree)))?,
+            );
+            artifact
+        }
         // A git channel publishes the package tree itself.
         _ => {
             let archive = dir.join("package.tar");
@@ -978,6 +1020,24 @@ fn package(
     );
     plan.artifact = Some(record);
     Ok(files)
+}
+
+/// Package outside the service repository so Cargo adds no checkout metadata.
+fn cargo_pack(
+    config: &CargoChannelConfig,
+    version: &str,
+    tree: &Path,
+    dir: &Path,
+    tools: &mut BTreeMap<String, String>,
+) -> Result<PathBuf, String> {
+    let channel =
+        crucible_sdk_release::CargoChannel::new(config).map_err(|error| error.to_string())?;
+    let artifact = dir.join(format!("{}-{version}.crate", config.package));
+    let cargo_version = channel
+        .package_tree(tree, version, &artifact)
+        .map_err(|error| error.to_string())?;
+    tools.insert("cargo".into(), cargo_version);
+    Ok(artifact)
 }
 
 /// Build the sdist first and let build construct the wheel from it.

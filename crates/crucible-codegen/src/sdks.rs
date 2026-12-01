@@ -296,7 +296,7 @@ fn entry(
                 )
             }
             Some(Channel::Git { .. }) => true,
-            Some(channel @ Channel::Pypi { .. }) => channel.is_public(),
+            Some(channel @ (Channel::Pypi { .. } | Channel::Cargo { .. })) => channel.is_public(),
             None => false,
         };
     object.insert("public".into(), json!(public));

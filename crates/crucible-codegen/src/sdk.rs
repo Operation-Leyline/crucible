@@ -266,6 +266,8 @@ pub enum Channel {
     },
     /// A Python package index.
     Pypi { url: String },
+    /// A sparse Cargo registry.
+    Cargo { registry: String },
     /// Git tags on a distribution repository.
     Git {
         url: String,
@@ -287,6 +289,9 @@ impl Channel {
             // registry's host passes as private.
             Self::Npm { url, .. } => crucible_codegen_common::metadata::is_public_npm_registry(url),
             Self::Git { .. } => false,
+            Self::Cargo { registry } => {
+                crucible_codegen_common::metadata::is_public_cargo_registry(registry)
+            }
             Self::Pypi { url } => crucible_codegen_common::metadata::is_public_pypi_registry(url),
         }
     }
@@ -621,6 +626,7 @@ impl Sdk {
                 }
                 set("channel", channel);
             }
+            Some(Channel::Cargo { registry }) => set("channel", json!({"cargo": registry})),
             Some(Channel::Pypi { url }) => set("channel", json!({"pypi": url})),
             Some(Channel::Git {
                 url,

@@ -50,6 +50,22 @@ pub struct Lookup {
     pub publish_problem: Option<String>,
 }
 
+/// Trusted publishing applies to the public registry when npm has no token.
+pub(crate) fn trusted_publishing(registry: &Url, lookup: &Lookup, env: Env<'_>) -> bool {
+    lookup.publish_problem.is_some()
+        && registry.as_str() == "https://registry.npmjs.org/"
+        && env("ACTIONS_ID_TOKEN_REQUEST_URL")
+            .and_then(|value| Url::parse(&value).ok())
+            .is_some_and(|url| {
+                url.scheme() == "https"
+                    && url.host().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.fragment().is_none()
+            })
+        && env("ACTIONS_ID_TOKEN_REQUEST_TOKEN").is_some_and(|value| !value.trim().is_empty())
+}
+
 /// The credential for `registry` from the merged `.npmrc` layers.
 /// `project` is the directory `npm publish` runs in.
 pub fn credential(registry: &Url, project: Option<&Path>, env: Env<'_>) -> Result<Lookup, String> {

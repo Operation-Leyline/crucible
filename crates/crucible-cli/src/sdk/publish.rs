@@ -12,7 +12,7 @@ use crucible_sdk_release::publish::{
 use crucible_sdk_release::record::{
     PLAN_FILE, PlanRecord, RELEASE_FILE, ReleaseRecord, SdkPlan, SdkRelease, parse_json, read_json,
 };
-use crucible_sdk_release::{Journal, Version};
+use crucible_sdk_release::{ChannelConfig, Journal, Version, cargo_tree_path, verify_crate};
 
 use super::release::shown;
 
@@ -53,6 +53,7 @@ fn records(release: &Path) -> Result<(PlanRecord, ReleaseRecord), String> {
         })?;
         if planned.artifact.as_ref() != Some(&built.artifact)
             || planned.version != built.version
+            || planned.source_tree != built.source_tree
             || planned.distributions != built.distributions
         {
             return Err(format!(
@@ -68,25 +69,27 @@ fn records(release: &Path) -> Result<(PlanRecord, ReleaseRecord), String> {
 pub(crate) fn verify(release: &Path) -> Result<(), String> {
     let (plan, record) = records(release)?;
     let label = |name: &String| label(name, plan.sdks.get(name));
-    let problems: Vec<String> = record
-        .sdks
-        .iter()
-        .flat_map(|(name, built)| {
-            std::iter::once(&built.artifact)
-                .chain(&built.distributions)
-                .filter_map(move |artifact| {
-                    artifact
-                        .verify(release)
-                        .err()
-                        .map(|error| format!("{}: {error}", label(name)))
-                })
-        })
-        .collect();
+    let mut problems = Vec::new();
+    for (name, built) in &record.sdks {
+        let before = problems.len();
+        problems.extend(built.artifacts().filter_map(|artifact| {
+            artifact
+                .verify(release)
+                .err()
+                .map(|error| format!("{}: {error}", label(name)))
+        }));
+        if problems.len() == before
+            && let Some(ChannelConfig::Cargo(config)) = &plan.sdks[name].channel
+            && let Err(error) = verify_cargo_artifacts(built, release, &config.package)
+        {
+            problems.push(format!("{}: {error}", label(name)));
+        }
+    }
     if !problems.is_empty() {
         return Err(problems.join("\n"));
     }
     for (name, built) in &record.sdks {
-        for artifact in std::iter::once(&built.artifact).chain(&built.distributions) {
+        for artifact in built.artifacts() {
             println!(
                 "{} {}: {} ({} bytes, sha256 {})",
                 label(name),
@@ -100,7 +103,7 @@ pub(crate) fn verify(release: &Path) -> Result<(), String> {
     let count: usize = record
         .sdks
         .values()
-        .map(|built| 1 + built.distributions.len())
+        .map(|built| built.artifacts().count())
         .sum();
     println!("verified {PLAN_FILE} and {count} artifact(s)");
     Ok(())
@@ -282,6 +285,28 @@ fn on_channel(
     }
 }
 
+fn verify_cargo_artifacts(built: &SdkRelease, release: &Path, package: &str) -> Result<(), String> {
+    let artifact = built
+        .artifact
+        .locate(release)
+        .map_err(|error| error.to_string())?;
+    let found = built.source_tree.as_ref().is_some_and(|record| {
+        record
+            .locate(release)
+            .is_ok_and(|path| path == cargo_tree_path(&artifact))
+    });
+    if !found {
+        return Err("the release is missing the Cargo source tree archive".into());
+    }
+    let bytes = std::fs::read(&artifact).map_err(|error| error.to_string())?;
+    let version = built
+        .version
+        .as_deref()
+        .ok_or("Cargo release is missing its version")?;
+    verify_crate(&bytes, package, version)?;
+    Ok(())
+}
+
 /// What `publish` uploads for one unit of the release.
 fn publish_item(
     name: &str,
@@ -298,7 +323,22 @@ fn publish_item(
             "{unit}: a private or internal SDK cannot be published to public PyPI"
         ));
     }
-    for artifact in &built.distributions {
+    if let Some(ChannelConfig::Cargo(config)) = &planned.channel {
+        if config.is_public()
+            && (planned.config["private"] == true || planned.config["audience"] == "internal")
+        {
+            return Err(format!(
+                "{unit}: a private or internal SDK cannot be published to crates.io"
+            ));
+        }
+        built
+            .artifact
+            .verify(release)
+            .map_err(|error| format!("{unit}: {error}"))?;
+        verify_cargo_artifacts(built, release, &config.package)
+            .map_err(|error| format!("{unit}: {error}"))?;
+    }
+    for artifact in built.source_tree.iter().chain(&built.distributions) {
         artifact
             .verify(release)
             .map_err(|error| format!("{unit}: {error}"))?;

@@ -9,6 +9,8 @@ pub enum RuntimeDependency {
     /// version (`=X.Y.Z`).
     #[default]
     Auto,
+    /// The published runtime from crates.io at the exact compiler version.
+    Registry,
     /// Explicit repository, immutable commit or release reference, and version requirement.
     Git {
         repository: String,

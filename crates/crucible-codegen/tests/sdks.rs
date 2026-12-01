@@ -1539,3 +1539,38 @@ channel = { pypi = "https://packages.example/legacy/" }
         );
     }
 }
+
+#[test]
+fn crates_io_install_guidance_uses_the_released_version() {
+    let (_directory, path) = repository(
+        "weather",
+        r#"
+schema_version = 1
+model = "model"
+
+[sdk.rust]
+package = "weather-sdk"
+out = "generated"
+channel = { cargo = "crates-io" }
+"#,
+    );
+    let file = sdk::load(&path).unwrap();
+    let versions = sdks::Versions::from([("rust".into(), "1.2.3".into())]);
+    let doc = sdks::document_at(
+        &file,
+        &common::load("weather"),
+        &[&file.sdks["rust"]],
+        &versions,
+    )
+    .unwrap();
+    let rust = &doc["sdks"]["rust"];
+    assert_eq!(rust["public"], true);
+    let install = &rust["guide"]["install"];
+    assert_eq!(install["commands"][0], "cargo add weather-sdk@1.2.3");
+    assert!(
+        install["manifest"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("weather-sdk = \"1.2.3\"")
+    );
+}

@@ -106,6 +106,7 @@ impl Guide {
                 Some(Registry::Npm { url, .. }) => crate::metadata::is_public_npm_registry(url),
                 Some(Registry::Pypi(url)) => crate::metadata::is_public_pypi_registry(url),
                 Some(Registry::Git) => false,
+                Some(Registry::Cargo(name)) => crate::metadata::is_public_cargo_registry(name),
             }
     }
 

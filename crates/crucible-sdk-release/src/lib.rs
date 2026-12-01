@@ -28,6 +28,7 @@
 //! [docs/sdk-packaging.md]: https://github.com/Operation-Leyline/crucible/blob/main/docs/sdk-packaging.md
 
 pub mod archive;
+pub mod cargo;
 pub mod channel;
 pub mod command;
 pub mod git;
@@ -43,6 +44,7 @@ pub mod record;
 pub mod release;
 pub mod version;
 
+pub use cargo::{CargoChannel, CargoChannelConfig, cargo_tree_path, verify_crate};
 pub use channel::{
     Channel, ChannelConfig, ChannelError, PublishOutcome, PublishRequest, Published, open,
 };

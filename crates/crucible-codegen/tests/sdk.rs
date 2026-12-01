@@ -302,7 +302,7 @@ fn channels_never_carry_credentials_or_reach_public_registries_by_mistake() {
     assert_error(
         &errors(&ts("channel = { cargo = \"crates-io\" }")),
         "sdk.ts.channel.cargo",
-        "not built yet",
+        "publishes Rust SDKs",
     );
     assert_error(
         &errors(&ts(
@@ -1376,4 +1376,79 @@ fn pypi_channels_require_https_and_keep_private_sdks_off_public_pypi() {
         ))
         .is_empty()
     );
+}
+
+#[test]
+fn cargo_registry_channels_enforce_audience_and_privacy() {
+    let declaration = |registry: &str, extra: &str| {
+        format!(
+            "schema_version = 1\nmodel = \"model\"\n[sdk.rust]\npackage = \"weather\"\nout = \"generated\"\nchannel = {{ cargo = \"{registry}\" }}\n{extra}"
+        )
+    };
+    let (_directory, path) = repository(&declaration("crates-io", ""));
+    let file = sdk::load(&path).unwrap();
+    assert_eq!(
+        file.sdks["rust"].channel,
+        Some(Channel::Cargo {
+            registry: "crates-io".into()
+        })
+    );
+    for invalid in ["", "invalid/url", "CRATES-IO", "-registry"] {
+        let message = if invalid.is_empty() {
+            "is empty"
+        } else {
+            "use a Cargo registry name"
+        };
+        assert_error(
+            &errors(&declaration(invalid, "")),
+            "sdk.rust.channel.cargo",
+            message,
+        );
+    }
+    for (extra, why) in [
+        ("private = true", "private SDK"),
+        ("audience = \"internal\"", "internal-audience SDK"),
+    ] {
+        assert_error(
+            &errors(&declaration("crates-io", extra)),
+            "sdk.rust.channel",
+            why,
+        );
+        assert!(errors(&declaration("company", extra)).is_empty());
+    }
+}
+
+#[cfg(feature = "rust")]
+#[test]
+fn cargo_registry_development_exports_keep_the_configured_runtime() {
+    let declaration = r#"
+schema_version = 1
+model = "model"
+
+[sdk.rust]
+package = "weather"
+out = "generated"
+channel = { cargo = "crates-io" }
+runtime = { git = "https://example.com/runtime.git", rev = "1234", version = "1.0" }
+"#;
+    let (_directory, path) = repository(declaration);
+    let file = sdk::load(&path).unwrap();
+    for (version, registry) in [(None, false), (Some("1.2.3"), true)] {
+        let crucible_codegen::Client::Rust(options) =
+            file.sdks["rust"].client(&file, version).unwrap()
+        else {
+            panic!("expected Rust configuration");
+        };
+        if registry {
+            assert!(matches!(
+                options.runtime,
+                crucible_codegen_rust::RuntimeDependency::Registry
+            ));
+        } else {
+            assert!(matches!(
+                options.runtime,
+                crucible_codegen_rust::RuntimeDependency::Git { repository, .. } if repository == "https://example.com/runtime.git"
+            ));
+        }
+    }
 }

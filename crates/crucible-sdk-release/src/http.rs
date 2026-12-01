@@ -56,6 +56,10 @@ impl Credential {
         Self::new(registry, format!("Basic {encoded}"))
     }
 
+    pub(crate) fn raw(registry: &Url, token: &str) -> Option<Self> {
+        Self::new(registry, token.to_owned())
+    }
+
     fn new(registry: &Url, authorization: String) -> Option<Self> {
         // Never a credential for plain HTTP, even to build one.
         (registry.scheme() == "https").then_some(())?;
@@ -134,6 +138,11 @@ pub struct HttpResponse {
 pub trait HttpTransport {
     fn get(&self, request: &HttpRequest<'_>) -> Result<HttpResponse, String>;
 
+    /// Revoke an ephemeral publishing token without following redirects.
+    fn revoke(&self, _url: &Url, _token: &str) -> Result<(), String> {
+        Err("token revocation is unavailable".into())
+    }
+
     /// A single OIDC request. Never follows a redirect or exposes the body.
     fn exchange(
         &self,
@@ -150,6 +159,10 @@ impl<T: HttpTransport + ?Sized> HttpTransport for &T {
         (**self).get(request)
     }
 
+    fn revoke(&self, url: &Url, token: &str) -> Result<(), String> {
+        (**self).revoke(url, token)
+    }
+
     fn exchange(
         &self,
         url: &Url,
@@ -163,6 +176,10 @@ impl<T: HttpTransport + ?Sized> HttpTransport for &T {
 impl<T: HttpTransport + ?Sized> HttpTransport for std::rc::Rc<T> {
     fn get(&self, request: &HttpRequest<'_>) -> Result<HttpResponse, String> {
         (**self).get(request)
+    }
+
+    fn revoke(&self, url: &Url, token: &str) -> Result<(), String> {
+        (**self).revoke(url, token)
     }
 
     fn exchange(
@@ -207,6 +224,23 @@ impl Default for UreqTransport {
 }
 
 impl HttpTransport for UreqTransport {
+    fn revoke(&self, url: &Url, token: &str) -> Result<(), String> {
+        let response = self
+            .agent
+            .delete(url.as_str())
+            .header("Authorization", format!("Bearer {token}"))
+            .call()
+            .map_err(|_| "token revocation request failed".to_owned())?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "token revocation returned HTTP {}",
+                response.status().as_u16()
+            ))
+        }
+    }
+
     fn exchange(
         &self,
         url: &Url,
@@ -280,6 +314,27 @@ impl HttpTransport for UreqTransport {
             body,
         })
     }
+}
+
+pub(crate) fn tls_config(
+    path: &std::path::Path,
+    variable: &str,
+) -> Result<ureq::tls::TlsConfig, String> {
+    use ureq::tls::{PemItem, RootCerts, TlsConfig, parse_pem};
+    let pem = std::fs::read(path).map_err(|error| format!("cannot read {variable}: {error}"))?;
+    let mut certs = Vec::new();
+    for item in parse_pem(&pem) {
+        match item.map_err(|error| format!("cannot parse {variable}: {error}"))? {
+            PemItem::Certificate(cert) => certs.push(cert),
+            _ => continue,
+        }
+    }
+    if certs.is_empty() {
+        return Err(format!("{variable} contains no certificates"));
+    }
+    Ok(TlsConfig::builder()
+        .root_certs(RootCerts::new_with_certs(&certs))
+        .build())
 }
 
 /// GETs `url`, following up to [`MAX_REDIRECTS`] redirects. Every hop must
@@ -579,5 +634,44 @@ mod tests {
             })
             .unwrap_err();
         assert!(error.contains("HTTPS only"), "{error}");
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn revocation_uses_authenticated_https_delete_and_refuses_redirects() {
+        use std::io::{BufRead, BufReader};
+        use std::path::Path;
+        use std::process::{Command, Stdio};
+
+        let staging = tempfile::tempdir().unwrap();
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/test_cargo_sdk_release.py");
+        let mut child = Command::new("python3")
+            .arg(script)
+            .arg("--revocation-server")
+            .arg(staging.path())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start local HTTPS revocation server");
+        let mut ready = String::new();
+        let result = (|| {
+            BufReader::new(child.stdout.take().expect("server stdout"))
+                .read_line(&mut ready)
+                .map_err(|error| error.to_string())?;
+            let server: serde_json::Value =
+                serde_json::from_str(&ready).map_err(|error| error.to_string())?;
+            let port = server["port"].as_u64().ok_or("server omitted its port")?;
+            let cert = Path::new(server["cert"].as_str().ok_or("server omitted its cert")?);
+            let transport = UreqTransport::with_tls(super::tls_config(cert, "test certificate")?);
+            let origin = format!("https://127.0.0.1:{port}");
+            let revoked = transport.revoke(&url(&format!("{origin}/tokens")), "local-minted-token");
+            let redirect =
+                transport.revoke(&url(&format!("{origin}/redirect")), "local-minted-token");
+            Ok::<_, String>((revoked, redirect))
+        })();
+        let _ = child.kill();
+        child.wait().expect("reap local HTTPS server");
+        let (revoked, redirect) = result.unwrap();
+        assert_eq!(revoked, Ok(()));
+        assert_eq!(redirect, Err("token revocation returned HTTP 307".into()));
     }
 }

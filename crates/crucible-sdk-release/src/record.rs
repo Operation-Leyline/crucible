@@ -99,6 +99,9 @@ pub struct SdkPlan {
     pub tools: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact: Option<ArtifactRecord>,
+    /// The tested source tree needed to repackage a Cargo archive for upload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_tree: Option<ArtifactRecord>,
     /// The installable distributions inside a multi-file publication bundle.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub distributions: Vec<ArtifactRecord>,
@@ -200,8 +203,18 @@ pub struct SdkRelease {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_digest: Option<String>,
     pub artifact: ArtifactRecord,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_tree: Option<ArtifactRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub distributions: Vec<ArtifactRecord>,
+}
+
+impl SdkRelease {
+    pub fn artifacts(&self) -> impl Iterator<Item = &ArtifactRecord> {
+        std::iter::once(&self.artifact)
+            .chain(&self.source_tree)
+            .chain(&self.distributions)
+    }
 }
 
 /// The parts of the last release a plan shows.
@@ -350,6 +363,7 @@ mod tests {
             content_digest: None,
             tools: BTreeMap::new(),
             artifact: Some(record.clone()),
+            source_tree: None,
             distributions: Vec::new(),
         };
         let plan = PlanRecord {

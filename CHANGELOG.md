@@ -66,6 +66,9 @@ version's section when it is prepared.
 
 ### Added
 
+- Rust SDKs can release through Cargo sparse registries and use crates.io
+  Trusted Publishing. TypeScript SDKs can use npm Trusted Publishing.
+
 - Python SDK releases build and verify wheels and source distributions, carry
   schema-2 provenance, and publish to PyPI with Trusted Publishing or an API token.
 

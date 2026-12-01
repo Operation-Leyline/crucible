@@ -926,20 +926,15 @@ fn channel(
         .filter(|kind| table.contains_key(*kind))
         .collect();
     let [kind] = kinds.as_slice() else {
-        context.error(at, "names exactly one of `npm`, `git` or `pypi`");
+        context.error(at, "names exactly one of `npm`, `git`, `cargo` or `pypi`");
         return None;
     };
     let allowed: &[&str] = match *kind {
         "npm" => &["npm", "access", "dist_tag"],
         "pypi" => &["pypi"],
         "git" => &["git", "install_url", "branch", "path", "tag", "adopt"],
-        _ => {
-            context.error(
-                &format!("{at}.{kind}"),
-                format!("a {kind} channel is not built yet; use a git channel"),
-            );
-            return None;
-        }
+        "cargo" => &["cargo"],
+        _ => unreachable!("known channel kind"),
     };
     for key in table.keys().filter(|key| !allowed.contains(&key.as_str())) {
         context.error(
@@ -955,6 +950,22 @@ fn channel(
     // Every problem is reported before giving up on the channel.
     let mut valid = true;
     let url = string(context, &format!("{at}.{kind}"), &table[*kind]);
+    if *kind == "cargo" {
+        let registry = url?;
+        if language.is_some_and(|language| language != Language::Rust) {
+            context.error(
+                &format!("{at}.cargo"),
+                "a Cargo channel publishes Rust SDKs",
+            );
+        }
+        if let Some(problem) =
+            crucible_codegen_common::metadata::cargo_registry_name_problem(&registry)
+        {
+            context.error(&format!("{at}.cargo"), problem);
+            return None;
+        }
+        return Some(Channel::Cargo { registry });
+    }
     if *kind == "pypi" {
         let url = url?;
         if language.is_some_and(|language| language != Language::Python) {

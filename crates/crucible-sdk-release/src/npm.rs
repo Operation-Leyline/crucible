@@ -99,6 +99,7 @@ pub struct NpmChannel {
     /// Why `npm publish` would find no credential (see
     /// [`npmrc::Lookup::publish_problem`]); checked before any upload.
     publish_problem: Option<String>,
+    trusted_publishing: bool,
     /// npm's project directory: where it runs and reads the project
     /// `.npmrc` this channel read.
     project: Option<PathBuf>,
@@ -166,6 +167,7 @@ impl NpmChannel {
             confirm_delay: Duration::from_secs(5),
             credential_note: None,
             publish_problem: None,
+            trusted_publishing: false,
             project: None,
         })
     }
@@ -196,6 +198,7 @@ impl NpmChannel {
                 reason,
             }
         })?;
+        let trusted_publishing = npmrc::trusted_publishing(&registry, &lookup, &env);
         let mut channel = Self::new(
             config,
             lookup.credential,
@@ -204,6 +207,7 @@ impl NpmChannel {
         )?;
         channel.credential_note = lookup.note;
         channel.publish_problem = lookup.publish_problem;
+        channel.trusted_publishing = trusted_publishing;
         channel.project = Some(project);
         Ok(channel)
     }
@@ -220,15 +224,17 @@ impl NpmChannel {
         self
     }
 
-    /// Fails before an upload that npm would refuse late: no credential at
-    /// the exact registry key, or an npm before 9, which let
-    /// `publishConfig` override the registry pinned on the command line.
+    /// Token publishing needs npm 9 to pin the command's registry.
+    /// GitHub Actions Trusted Publishing needs npm 11.5.1 and can exchange
+    /// a workflow identity when the registry has no usable token.
     fn ready_to_publish(&self) -> Result<(), ChannelError> {
         let failed = |reason: String| ChannelError::Publish {
             channel: self.describe(),
             reason,
         };
-        if let Some(problem) = &self.publish_problem {
+        if let Some(problem) = &self.publish_problem
+            && !self.trusted_publishing
+        {
             return Err(failed(problem.clone()));
         }
         let mut command = CommandLine::new(&self.npm).arg("--version");
@@ -240,10 +246,20 @@ impl NpmChannel {
             .run(&command)
             .map_err(|error| failed(error.to_string()))?;
         let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        let minimum = if self.trusted_publishing {
+            Version::new(11, 5, 1)
+        } else {
+            Version::new(9, 0, 0)
+        };
+        let requirement = if self.trusted_publishing {
+            "11.5.1"
+        } else {
+            "9"
+        };
         match Version::parse(&text) {
-            Ok(version) if output.success && version.major >= 9 => Ok(()),
+            Ok(version) if output.success && version >= minimum => Ok(()),
             Ok(version) => Err(failed(format!(
-                "npm {version} is too old: publishing needs npm 9 or later"
+                "npm {version} is too old: publishing needs npm {requirement} or later"
             ))),
             Err(_) => Err(failed(format!(
                 "`{} --version` printed {text:?}, not a version",
@@ -495,7 +511,18 @@ impl NpmChannel {
         command.arg("--dry-run=false")
     }
 
-    fn publish_command(&self, artifact: &Path, tag: &str) -> CommandLine {
+    fn publish_command(&self, artifact: &Path, tag: &str) -> Result<CommandLine, ChannelError> {
+        let absolute;
+        let artifact = if self.trusted_publishing {
+            absolute = std::path::absolute(artifact).map_err(|error| ChannelError::Artifact {
+                channel: self.describe(),
+                path: artifact.to_owned(),
+                reason: error.to_string(),
+            })?;
+            &absolute
+        } else {
+            artifact
+        };
         let mut command = self.npm_command([
             "publish".to_owned(),
             artifact.to_string_lossy().into_owned(),
@@ -503,10 +530,19 @@ impl NpmChannel {
             "--tag".into(),
             tag.to_owned(),
         ]);
+        if self.trusted_publishing {
+            command = command.args([
+                "--provenance",
+                "--userconfig",
+                "./user.npmrc",
+                "--globalconfig",
+                "./global.npmrc",
+            ]);
+        }
         if let Some(access) = self.config.access {
             command = command.args(["--access", access.as_str()]);
         }
-        command
+        Ok(command)
     }
 
     /// Waits until the registry shows what an `npm` command claimed to do.
@@ -691,7 +727,11 @@ impl Channel for NpmChannel {
         self.ready_to_publish()?;
         let packument = self.packument()?;
         let tag = self.publish_tag(packument.as_ref(), request.version);
-        let mut lines = vec![self.publish_command(request.artifact, &tag).to_string()];
+        let mut lines = Vec::new();
+        if self.trusted_publishing {
+            lines.push("run npm in an empty temporary directory for Trusted Publishing".into());
+        }
+        lines.push(self.publish_command(request.artifact, &tag)?.to_string());
         if tag != self.config.dist_tag {
             lines.push(format!(
                 "(dist-tag {} already points past {}, so it stays)",
@@ -706,7 +746,28 @@ impl Channel for NpmChannel {
         self.ready_to_publish()?;
         let packument = self.packument()?;
         let tag = self.publish_tag(packument.as_ref(), request.version);
-        self.run(&self.publish_command(request.artifact, &tag))?;
+        let mut command = self.publish_command(request.artifact, &tag)?;
+        // npm can preserve an unresolved setup-node token from the project
+        // config over the OIDC token in its user config. Restrict this one
+        // command to an empty project and empty configuration for the other layers.
+        let temporary = self
+            .trusted_publishing
+            .then(tempfile::tempdir)
+            .transpose()
+            .map_err(|error| ChannelError::Publish {
+                channel: self.describe(),
+                reason: error.to_string(),
+            })?;
+        if let Some(directory) = &temporary {
+            fs::write(directory.path().join("package.json"), "{}\n").map_err(|error| {
+                ChannelError::Publish {
+                    channel: self.describe(),
+                    reason: error.to_string(),
+                }
+            })?;
+            command = command.cwd(directory.path());
+        }
+        self.run(&command)?;
         let bytes = fs::read(request.artifact).map_err(|error| ChannelError::Artifact {
             channel: self.describe(),
             path: request.artifact.to_owned(),
@@ -731,7 +792,6 @@ impl Channel for NpmChannel {
     }
 
     fn settle(&self, version: &Version) -> Result<Vec<String>, ChannelError> {
-        self.ready_to_publish()?;
         let packument = self
             .packument()?
             .ok_or_else(|| self.unreadable("the package disappeared"))?;
@@ -739,6 +799,13 @@ impl Channel for NpmChannel {
         match packument.tag(tag) {
             Some(current) if current >= *version => Ok(Vec::new()),
             _ => {
+                if let Some(problem) = &self.publish_problem {
+                    return Err(ChannelError::Publish {
+                        channel: self.describe(),
+                        reason: format!("repairing a dist-tag needs a registry token: {problem}"),
+                    });
+                }
+                self.ready_to_publish()?;
                 let command = self.npm_command([
                     "dist-tag".to_owned(),
                     "add".into(),
@@ -838,6 +905,75 @@ fn valid_package(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{dist_tag_problem, registry_url, valid_package};
+
+    #[test]
+    fn trusted_publishing_requires_public_npm_and_both_oidc_variables() {
+        use super::NpmChannel;
+        use crate::command::{CommandLine, CommandOutput, CommandRunner};
+        use crate::http::UreqTransport;
+        use crate::{NpmChannelConfig, npmrc};
+        use std::path::Path;
+
+        struct NpmVersion;
+        impl CommandRunner for NpmVersion {
+            fn run(&self, command: &CommandLine) -> std::io::Result<CommandOutput> {
+                assert_eq!(command.args, ["--version"]);
+                Ok(CommandOutput {
+                    success: true,
+                    stdout: b"11.5.1".to_vec(),
+                    ..Default::default()
+                })
+            }
+        }
+
+        for (url, oidc, configured, ready, provenance) in [
+            ("https://registry.npmjs.org/", true, "", true, true),
+            (
+                "https://registry.npmjs.org/",
+                true,
+                "${NODE_AUTH_TOKEN}",
+                true,
+                true,
+            ),
+            ("https://registry.npmjs.org/", false, "", false, false),
+            ("https://npm.pkg.github.com/", true, "", false, false),
+            ("https://registry.npmjs.org/", true, "explicit", true, false),
+        ] {
+            let registry = registry_url(url).unwrap();
+            let env = |name: &str| match name {
+                "ACTIONS_ID_TOKEN_REQUEST_URL" => Some("https://actions.example/oidc".into()),
+                "ACTIONS_ID_TOKEN_REQUEST_TOKEN" if oidc => Some("fixture".into()),
+                _ => None,
+            };
+            let config = if configured.is_empty() {
+                String::new()
+            } else {
+                format!("{}:_authToken={configured}", npmrc::registry_key(&registry))
+            };
+            let lookup = npmrc::parse(&registry, &config, &env);
+            let trusted_publishing = npmrc::trusted_publishing(&registry, &lookup, &env);
+            let mut channel = NpmChannel::new(
+                &NpmChannelConfig::new(url, "weather"),
+                lookup.credential,
+                Box::new(UreqTransport::new()),
+                Box::new(NpmVersion),
+            )
+            .unwrap();
+            channel.publish_problem = lookup.publish_problem;
+            channel.trusted_publishing = trusted_publishing;
+            assert_eq!(channel.ready_to_publish().is_ok(), ready, "{url}");
+            let command = channel
+                .publish_command(Path::new("sdk.tgz"), "latest")
+                .unwrap();
+            for flag in ["--provenance", "--userconfig", "--globalconfig"] {
+                assert_eq!(
+                    command.args.iter().any(|arg| arg == flag),
+                    provenance,
+                    "{url}: {flag}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn dist_tags_follow_npms_rules() {
