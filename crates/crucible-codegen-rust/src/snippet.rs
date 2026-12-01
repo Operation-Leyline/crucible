@@ -387,6 +387,16 @@ pub(crate) fn guide(service: &Service, options: &ClientOptions) -> Guide {
                 literal(&git.tag)
             ))
         }
+        None if let Some(crucible_codegen_common::Registry::Cargo(registry)) =
+            &options.metadata.registry
+            && registry != "crates-io" =>
+        {
+            Some(format!(
+                "{{ version = {}, registry = {} }}",
+                literal(version.as_deref().unwrap_or("*")),
+                literal(registry)
+            ))
+        }
         None if guide.published() => {
             guide.install = vec![
                 match &version {

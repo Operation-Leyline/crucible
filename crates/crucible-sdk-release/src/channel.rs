@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use semver::Version;
 
+use crate::cargo::{CargoChannel, CargoChannelConfig};
 use crate::git::{GitChannelConfig, GitTagChannel};
 use crate::npm::{NpmChannel, NpmChannelConfig};
 use crate::pypi::{PypiChannel, PypiChannelConfig};
@@ -18,6 +19,7 @@ pub enum ChannelConfig {
     Npm(NpmChannelConfig),
     Git(GitChannelConfig),
     Pypi(PypiChannelConfig),
+    Cargo(CargoChannelConfig),
 }
 
 /// Opens a channel with the real transports: HTTPS for npm with the
@@ -26,6 +28,7 @@ pub enum ChannelConfig {
 pub fn open(config: &ChannelConfig, project: &Path) -> Result<Box<dyn Channel>, ChannelError> {
     Ok(match config {
         ChannelConfig::Npm(config) => Box::new(NpmChannel::from_environment(config, project)?),
+        ChannelConfig::Cargo(config) => Box::new(CargoChannel::new(config)?),
         ChannelConfig::Pypi(config) => Box::new(PypiChannel::new(config)?),
         ChannelConfig::Git(config) => Box::new(GitTagChannel::new(config)?),
     })

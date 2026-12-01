@@ -75,6 +75,8 @@ pub enum Registry {
     Git,
     /// A Python package index, identified by its upload URL.
     Pypi(String),
+    /// A named Cargo registry.
+    Cargo(String),
 }
 
 impl Registry {
@@ -92,6 +94,7 @@ impl Registry {
         match self {
             Self::Npm { url, .. } => is_public_npm_registry(url),
             Self::Git => false,
+            Self::Cargo(name) => name == "crates-io",
             Self::Pypi(url) => is_public_pypi_registry(url),
         }
     }

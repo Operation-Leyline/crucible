@@ -4,7 +4,7 @@
 resolver, `crucible sdk config|generate` with the `Cargo.lock` revision
 check, Rust, TypeScript and Python metadata, `crucible.json` schema 2 with
 `crucible-model.json`, and the change log (phase 1a); and releasing,
-`crucible sdk plan|build|verify|publish` on npm, git and PyPI channels with
+`crucible sdk plan|build|verify|publish` on npm, git, Cargo and PyPI channels with
 Pigeon's version rule, imported releases and resumable publishing
 (phase 1b, in `crates/crucible-sdk-release`). Sections and bullets marked
 *(built)* exist; the rest is designed, not built. Before this design, a service got
@@ -350,9 +350,8 @@ never planned on its own, but needs `--bump <name>=patch|minor|major`
 
 - **The channel says what is published.** Each plan reads it again:
   versions, and the `crucible.json` and `crucible-model.json` inside the
-  latest artifact (the npm tarball, the tag's tree, or the Python wheel or
-  sdist), never registry
-  metadata fields.
+  latest artifact (the npm tarball, the tag's tree, the Cargo archive, or a
+  Python distribution).
 - **The release directory says what was planned and built.** `plan.json`,
   immutable once built, records each SDK's baseline (version and artifact
   digest), chosen version and why, effective configuration and digest,
@@ -362,7 +361,8 @@ never planned on its own, but needs `--bump <name>=patch|minor|major`
   - If the plan's own version is already there with the same artifact
     bytes, that upload is done. For npm, `dist.integrity` matches the
     tarball's; for git, the tag's tree matches the package's paths. For PyPI,
-    the wheel and sdist must both match. When only one matches, Crucible
+    the wheel and sdist must both match. For Cargo, the index checksum matches
+    the tested `.crate`. When only one matches, Crucible
     checks the original baseline and uploads the missing distribution. This
     covers a rerun job that lost its `publication.json`.
   - Otherwise, if the latest release is not the plan's baseline,
@@ -454,7 +454,7 @@ when a built archive holds something else: npm's holds `dist/`, not
 - text is LF: generators emit LF, and a copied README or license is
   normalized from CRLF when copied, before it is written or hashed;
 - symlinks, absolute paths, timestamps and environment data cannot appear:
-  the writer refuses symlinks, and a release refuses a local `runtime_path`;
+  the writer refuses symlinks. Git releases refuse a local `runtime_path`;
 - a change to any of these rules is a new label, never a silent change.
 
 The model snapshot is left out because a newer compiler may write the same
@@ -504,7 +504,7 @@ Cleaning a workspace does not update it. Never treat an old dirty binary
 as verified merely because the current checkout is clean: its compiled
 source may differ from that checkout.
 
-## 5. Releasing: `crucible sdk` *(built for npm, git and PyPI channels)*
+## 5. Releasing: `crucible sdk` *(built for npm, git, Cargo and PyPI channels)*
 
 ```sh
 crucible sdk config   [--sdk <name>]... [--json]                 # effective configuration
@@ -537,7 +537,7 @@ it takes its floor or the development version.
    | TypeScript | `npm install --ignore-scripts`, `npm run build`, `npm pack --ignore-scripts` | `.tgz`, with `dist/` |
    | Python | `python3 -m build` | wheel and source distribution |
    | any, git channel | none | the package tree, archived |
-   | Rust, Cargo registry (phase 3) | `cargo package` | `.crate` |
+   | Rust, Cargo registry | `cargo package --allow-dirty --no-verify` | `.crate` |
 
 2. **Point `out` at the release.** The SDK is regenerated at the release
    version into its `out` through the `.crucible` writer, which owns those
@@ -566,7 +566,7 @@ A failed test leaves the directory for inspection and writes no
 `crucible sdk describe` and the packaged API reference emit
 `crucible.sdks/1` with a boolean `public` per SDK. It is true for an
 external, non-private SDK on a Git channel, an npm channel with public
-access, or a public PyPI or TestPyPI channel. With access omitted, an unscoped package on
+access, the crates.io channel, or a public PyPI or TestPyPI channel. With access omitted, an unscoped package on
 `registry.npmjs.org` counts as public. Set `access = "public"` to
 declare a scoped npm package public. For Git, set `private = true` when access to the
 distribution repository is restricted. Crucible uses the configured flag
@@ -581,8 +581,42 @@ checks the channel (section 3), uploads, and journals the upload:
 |---|---|---|
 | npm registry | `{ npm = "<registry url>", access = "restricted", dist_tag = "latest" }` | `npm publish <tgz> --ignore-scripts`, the tested tarball |
 | git tags | `{ git = "<url>", branch = "main", path = ".", tag = "v{version}", adopt = [..] }` | clone; write the package's paths and remove what the previous `.crucible` lists; commit, tag, and `git push --atomic` the branch and tag; never re-tags |
-| Cargo registry (phase 3) | `{ cargo = "<registry name>" }` | `cargo publish --no-verify` from the tested tree. Cargo repackages, so `publish` then checks the index's checksum against the tested `.crate`; a mismatch fails the release |
+| Cargo registry | `{ cargo = "<registry name>" }` | `cargo publish --no-verify` from the tested tree. Cargo repackages, so `publish` then checks the index's checksum against the tested `.crate`; a mismatch fails the release |
 | Python index | `{ pypi = "<repository url>" }` | `python3 -m twine upload --non-interactive` of the tested wheel and sdist |
+
+For crates.io, set `channel = { cargo = "crates-io" }`. The SDK must
+be external and public. The generated manifest allows publishing to that
+registry and pins `crucible-client-runtime-rust` to the exact compiler version
+on crates.io. Publish the matching runtime and `crucible-wire` before
+building the SDK release. For local development, `runtime_path` can select a
+checkout of the runtime for `sdk generate`. Release builds use the registry
+dependency. Consumer tests can use a Cargo patch in the consumer workspace
+when testing a local runtime.
+
+For an alternative registry, set a name such as
+`channel = { cargo = "company" }` and configure its HTTPS sparse index with
+`CARGO_REGISTRIES_COMPANY_INDEX=sparse+https://registry.example/index/`.
+The index's `config.json` supplies the download and publish endpoints.
+Set `CARGO_HTTP_CAINFO` to a PEM CA bundle for a private CA. The
+planner includes yanked stable versions, since those versions remain
+reserved. An index 404 requires `--first-release rust`.
+
+The build records the tested `.crate` and its source tree archive.
+The publish job needs the same Cargo version. It repackages with the lockfile
+from the tested archive and compares the resulting index checksum with the
+recorded artifact. Supply `CARGO_REGISTRY_TOKEN` for crates.io or
+`CARGO_REGISTRIES_COMPANY_TOKEN` for the example alternative registry.
+For crates.io [Trusted Publishing](https://crates.io/docs/trusted-publishing),
+configure the GitHub Actions publisher and grant the job `id-token: write`.
+When the explicit token is absent, Crucible exchanges the workflow identity
+for a short-lived Cargo token and requests its revocation after the upload.
+
+For [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/),
+use npm 11.5.1 or later and Node.js 22.14.0 or later. Configure the public
+package's publisher on npm and grant the GitHub Actions job
+`id-token: write`. With both GitHub OIDC variables available and no
+registry token in `.npmrc`, Crucible adds `--provenance` to
+`npm publish`. Use a registry-scoped token for other npm registries.
 
 For PyPI, set `channel = { pypi = "https://upload.pypi.org/legacy/" }`.
 For TestPyPI, use `https://test.pypi.org/legacy/`. Crucible reads the
@@ -784,17 +818,15 @@ pointing here.
 2. **Evidence:** baselines from the last release's snapshot, with the
    source-commit fallback; the always-on model check; change-log entries
    from 0.6.0; configuration signals; `cargo-semver-checks` for Rust.
-3. **More channels and languages:** Python and PyPI *(built)*; migration off
-   `tools/sdk_release.py`; the Cargo registry channel, which needs the
-   runtime crates on a registry (Crucible does not publish them, so
-   Rust SDKs use git channels); the other languages' metadata, and
+3. **More channels and languages:** Python and PyPI *(built)*, the Cargo
+   registry channel *(built)*, npm and crates.io trusted publishing *(built)*,
+   migration off `tools/sdk_release.py`, the other languages' metadata, and
    `model.sdks`. Leyline and the template migrate.
 4. **Later:** Maven, NuGet, pub.dev, RubyGems, CRAN, C and C++ archives;
    `--prerelease rc` (`-rc.N`, `rcN` for Python, never a baseline, npm's
    `next` dist-tag); `--version <name>=<x.y.z> --reason`; `build` and
    `publish` command arrays for other channels;
-   per-release SDK lines; OIDC trusted publishing (npmjs.com,
-   crates.io; `id-token: write`).
+   per-release SDK lines.
 
 ## Out of scope
 

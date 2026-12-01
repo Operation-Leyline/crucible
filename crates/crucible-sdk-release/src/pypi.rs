@@ -87,9 +87,11 @@ impl PypiChannel {
     pub fn new(config: &PypiChannelConfig) -> Result<Self, ChannelError> {
         let transport = match std::env::var_os("TWINE_CERT") {
             Some(path) => {
-                let tls = tls_config(Path::new(&path)).map_err(|reason| ChannelError::Invalid {
-                    channel: "PyPI".into(),
-                    reason,
+                let tls = http::tls_config(Path::new(&path), "TWINE_CERT").map_err(|reason| {
+                    ChannelError::Invalid {
+                        channel: "PyPI".into(),
+                        reason,
+                    }
                 })?;
                 UreqTransport::with_tls(tls)
             }
@@ -646,24 +648,6 @@ impl Channel for PypiChannel {
             detail: format!("uploaded {} distribution(s)", files.len()),
         })
     }
-}
-
-fn tls_config(path: &Path) -> Result<ureq::tls::TlsConfig, String> {
-    use ureq::tls::{PemItem, RootCerts, TlsConfig, parse_pem};
-    let pem = std::fs::read(path).map_err(|error| format!("cannot read TWINE_CERT: {error}"))?;
-    let mut certs = Vec::new();
-    for item in parse_pem(&pem) {
-        match item.map_err(|error| format!("cannot parse TWINE_CERT: {error}"))? {
-            PemItem::Certificate(cert) => certs.push(cert),
-            _ => continue,
-        }
-    }
-    if certs.is_empty() {
-        return Err("TWINE_CERT contains no certificates".into());
-    }
-    Ok(TlsConfig::builder()
-        .root_certs(RootCerts::new_with_certs(&certs))
-        .build())
 }
 
 fn secure_url(value: &str) -> Option<Url> {

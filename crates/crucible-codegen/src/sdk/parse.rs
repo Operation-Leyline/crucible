@@ -926,20 +926,15 @@ fn channel(
         .filter(|kind| table.contains_key(*kind))
         .collect();
     let [kind] = kinds.as_slice() else {
-        context.error(at, "names exactly one of `npm`, `git` or `pypi`");
+        context.error(at, "names exactly one of `npm`, `git`, `cargo` or `pypi`");
         return None;
     };
     let allowed: &[&str] = match *kind {
         "npm" => &["npm", "access", "dist_tag"],
         "pypi" => &["pypi"],
         "git" => &["git", "install_url", "branch", "path", "tag", "adopt"],
-        _ => {
-            context.error(
-                &format!("{at}.{kind}"),
-                format!("a {kind} channel is not built yet; use a git channel"),
-            );
-            return None;
-        }
+        "cargo" => &["cargo"],
+        _ => unreachable!("known channel kind"),
     };
     for key in table.keys().filter(|key| !allowed.contains(&key.as_str())) {
         context.error(
@@ -955,6 +950,32 @@ fn channel(
     // Every problem is reported before giving up on the channel.
     let mut valid = true;
     let url = string(context, &format!("{at}.{kind}"), &table[*kind]);
+    if *kind == "cargo" {
+        let registry = url?;
+        if language.is_some_and(|language| language != Language::Rust) {
+            context.error(
+                &format!("{at}.cargo"),
+                "a Cargo channel publishes Rust SDKs",
+            );
+        }
+        if registry.is_empty()
+            || !registry
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            || !registry
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+            || (registry.eq_ignore_ascii_case("crates-io") && registry != "crates-io")
+        {
+            context.error(
+                &format!("{at}.cargo"),
+                "use a Cargo registry name such as crates-io",
+            );
+            return None;
+        }
+        return Some(Channel::Cargo { registry });
+    }
     if *kind == "pypi" {
         let url = url?;
         if language.is_some_and(|language| language != Language::Python) {

@@ -1026,3 +1026,22 @@ channel = { git = "{remote}" }
         );
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cargo_sdk_releases_round_trip_through_an_https_sparse_registry() {
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/test_cargo_sdk_release.py");
+    let output = Command::new("python3")
+        .arg(script)
+        .arg(env!("CARGO_BIN_EXE_crucible"))
+        .arg(env!("CARGO_PKG_VERSION"))
+        .output()
+        .expect("run the local HTTPS Cargo registry fixture");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+}

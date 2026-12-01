@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 /// One command: a program, its arguments, environment changes and working
-/// directory. Never holds a credential, so it can always be printed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// directory. Formats the argument list while keeping environment values private.
+#[derive(Clone, PartialEq, Eq)]
 pub struct CommandLine {
     pub program: String,
     pub args: Vec<String>,
@@ -57,6 +57,19 @@ impl CommandLine {
     pub fn cwd(mut self, directory: impl Into<PathBuf>) -> Self {
         self.cwd = Some(directory.into());
         self
+    }
+}
+
+impl fmt::Debug for CommandLine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let env_names: Vec<_> = self.env.iter().map(|(name, _)| name).collect();
+        f.debug_struct("CommandLine")
+            .field("program", &self.program)
+            .field("args", &self.args)
+            .field("env_names", &env_names)
+            .field("env_remove", &self.env_remove)
+            .field("cwd", &self.cwd)
+            .finish()
     }
 }
 

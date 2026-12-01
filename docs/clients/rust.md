@@ -60,6 +60,19 @@ agents and `[package.metadata.docs.rs]`, and its snippets are checked by
 `crucible-model.json` at its root; see [package provenance](../sdk-releases.md#package-provenance).
 To declare the SDK once, use [`crucible-sdk.toml`](../sdk-releases.md#declare-sdks-crucible-sdktoml).
 
+For a public Rust SDK, declare `channel = { cargo = "crates-io" }`.
+The generated manifest pins the runtime to the compiler's exact crates.io
+version. After publishing the SDK, consumers can install it through Cargo.
+
+```toml
+[dependencies]
+weather-sdk = "1.2.3"
+```
+
+For a private or internal SDK, use an alternative Cargo registry or Git
+channel. See [SDK packaging and releases](../sdk-packaging.md)
+for registry setup, release verification, and publishing credentials.
+
 Create a Rust client library with a `.cru` model and runnable example:
 
 ```sh

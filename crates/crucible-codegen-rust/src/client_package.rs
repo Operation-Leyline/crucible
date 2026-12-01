@@ -1,4 +1,4 @@
-use crucible_codegen_common::guide;
+use crucible_codegen_common::{PackageMetadata, guide};
 use crucible_ir::Diagnostics;
 use crucible_ir::ir::Service;
 
@@ -45,7 +45,7 @@ pub fn emit_client_package(
             "a Cargo SDK package cannot name an npm registry",
         );
     }
-    let dependency = runtime(&options.runtime)
+    let dependency = runtime(&options.runtime, metadata)
         .map_err(|message| diagnostics.push(&service.id, message))
         .ok();
     if !diagnostics.is_empty() {
@@ -195,13 +195,26 @@ fn package_metadata(metadata: &crucible_codegen_common::PackageMetadata) -> Stri
     }
     // A Git channel is never a registry (docs/sdk-packaging.md's table), and
     // a private package is never published from its manifest either.
-    if metadata.private || metadata.registry == Some(crucible_codegen_common::Registry::Git) {
+    if let Some(crucible_codegen_common::Registry::Cargo(registry)) = &metadata.registry {
+        key("publish", list(std::slice::from_ref(registry)));
+    } else if metadata.private || metadata.registry == Some(crucible_codegen_common::Registry::Git)
+    {
         key("publish", "false".into());
     }
     keys
 }
 
-fn runtime(dependency: &RuntimeDependency) -> Result<String, String> {
+fn runtime(dependency: &RuntimeDependency, metadata: &PackageMetadata) -> Result<String, String> {
+    if matches!(
+        metadata.registry,
+        Some(crucible_codegen_common::Registry::Cargo(_))
+    ) && !matches!(dependency, RuntimeDependency::Path(_))
+    {
+        return Ok(format!(
+            "{{ version = {} }}",
+            literal(concat!("=", env!("CARGO_PKG_VERSION")))
+        ));
+    }
     match dependency {
         RuntimeDependency::Auto => auto_runtime(
             crate::source_revision(),

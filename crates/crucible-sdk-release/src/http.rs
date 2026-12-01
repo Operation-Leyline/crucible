@@ -56,6 +56,10 @@ impl Credential {
         Self::new(registry, format!("Basic {encoded}"))
     }
 
+    pub(crate) fn raw(registry: &Url, token: &str) -> Option<Self> {
+        Self::new(registry, token.to_owned())
+    }
+
     fn new(registry: &Url, authorization: String) -> Option<Self> {
         // Never a credential for plain HTTP, even to build one.
         (registry.scheme() == "https").then_some(())?;
@@ -134,6 +138,11 @@ pub struct HttpResponse {
 pub trait HttpTransport {
     fn get(&self, request: &HttpRequest<'_>) -> Result<HttpResponse, String>;
 
+    /// Revoke an ephemeral publishing token without following redirects.
+    fn revoke(&self, _url: &Url, _token: &str) -> Result<(), String> {
+        Err("token revocation is unavailable".into())
+    }
+
     /// A single OIDC request. Never follows a redirect or exposes the body.
     fn exchange(
         &self,
@@ -150,6 +159,10 @@ impl<T: HttpTransport + ?Sized> HttpTransport for &T {
         (**self).get(request)
     }
 
+    fn revoke(&self, url: &Url, token: &str) -> Result<(), String> {
+        (**self).revoke(url, token)
+    }
+
     fn exchange(
         &self,
         url: &Url,
@@ -163,6 +176,10 @@ impl<T: HttpTransport + ?Sized> HttpTransport for &T {
 impl<T: HttpTransport + ?Sized> HttpTransport for std::rc::Rc<T> {
     fn get(&self, request: &HttpRequest<'_>) -> Result<HttpResponse, String> {
         (**self).get(request)
+    }
+
+    fn revoke(&self, url: &Url, token: &str) -> Result<(), String> {
+        (**self).revoke(url, token)
     }
 
     fn exchange(
@@ -207,6 +224,23 @@ impl Default for UreqTransport {
 }
 
 impl HttpTransport for UreqTransport {
+    fn revoke(&self, url: &Url, token: &str) -> Result<(), String> {
+        let response = self
+            .agent
+            .delete(url.as_str())
+            .header("Authorization", format!("Bearer {token}"))
+            .call()
+            .map_err(|_| "token revocation request failed".to_owned())?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "token revocation returned HTTP {}",
+                response.status().as_u16()
+            ))
+        }
+    }
+
     fn exchange(
         &self,
         url: &Url,
@@ -280,6 +314,27 @@ impl HttpTransport for UreqTransport {
             body,
         })
     }
+}
+
+pub(crate) fn tls_config(
+    path: &std::path::Path,
+    variable: &str,
+) -> Result<ureq::tls::TlsConfig, String> {
+    use ureq::tls::{PemItem, RootCerts, TlsConfig, parse_pem};
+    let pem = std::fs::read(path).map_err(|error| format!("cannot read {variable}: {error}"))?;
+    let mut certs = Vec::new();
+    for item in parse_pem(&pem) {
+        match item.map_err(|error| format!("cannot parse {variable}: {error}"))? {
+            PemItem::Certificate(cert) => certs.push(cert),
+            _ => continue,
+        }
+    }
+    if certs.is_empty() {
+        return Err(format!("{variable} contains no certificates"));
+    }
+    Ok(TlsConfig::builder()
+        .root_certs(RootCerts::new_with_certs(&certs))
+        .build())
 }
 
 /// GETs `url`, following up to [`MAX_REDIRECTS`] redirects. Every hop must

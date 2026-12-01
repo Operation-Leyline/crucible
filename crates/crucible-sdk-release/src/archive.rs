@@ -218,9 +218,18 @@ pub(crate) fn read_tarball_matching(
     limit: u64,
     key: impl Fn(&str) -> Option<&str>,
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    read_tarball_matching_root(tgz, limit, None, key)
+}
+
+pub(crate) fn read_tarball_matching_root(
+    tgz: &[u8],
+    limit: u64,
+    expected_root: Option<&str>,
+    key: impl Fn(&str) -> Option<&str>,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut archive = tar::Archive::new(GzDecoder::new(tgz));
     let mut found = BTreeMap::new();
-    let mut top: Option<String> = None;
+    let mut top = expected_root.map(str::to_owned);
     for entry in archive
         .entries()
         .map_err(|error| format!("not a tarball: {error}"))?
