@@ -10,8 +10,8 @@ mod surface;
 use crucible_ir::ir::{Service, Shape};
 use crucible_ir::{Capabilities, Diagnostics, Feature, ShapeId};
 use names::{field, literal, ty};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 pub use surface::{guide_document, surface};
 
@@ -86,10 +86,49 @@ pub(crate) fn omittable(
 }
 
 pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnostics> {
+    use crucible_codegen_common::provenance::{Package, Stamp, records};
+
+    let mut files = emit_unstamped(service, options)?;
+    let package = Package {
+        language: "python",
+        name: &options.package_name,
+        version: &options.package_version,
+    };
+    let stamp = records(
+        service,
+        crucible_ir::Audience::External,
+        &package,
+        &Stamp {
+            provenance: options.metadata.provenance,
+            ..Stamp::default()
+        },
+        crucible_revision::recorded_revision(),
+        files
+            .iter()
+            .map(|file| (file.path.as_str(), file.contents.as_bytes(), false)),
+    )
+    .map_err(|message| {
+        let mut diagnostics = Diagnostics::default();
+        diagnostics.push(&service.id, message);
+        diagnostics
+    })?;
+    files.extend(stamp.map(|(name, contents)| File {
+        path: format!("src/{}/{name}", options.module_name),
+        contents,
+    }));
+    Ok(files)
+}
+
+/// Generates package files for the shared SDK provenance writer.
+#[doc(hidden)]
+pub fn emit_unstamped(service: &Service, options: &Options) -> Result<Vec<File>, Diagnostics> {
     let exception = crucible_codegen_common::service_exception_name(service);
     service.require_capabilities(&capabilities())?;
     crucible_codegen_common::check_service_exception_name(service)?;
     let mut diagnostics = Diagnostics::default();
+    for problem in options.metadata.problems() {
+        diagnostics.push(&service.id, problem);
+    }
     let client_name = client_name(service);
     let async_client_name = async_client_name(service);
     if !names::identifier(&options.module_name)
@@ -561,12 +600,7 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
             }
         }
     }
-    let pyproject = format!(
-        "[build-system]\nrequires = [\"setuptools>=68\"]\nbuild-backend = \"setuptools.build_meta\"\n\n[project]\nname = {}\nversion = {}\nreadme = \"README.md\"\nrequires-python = \">=3.11\"\ndependencies = [\"httpx>=0.28,<1\"]\n\n[tool.setuptools.packages.find]\nwhere = [\"src\"]\n\n[tool.setuptools.package-data]\n{} = [\"py.typed\", \"crucible.json\", \"AGENTS.md\"]\n",
-        literal(&options.package_name),
-        literal(&options.package_version),
-        literal(module)
-    );
+    let pyproject = manifest(options);
     // Explicit re-exports keep top-level imports visible to strict type checkers.
     let exports = service
         .shapes
@@ -588,10 +622,6 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
     } else {
         ""
     };
-    let provenance = serde_json::to_string_pretty(&serde_json::json!({
-        "generatorVersion": env!("CARGO_PKG_VERSION"), "service": service.id.to_string(),
-        "serviceVersion": service.version, "schemaSha256": format!("{:x}", Sha256::digest(schema.as_bytes())),
-    })).expect("provenance serializes");
     // The README is PyPI's project description; `AGENTS.md` is also package
     // data, so an installed package carries it beside its modules.
     let surface = surface::surface(service, options);
@@ -611,6 +641,9 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         file(format!("src/{module}/models.py"), models),
         file(format!("src/{module}/client.py"), client),
     ];
+    if let Some(license) = &options.metadata.license_file {
+        files.push(file("LICENSE".into(), license.clone()));
+    }
     // Its own module, so a model named `GraphPermission` or `PERMISSIONS`
     // cannot collide with a permission's name.
     if permissions::present(service) {
@@ -653,7 +686,6 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
             include_str!("../runtime/timestamp.py").replace("\r\n", "\n"),
         ),
         file(format!("src/{module}/py.typed"), String::new()),
-        file(format!("src/{module}/crucible.json"), provenance),
         file(
             format!("src/{module}/__init__.py"),
             format!(
@@ -671,4 +703,80 @@ pub(crate) fn python_doc(service: &Service, out: &mut String, indent: &str, docs
         "{indent}{}\n",
         literal(&links::text(service, docs))
     ));
+}
+
+const HTTPX_REQUIREMENT: &str = "httpx>=0.28,<1";
+
+fn manifest(options: &Options) -> String {
+    let metadata = &options.metadata;
+    let mut out = format!(
+        "[build-system]\nrequires = [\"setuptools>=77.0.3\"]\nbuild-backend = \"setuptools.build_meta\"\n\n[project]\nname = {}\nversion = {}\nreadme = \"README.md\"\nrequires-python = \">=3.11\"\ndependencies = [\"{HTTPX_REQUIREMENT}\"]\n",
+        literal(&options.package_name),
+        literal(&options.package_version),
+    );
+    for (key, value) in [
+        ("description", &metadata.description),
+        ("license", &metadata.license),
+    ] {
+        if let Some(value) = value {
+            writeln!(out, "{key} = {}", toml_string(value)).unwrap();
+        }
+    }
+    if metadata.license_file.is_some() {
+        out.push_str("license-files = [\"LICENSE\"]\n");
+    }
+    if metadata.private {
+        out.push_str("classifiers = [\"Private :: Do Not Upload\"]\n");
+    }
+    if !metadata.keywords.is_empty() {
+        let keywords = metadata
+            .keywords
+            .iter()
+            .map(|keyword| toml_string(keyword))
+            .collect::<Vec<_>>();
+        writeln!(out, "keywords = [{}]", keywords.join(", ")).unwrap();
+    }
+    if !metadata.authors.is_empty() {
+        out.push_str("authors = [\n");
+        for author in &metadata.authors {
+            if let Some((name, email)) = author
+                .strip_suffix('>')
+                .and_then(|author| author.rsplit_once('<'))
+            {
+                writeln!(
+                    out,
+                    "    {{ name = {}, email = {} }},",
+                    toml_string(name.trim()),
+                    toml_string(email.trim())
+                )
+                .unwrap();
+            } else {
+                writeln!(out, "    {{ name = {} }},", toml_string(author)).unwrap();
+            }
+        }
+        out.push_str("]\n");
+    }
+    let mut urls = [
+        ("Repository", &metadata.repository),
+        ("Homepage", &metadata.homepage),
+        ("Documentation", &metadata.documentation),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| value.as_ref().map(|value| (key, value)))
+    .peekable();
+    if urls.peek().is_some() {
+        out.push_str("\n[project.urls]\n");
+        for (key, url) in urls {
+            writeln!(out, "{key} = {}", toml_string(url)).unwrap();
+        }
+    }
+    write!(out, "\n[tool.setuptools.packages.find]\nwhere = [\"src\"]\n\n[tool.setuptools.package-data]\n{} = [\"py.typed\", \"crucible.json\", \"crucible-model.json\", \"AGENTS.md\"]\n", literal(&options.module_name)).unwrap();
+    out
+}
+
+fn toml_string(value: &str) -> String {
+    // JSON's backspace, form-feed and Unicode escapes also work in TOML.
+    serde_json::to_string(value)
+        .expect("a string serializes")
+        .replace('\u{7f}', "\\u007f")
 }

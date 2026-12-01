@@ -926,11 +926,12 @@ fn channel(
         .filter(|kind| table.contains_key(*kind))
         .collect();
     let [kind] = kinds.as_slice() else {
-        context.error(at, "names exactly one of `npm` or `git`");
+        context.error(at, "names exactly one of `npm`, `git` or `pypi`");
         return None;
     };
     let allowed: &[&str] = match *kind {
         "npm" => &["npm", "access", "dist_tag"],
+        "pypi" => &["pypi"],
         "git" => &["git", "install_url", "branch", "path", "tag", "adopt"],
         _ => {
             context.error(
@@ -954,6 +955,21 @@ fn channel(
     // Every problem is reported before giving up on the channel.
     let mut valid = true;
     let url = string(context, &format!("{at}.{kind}"), &table[*kind]);
+    if *kind == "pypi" {
+        let url = url?;
+        if language.is_some_and(|language| language != Language::Python) {
+            context.error(at, "a PyPI channel publishes Python SDKs");
+        }
+        let problems = [
+            crucible_codegen_common::metadata::url_problem(&url),
+            crucible_codegen_common::metadata::pypi_url_problem(&url),
+        ];
+        for problem in problems.into_iter().flatten() {
+            context.error(&format!("{at}.pypi"), problem);
+            valid = false;
+        }
+        return valid.then_some(Channel::Pypi { url });
+    }
     if *kind == "npm" {
         if let Some(language) = language
             && language != Language::Ts

@@ -48,9 +48,11 @@ impl Sdk {
         package.agents = read("agents", &metadata.agents)?;
         package.keywords.clone_from(&metadata.keywords);
         package.private = metadata.private;
+        package.provenance = metadata.provenance;
         package.registry = match &self.channel {
             Some(Channel::Npm { url, access, .. }) => Some(Registry::npm(url, access.as_deref())),
             Some(Channel::Git { .. }) => Some(Registry::Git),
+            Some(Channel::Pypi { url }) => Some(Registry::Pypi(url.clone())),
             None => None,
         };
         Ok(package)
@@ -83,7 +85,7 @@ impl Sdk {
     /// This SDK's generator configuration at `version` (ignored for Go,
     /// which has none). Its endpoint must be resolved (see
     /// [`resolve`](super::resolve)). Every language takes the common
-    /// metadata for its README and AGENTS.md; Rust and TypeScript also map
+    /// metadata for its README and AGENTS.md; Rust, TypeScript and Python also map
     /// it onto their manifests.
     pub fn client(&self, file: &SdkFile, version: Option<&str>) -> Result<Client, String> {
         let options = &self.options;
@@ -275,9 +277,11 @@ impl Sdk {
         }
     }
 
-    /// Whether this SDK's language maps the common keys yet: Rust and
-    /// TypeScript do; the others take them in a later phase.
+    /// Whether this SDK maps common metadata into its manifest.
     pub fn takes_metadata(&self) -> bool {
-        matches!(self.language, Language::Rust | Language::Ts)
+        matches!(
+            self.language,
+            Language::Rust | Language::Ts | Language::Python
+        )
     }
 }

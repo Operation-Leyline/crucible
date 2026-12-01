@@ -49,7 +49,7 @@ fn options() -> Options {
 #[test]
 fn weather_matches_goldens() {
     let service = weather();
-    for file in emit(&service, &options()).unwrap() {
+    for mut file in emit(&service, &options()).unwrap() {
         if [
             "runtime.py",
             "stream.py",
@@ -57,11 +57,20 @@ fn weather_matches_goldens() {
             "policy.py",
             "telemetry.py",
             "timestamp.py",
+            "crucible-model.json",
         ]
         .iter()
         .any(|name| file.path.ends_with(name))
         {
             continue;
+        }
+        if file.path.ends_with("/crucible.json") {
+            let mut record: serde_json::Value = serde_json::from_str(&file.contents).unwrap();
+            record
+                .as_object_mut()
+                .unwrap()
+                .shift_remove("generatorRevision");
+            file.contents = serde_json::to_string_pretty(&record).unwrap() + "\n";
         }
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/golden")
@@ -573,4 +582,31 @@ fn clearable_models_and_digest_client_match_goldens() {
     let surface = crucible_codegen_python::surface(&service, &config);
     let operation = &surface.operations["example.pythonreadiness#Update"];
     assert!(operation.snippet.contains("description=None"));
+}
+
+#[test]
+fn metadata_maps_to_python_packaging_and_private_guard() {
+    let mut options = options();
+    let metadata = &mut options.metadata;
+    metadata.private = true;
+    metadata.description = Some("Line one\nLine two".into());
+    metadata.license = Some("Apache-2.0".into());
+    metadata.authors = vec!["Weather Team <team@example.com>".into()];
+    metadata.readme = Some("# Custom README\n".into());
+    metadata.agents = Some("# Custom AGENTS\n".into());
+    let files = emit(&weather(), &options).unwrap();
+    let file = |path: &str| {
+        &files
+            .iter()
+            .find(|file| file.path == path)
+            .unwrap()
+            .contents
+    };
+    let manifest = file("pyproject.toml");
+    assert!(manifest.contains(r#"description = "Line one\nLine two""#));
+    assert!(manifest.contains(r#"license = "Apache-2.0""#));
+    assert!(manifest.contains(r#"{ name = "Weather Team", email = "team@example.com" }"#));
+    assert!(manifest.contains(r#"classifiers = ["Private :: Do Not Upload"]"#));
+    assert_eq!(file("README.md"), "# Custom README\n");
+    assert_eq!(file("src/weather_client/AGENTS.md"), "# Custom AGENTS\n");
 }

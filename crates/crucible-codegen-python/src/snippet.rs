@@ -410,10 +410,23 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
     // Git-released package shows its release instead.
     guide.public_registry = true;
     let version = Some(options.package_version.clone()).filter(|v| !v.is_empty());
-    guide.install = vec![match &version {
-        Some(version) => format!("pip install {}=={version}", options.package_name),
-        None => format!("pip install {}", options.package_name),
-    }];
+    let requirement = match &version {
+        Some(version) => format!("{}=={version}", options.package_name),
+        None => options.package_name.clone(),
+    };
+    let test_pypi = matches!(&options.metadata.registry,
+        Some(crucible_codegen_common::Registry::Pypi(url))
+            if crucible_codegen_common::metadata::canonical_host(url).as_deref() == Some("test.pypi.org"));
+    guide.install = if test_pypi {
+        vec![
+            format!("pip install '{}'", crate::HTTPX_REQUIREMENT),
+            format!(
+                "pip install --no-deps --index-url https://test.pypi.org/simple/ {requirement}"
+            ),
+        ]
+    } else {
+        vec![format!("pip install {requirement}")]
+    };
     guide.version = version;
     guide.construct = construct(service, options);
     guide.auth = if service.auth.iter().any(|s| service.is_bearer(s)) {

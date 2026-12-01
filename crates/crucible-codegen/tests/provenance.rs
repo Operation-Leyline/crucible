@@ -258,20 +258,57 @@ fn the_model_snapshot_is_the_audiences_model() {
 }
 
 /// The other languages keep their own schema-1 record for now.
+#[cfg(feature = "python")]
 #[test]
-fn other_languages_are_not_stamped_yet() {
-    #[cfg(feature = "python")]
-    {
-        let files = Client::Python(crucible_codegen::PythonOptions {
-            content_sha256: false,
-            metadata: Default::default(),
-            package_name: "weather".into(),
-            module_name: "weather".into(),
-            package_version: "1.0.0".into(),
-            endpoint: None,
-        })
-        .emit(&weather())
+fn python_package_copies_schema_2_records_into_its_installable_module() {
+    let client = Client::Python(crucible_codegen::PythonOptions {
+        package_name: "weather-client".into(),
+        module_name: "weather_client".into(),
+        package_version: "1.2.3".into(),
+        endpoint: None,
+        content_sha256: false,
+        metadata: Default::default(),
+    });
+    let stamp = Stamp {
+        source: Some(Source {
+            repository: Some("https://example.com/weather".into()),
+            commit: "a".repeat(40),
+            dirty: false,
+        }),
+        ..Stamp::default()
+    };
+    let service = weather();
+    let full = client
+        .emit_with_provenance(&service, Audience::External, &stamp)
         .unwrap();
-        assert!(!files.iter().any(|file| file.path == "crucible-model.json"));
+    golden("python.crucible.json", &full);
+    assert_eq!(record(&full)["source"]["commit"], "a".repeat(40));
+    assert_eq!(
+        record(&full)["contentDigest"],
+        crucible_codegen::provenance::sdk_files_digest(
+            crucible_codegen::sdk::Language::Python,
+            &full
+        )
+        .unwrap()
+    );
+    let minimal = client
+        .emit_with_provenance(
+            &service,
+            Audience::External,
+            &Stamp {
+                provenance: crucible_codegen::sdk::Provenance::Minimal,
+                ..stamp
+            },
+        )
+        .unwrap();
+    let record = record(&minimal);
+    assert_eq!(record["schemaVersion"], 2);
+    assert!(record.get("source").is_none());
+    assert!(record.get("generatorRevision").is_none());
+    for name in ["crucible.json", "crucible-model.json"] {
+        assert_eq!(
+            find(&minimal, name),
+            find(&minimal, &format!("src/weather_client/{name}"))
+        );
     }
 }

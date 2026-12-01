@@ -9,7 +9,9 @@ use std::process::Command;
 
 use clap::Args;
 use crucible_codegen::File;
-use crucible_codegen::provenance::{self, Source, Stamp, files_digest, generator_changes};
+use crucible_codegen::provenance::{
+    self, Source, Stamp, files_digest, generator_changes, sdk_files_digest,
+};
 use crucible_codegen::sdk::{self, Channel, Docs, Language, Sdk, SdkFile};
 use crucible_codegen::sdks::Versions;
 use crucible_ir::ir::Service;
@@ -20,7 +22,8 @@ use crucible_sdk_release::record::{
 };
 use crucible_sdk_release::version::{Inputs, choose};
 use crucible_sdk_release::{
-    Bump, ChangeKind, ChannelConfig, GitChannelConfig, NpmAccess, NpmChannelConfig, Version,
+    Bump, ChangeKind, ChannelConfig, GitChannelConfig, NpmAccess, NpmChannelConfig,
+    PypiChannelConfig, Version,
 };
 
 use super::lockfile::Reconciled;
@@ -128,6 +131,14 @@ fn lower(file: &SdkFile) -> Result<Service, String> {
 fn channel_config(sdk: &Sdk) -> Result<Option<ChannelConfig>, String> {
     Ok(match &sdk.channel {
         None => None,
+        Some(Channel::Pypi { url }) => Some(ChannelConfig::Pypi(PypiChannelConfig {
+            repository: url.clone(),
+            package: sdk
+                .options
+                .package
+                .clone()
+                .ok_or_else(|| format!("sdk.{}: a PyPI channel needs `package`", sdk.name))?,
+        })),
         Some(Channel::Npm {
             url,
             access,
@@ -220,6 +231,7 @@ fn plan_one(
         content_digest: None,
         tools: BTreeMap::new(),
         artifact: None,
+        distributions: Vec::new(),
     };
     let Some(config) = config else {
         // Built and tested, never versioned against anything.
@@ -236,13 +248,10 @@ fn plan_one(
     // version digest the same as that release.
     let current = match read.last() {
         Some(last) => Some(
-            files_digest(&emit(
-                file,
-                sdk,
-                full,
-                Some(&last.version.to_string()),
-                None,
-            )?)
+            sdk_files_digest(
+                sdk.language,
+                &emit(file, sdk, full, Some(&last.version.to_string()), None)?,
+            )
             .map_err(|error| format!("sdk.{name}: {error}"))?,
         ),
         None => None,
@@ -470,6 +479,7 @@ fn plan_docs(
         content_digest: None,
         tools: BTreeMap::new(),
         artifact: None,
+        distributions: Vec::new(),
     };
     let Some(config) = config else {
         // Built, never versioned against anything.
@@ -751,6 +761,7 @@ pub(crate) fn build(
                 config_sha256: plan.config_sha256.clone(),
                 content_digest: plan.content_digest.clone(),
                 artifact,
+                distributions: plan.distributions.clone(),
             },
         );
     }
@@ -774,6 +785,7 @@ pub(crate) fn build(
                 config_sha256: plan.config_sha256.clone(),
                 content_digest: plan.content_digest.clone(),
                 artifact: plan.artifact.clone().expect("built above"),
+                distributions: Vec::new(),
             },
         );
     }
@@ -917,8 +929,10 @@ fn package(
     let mut files = emit(file, sdk, full, plan.version.as_deref(), Some(source))?;
     provenance::record_release_changes(&mut files)
         .map_err(|error| format!("sdk.{}: {error}", sdk.name))?;
-    plan.content_digest =
-        Some(files_digest(&files).map_err(|error| format!("sdk.{}: {error}", sdk.name))?);
+    plan.content_digest = Some(
+        sdk_files_digest(sdk.language, &files)
+            .map_err(|error| format!("sdk.{}: {error}", sdk.name))?,
+    );
     if plan.package.is_none() {
         // The name the generator chose, for commits and messages.
         plan.package = cargo_package_name(&files);
@@ -930,6 +944,21 @@ fn package(
     let artifact = match (&plan.channel, sdk.language) {
         (Some(ChannelConfig::Npm(_)), _) | (None, Language::Ts) => {
             npm_pack(&package, &dir, &mut plan.tools, true)?
+        }
+        (Some(ChannelConfig::Pypi(_)) | None, Language::Python) => {
+            let dist = dir.join("dist");
+            let files = python_pack(&package, &dist, &mut plan.tools)?;
+            plan.distributions = files
+                .iter()
+                .map(|file| {
+                    ArtifactRecord::of(out, file)
+                        .map_err(|error| format!("cannot hash {}: {error}", shown(file)))
+                })
+                .collect::<Result<_, _>>()?;
+            let archive = dir.join("distributions.tar");
+            write_tree_archive(&dist, &archive)
+                .map_err(|error| format!("cannot archive {}: {error}", shown(&archive)))?;
+            archive
         }
         // A git channel publishes the package tree itself.
         _ => {
@@ -948,6 +977,58 @@ fn package(
         plan.version.as_deref().unwrap_or("no version")
     );
     plan.artifact = Some(record);
+    Ok(files)
+}
+
+/// Build the sdist first and let build construct the wheel from it.
+fn python_pack(
+    package: &Path,
+    dist: &Path,
+    tools: &mut BTreeMap<String, String>,
+) -> Result<Vec<PathBuf>, String> {
+    let python = program("python3");
+    let run = |args: &[&str]| -> Result<String, String> {
+        let result = Command::new(&python)
+            .current_dir(package)
+            .args(args)
+            .output()
+            .map_err(|error| format!("cannot run python3: {error}"))?;
+        if !result.status.success() {
+            return Err(format!(
+                "python3 {} failed in {}:\n{}{}",
+                args.join(" "),
+                shown(package),
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            ));
+        }
+        Ok(String::from_utf8_lossy(&result.stdout).trim().to_owned())
+    };
+    tools.insert("python".into(), run(&["--version"])?);
+    tools.insert("build".into(), run(&["-m", "build", "--version"])?);
+    run(&["-m", "build", "--outdir", &dist.to_string_lossy()])?;
+    let mut files = fs::read_dir(dist)
+        .and_then(|entries| {
+            entries
+                .map(|entry| entry.map(|entry| entry.path()))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .map_err(|error| format!("cannot list {}: {error}", shown(dist)))?;
+    files.sort();
+    if files.len() != 2
+        || files
+            .iter()
+            .filter(|file| file.to_string_lossy().ends_with(".whl"))
+            .count()
+            != 1
+        || files
+            .iter()
+            .filter(|file| file.to_string_lossy().ends_with(".tar.gz"))
+            .count()
+            != 1
+    {
+        return Err(format!("expected a wheel and sdist in {}", shown(dist)));
+    }
     Ok(files)
 }
 
@@ -1088,18 +1169,38 @@ fn test(
 
 fn run_tests(file: &SdkFile, sdk: &Sdk, plan: &SdkPlan, out: &Path) -> Result<(), String> {
     let artifact = plan
-        .artifact
-        .as_ref()
+        .distributions
+        .iter()
+        .find(|file| file.path.ends_with(".whl"))
+        .or(plan.artifact.as_ref())
         .expect("built")
         .locate(out)
         .map_err(|error| error.to_string())?;
+    let sdist = plan
+        .distributions
+        .iter()
+        .find(|file| file.path.ends_with(".tar.gz"))
+        .map(|file| file.locate(out).map_err(|error| error.to_string()))
+        .transpose()?;
+    if sdist.is_none() && sdk.test.iter().flatten().any(|arg| arg.contains("{sdist}")) {
+        return Err(format!(
+            "sdk.{}: test uses {{sdist}}, but this build has no source distribution",
+            sdk.name
+        ));
+    }
     let package = out.join(&sdk.name).join("package");
     for command in &sdk.test {
         let argv: Vec<String> = command
             .iter()
             .map(|arg| {
-                arg.replace("{artifact}", &artifact.to_string_lossy())
-                    .replace("{package}", &package.to_string_lossy())
+                let arg = arg
+                    .replace("{artifact}", &artifact.to_string_lossy())
+                    .replace("{package}", &package.to_string_lossy());
+                if let Some(path) = &sdist {
+                    arg.replace("{sdist}", &path.to_string_lossy())
+                } else {
+                    arg
+                }
             })
             .collect();
         let Some((name, args)) = argv.split_first() else {

@@ -616,7 +616,7 @@ jobs:
         with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-python@v7
         with: { python-version: '3.11' }
-      - run: python -m pip install 'httpx>=0.28,<1' mypy build
+      - run: python -m pip install 'httpx>=0.28,<1' mypy build twine
       - run: python tools/test-python.py
   rust:
     needs: plan

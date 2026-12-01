@@ -33,6 +33,8 @@ pub struct PackageMetadata {
     /// Never published to a public registry: the package carries its
     /// ecosystem's guard against an accidental publish.
     pub private: bool,
+    /// How much provenance the package records.
+    pub provenance: crate::provenance::Provenance,
     /// Where the package is released, when that decides its manifest.
     pub registry: Option<Registry>,
     /// The Git repository and tag this version is released as, for a Git
@@ -71,6 +73,8 @@ pub enum Registry {
     /// Git tags, never a registry: the manifest refuses a registry publish
     /// (`publish = false`, npm `"private": true`).
     Git,
+    /// A Python package index, identified by its upload URL.
+    Pypi(String),
 }
 
 impl Registry {
@@ -88,6 +92,7 @@ impl Registry {
         match self {
             Self::Npm { url, .. } => is_public_npm_registry(url),
             Self::Git => false,
+            Self::Pypi(url) => is_public_pypi_registry(url),
         }
     }
 }
@@ -138,6 +143,11 @@ impl PackageMetadata {
                     "npm access {access:?} is not \"public\" or \"restricted\""
                 ));
             }
+        }
+        if let Some(Registry::Pypi(url)) = &self.registry
+            && let Some(problem) = url_problem(url).or_else(|| pypi_url_problem(url))
+        {
+            problems.push(format!("the PyPI registry {problem}"));
         }
         if self.private && self.registry.as_ref().is_some_and(Registry::is_public) {
             problems.push("a private package never names a public registry".into());
@@ -316,6 +326,39 @@ pub fn is_public_npm_channel(url: &str, access: Option<&str>, package: &str) -> 
         Some("restricted") => false,
         _ => !package.starts_with('@') && is_public_npm_registry(url),
     }
+}
+
+/// Whether the URL names PyPI or TestPyPI. An unreadable URL counts as public.
+pub fn is_public_pypi_registry(url: &str) -> bool {
+    canonical_host(url).is_none_or(|host| {
+        matches!(
+            host.as_str(),
+            "pypi.org" | "upload.pypi.org" | "test.pypi.org"
+        ) || is_legacy_pypi_host(&host)
+    })
+}
+
+fn is_legacy_pypi_host(host: &str) -> bool {
+    matches!(
+        host,
+        "pypi.python.org" | "testpypi.python.org" | "upload.pypi.io"
+    )
+}
+
+/// Additional restrictions on a PyPI upload URL, beyond [`url_problem`].
+pub fn pypi_url_problem(value: &str) -> Option<String> {
+    if let Ok(url) = url::Url::parse(value)
+        && (url.scheme() != "https" || url.query().is_some() || url.fragment().is_some())
+    {
+        return Some("requires an HTTPS URL without a query or fragment".into());
+    }
+    if canonical_host(value)
+        .as_deref()
+        .is_some_and(is_legacy_pypi_host)
+    {
+        return Some("names a retired PyPI host. Use upload.pypi.org or test.pypi.org".into());
+    }
+    None
 }
 
 /// Whether `url` is the public npm registry, however it is spelled. A URL

@@ -51,7 +51,10 @@ fn records(release: &Path) -> Result<(PlanRecord, ReleaseRecord), String> {
         let planned = plan.sdks.get(name).ok_or_else(|| {
             format!("{RELEASE_FILE} lists sdk.{name}, which {PLAN_FILE} does not")
         })?;
-        if planned.artifact.as_ref() != Some(&built.artifact) || planned.version != built.version {
+        if planned.artifact.as_ref() != Some(&built.artifact)
+            || planned.version != built.version
+            || planned.distributions != built.distributions
+        {
             return Err(format!(
                 "{PLAN_FILE} and {RELEASE_FILE} disagree about sdk.{name}"
             ));
@@ -68,28 +71,38 @@ pub(crate) fn verify(release: &Path) -> Result<(), String> {
     let problems: Vec<String> = record
         .sdks
         .iter()
-        .filter_map(|(name, built)| {
-            built
-                .artifact
-                .verify(release)
-                .err()
-                .map(|error| format!("{}: {error}", label(name)))
+        .flat_map(|(name, built)| {
+            std::iter::once(&built.artifact)
+                .chain(&built.distributions)
+                .filter_map(move |artifact| {
+                    artifact
+                        .verify(release)
+                        .err()
+                        .map(|error| format!("{}: {error}", label(name)))
+                })
         })
         .collect();
     if !problems.is_empty() {
         return Err(problems.join("\n"));
     }
     for (name, built) in &record.sdks {
-        println!(
-            "{} {}: {} ({} bytes, sha256 {})",
-            label(name),
-            built.version.as_deref().unwrap_or("unversioned"),
-            built.artifact.path,
-            built.artifact.size,
-            built.artifact.sha256
-        );
+        for artifact in std::iter::once(&built.artifact).chain(&built.distributions) {
+            println!(
+                "{} {}: {} ({} bytes, sha256 {})",
+                label(name),
+                built.version.as_deref().unwrap_or("unversioned"),
+                artifact.path,
+                artifact.size,
+                artifact.sha256
+            );
+        }
     }
-    println!("verified {PLAN_FILE} and {} artifact(s)", record.sdks.len());
+    let count: usize = record
+        .sdks
+        .values()
+        .map(|built| 1 + built.distributions.len())
+        .sum();
+    println!("verified {PLAN_FILE} and {count} artifact(s)");
     Ok(())
 }
 
@@ -277,6 +290,19 @@ fn publish_item(
     release: &Path,
 ) -> Result<PublishItem, String> {
     let unit = label(name, Some(planned));
+    if let Some(crucible_sdk_release::ChannelConfig::Pypi(config)) = &planned.channel
+        && config.is_public()
+        && (planned.config["private"] == true || planned.config["audience"] == "internal")
+    {
+        return Err(format!(
+            "{unit}: a private or internal SDK cannot be published to public PyPI"
+        ));
+    }
+    for artifact in &built.distributions {
+        artifact
+            .verify(release)
+            .map_err(|error| format!("{unit}: {error}"))?;
+    }
     let text = built
         .version
         .as_deref()

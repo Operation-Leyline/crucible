@@ -1333,3 +1333,47 @@ out = "out/docs"
         "minimal"
     );
 }
+
+#[test]
+fn pypi_channels_require_https_and_keep_private_sdks_off_public_pypi() {
+    let config = |repository: &str, extra: &str| {
+        format!(
+            "schema_version = 1\nmodel = \"model\"\n[sdk.python]\npackage = \"weather-client\"\nmodule_name = \"weather_client\"\nout = \"sdk/python\"\nchannel = {{ pypi = \"{repository}\" }}\n{extra}\n"
+        )
+    };
+    for host in [
+        "upload.pypi.org",
+        "pypi.org",
+        "test.pypi.org",
+        "UpLoAd.PyPI.org.",
+    ] {
+        let url = format!("https://{host}/legacy/");
+        assert_error(
+            &errors(&config(&url, "private = true")),
+            "sdk.python.channel",
+            "a private SDK never",
+        );
+        assert_error(
+            &errors(&config(&url, "audience = \"internal\"")),
+            "sdk.python.channel",
+            "an internal-audience SDK never",
+        );
+    }
+    assert_error(
+        &errors(&config("http://packages.example/legacy/", "")),
+        "sdk.python.channel.pypi",
+        "HTTPS",
+    );
+    assert_error(
+        &errors(&config("https://packages.example/legacy/?token=value", "")),
+        "sdk.python.channel.pypi",
+        "without a query",
+    );
+    assert!(
+        errors(&config(
+            "https://packages.example/legacy/",
+            "private = true"
+        ))
+        .is_empty()
+    );
+}

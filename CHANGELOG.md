@@ -66,6 +66,9 @@ version's section when it is prepared.
 
 ### Added
 
+- Python SDK releases build and verify wheels and source distributions, carry
+  schema-2 provenance, and publish to PyPI with Trusted Publishing or an API token.
+
 - SDK and API reference packages support minimal provenance. `sdks.json`
   exposes the configured public channel visibility of each SDK.
 

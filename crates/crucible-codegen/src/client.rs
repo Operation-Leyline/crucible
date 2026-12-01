@@ -115,11 +115,19 @@ impl Client {
         service: &Service,
         audience: crate::Audience,
     ) -> Result<Vec<File>, Diagnostics> {
-        self.emit_with_provenance(service, audience, &crate::provenance::Stamp::default())
+        let stamp = crate::provenance::Stamp {
+            provenance: match self {
+                #[cfg(feature = "python")]
+                Self::Python(options) => options.metadata.provenance,
+                _ => Default::default(),
+            },
+            ..Default::default()
+        };
+        self.emit_with_provenance(service, audience, &stamp)
     }
 
     /// Generate for `audience`, recording `stamp` in the package's
-    /// `crucible.json` (Rust and TypeScript packages).
+    /// `crucible.json` (Rust, TypeScript and Python packages).
     pub fn emit_with_provenance(
         &self,
         service: &Service,
@@ -261,7 +269,7 @@ impl Client {
         }
     }
 
-    /// The package name and version a Rust or TypeScript package's
+    /// The package name and version a schema-2 package's
     /// `crucible.json` records. The other languages keep their own schema-1
     /// record until their metadata lands.
     fn package(&self, service: &Service) -> Option<(String, String)> {
@@ -273,6 +281,11 @@ impl Client {
             )),
             #[cfg(feature = "ts")]
             Self::Ts(ref options) => Some((
+                options.package_name.clone(),
+                options.package_version.clone(),
+            )),
+            #[cfg(feature = "python")]
+            Self::Python(ref options) => Some((
                 options.package_name.clone(),
                 options.package_version.clone(),
             )),
@@ -307,6 +320,17 @@ impl Client {
                     diagnostics
                 },
             )?;
+            #[cfg(feature = "python")]
+            if let Self::Python(options) = self {
+                let nested = files[files.len() - 2..]
+                    .iter()
+                    .map(|file| File {
+                        path: format!("src/{}/{}", options.module_name, file.path),
+                        contents: file.contents.clone(),
+                    })
+                    .collect::<Vec<_>>();
+                files.extend(nested);
+            }
         }
         Ok(files)
     }
@@ -336,8 +360,8 @@ impl Client {
                     .collect()
             }),
             #[cfg(feature = "python")]
-            Self::Python(ref options) => {
-                crucible_codegen_python::emit(service, options).map(|files| {
+            Self::Python(ref options) => crucible_codegen_python::emit_unstamped(service, options)
+                .map(|files| {
                     files
                         .into_iter()
                         .map(|file| File {
@@ -345,8 +369,7 @@ impl Client {
                             contents: file.contents,
                         })
                         .collect()
-                })
-            }
+                }),
             #[cfg(feature = "go")]
             Self::Go(ref options) => crucible_codegen_go::emit(service, options).map(|files| {
                 files

@@ -2,9 +2,9 @@
 
 **Status: phase 1 built** (decisions below): the SDK file and its
 resolver, `crucible sdk config|generate` with the `Cargo.lock` revision
-check, Rust and TypeScript metadata, `crucible.json` schema 2 with
+check, Rust, TypeScript and Python metadata, `crucible.json` schema 2 with
 `crucible-model.json`, and the change log (phase 1a); and releasing,
-`crucible sdk plan|build|verify|publish` on npm and git channels with
+`crucible sdk plan|build|verify|publish` on npm, git and PyPI channels with
 Pigeon's version rule, imported releases and resumable publishing
 (phase 1b, in `crates/crucible-sdk-release`). Sections and bullets marked
 *(built)* exist; the rest is designed, not built. Before this design, a service got
@@ -170,8 +170,7 @@ those setters.
 
 The common keys live in one `PackageMetadata` in
 `crucible-codegen-common`, which every client generator already depends
-on; each language's `Options` gains it as a `metadata` field *(built for
-Rust and TypeScript, with the builders' common setters)*.
+on. Rust, TypeScript and Python use it to set native manifest fields.
 
 There is no general escape hatch for native manifests. Crucible owns the
 generated manifest, and a hatch could override the version, the
@@ -180,7 +179,7 @@ appears. TypeScript's existing `package_json` stays, merged last. It
 cannot set the name, version, `crucible`, `files`, `private` or
 `publishConfig`.
 
-### The common keys *(built for Rust and TypeScript)*
+### The common keys *(built for Rust, TypeScript and Python)*
 
 | Key | Meaning |
 |---|---|
@@ -201,8 +200,9 @@ whatever `private` says.
 |---|---|---|---|---|---|---|
 | Rust | `Cargo.toml` `description`, `repository`, `homepage`, `documentation` | `license` / `license-file` | `authors` | `readme`; crate docs are `#![doc = include_str!("../README.md")]` | `keywords` | `publish = false` (git channel), `publish = ["<registry>"]` |
 | TypeScript | `package.json` `description`, `repository`, `homepage` | `license` | `author`, `contributors` | `README.md` in `files` | `keywords` | `publishConfig.registry`, `.access`; `"private": true` when unpublishable |
+| Python | `[project]` `description`, `urls` | PEP 639 `license`, `license-files` | `authors` | `readme` | `keywords` | classifier `Private :: Do Not Upload` |
 
-The other twelve languages are mapped in the [appendix](#appendix-the-other-ecosystems).
+The remaining languages are mapped in the [appendix](#appendix-the-other-ecosystems).
 
 ## 2. What never goes in a generated package
 
@@ -307,7 +307,7 @@ plan collects every signal, and the kind is the strongest one:
   - If that fails, or no commit was recorded, the plan needs `--bump`.
 
 **Generator change entries.** Crucible keeps a reviewed log,
-`crates/crucible-codegen/sdk-changes.toml`, of generator and runtime
+`crates/crucible-codegen-common/sdk-changes.toml`, of generator and runtime
 changes that move generated SDKs: each entry has an increasing `id`, its
 languages, a kind (`breaking`, `additive`, `patch`) and a summary. 0.6.0's
 `#[non_exhaustive]` types are a `breaking` Rust entry. The Rust SDK
@@ -340,9 +340,9 @@ the current line should move npm's `latest`. Its `serviceVersion` is its
 release in every release it makes, so the "`version` changed" signal
 never fires on it, and its releases are classified by the other signals:
 an excepted break that reaches the release's projection is a major of
-that line, found by the model check above *(built)*. Only Rust and
-TypeScript packages carry `crucible-model.json` today, so a line in any of
-the other twelve languages has nothing to compare: its next release is
+that line, found by the model check above *(built)*. Rust, TypeScript and
+Python packages carry `crucible-model.json`. A line in another language
+has no snapshot to compare: its next release is
 never planned on its own, but needs `--bump <name>=patch|minor|major`
 *(built)*.
 
@@ -350,7 +350,8 @@ never planned on its own, but needs `--bump <name>=patch|minor|major`
 
 - **The channel says what is published.** Each plan reads it again:
   versions, and the `crucible.json` and `crucible-model.json` inside the
-  latest artifact (the npm tarball, the tag's tree), never registry
+  latest artifact (the npm tarball, the tag's tree, or the Python wheel or
+  sdist), never registry
   metadata fields.
 - **The release directory says what was planned and built.** `plan.json`,
   immutable once built, records each SDK's baseline (version and artifact
@@ -360,7 +361,9 @@ never planned on its own, but needs `--bump <name>=patch|minor|major`
   upload, `publish` looks at the channel:
   - If the plan's own version is already there with the same artifact
     bytes, that upload is done. For npm, `dist.integrity` matches the
-    tarball's; for git, the tag's tree matches the package's paths. This
+    tarball's; for git, the tag's tree matches the package's paths. For PyPI,
+    the wheel and sdist must both match. When only one matches, Crucible
+    checks the original baseline and uploads the missing distribution. This
     covers a rerun job that lost its `publication.json`.
   - Otherwise, if the latest release is not the plan's baseline,
     `publish` stops and asks for a new plan.
@@ -381,7 +384,10 @@ Rust, TypeScript and API reference packages carry `crucible.json` and
 `crucible-model.json` at the package root. Other SDK release packages
 record the generator change counter in a schema-1 root `crucible.json`.
 Cargo includes the root provenance files, and npm's `files` lists both
-for TypeScript SDKs. A full schema-2 record looks like this.
+for TypeScript SDKs. Python packages place both files inside the importable
+module in wheels and source distributions. The generated source tree also
+keeps both files at its root for Git channel readers. A full schema-2
+record looks like this.
 
 ```json
 {
@@ -437,8 +443,10 @@ for TypeScript SDKs. A full schema-2 record looks like this.
 when a built archive holds something else: npm's holds `dist/`, not
 `src/`. The format is versioned:
 
-- the label `crucible-content-1`, then one record per file, sorted by path
-  bytes;
+- the label `crucible-content-1` or `crucible-content-2`, then one record
+  per file, sorted by path bytes. The Python format uses
+  `crucible-content-2` and also excludes
+  `src/<module>/crucible.json` and `src/<module>/crucible-model.json`;
 - each record is the path's length as 8 bytes big-endian, then the path
   (UTF-8, relative, `/`-separated, no `.` or `..` segments), then the
   content's length the same way, then the content, then one byte that is
@@ -496,9 +504,7 @@ Cleaning a workspace does not update it. Never treat an old dirty binary
 as verified merely because the current checkout is clean: its compiled
 source may differ from that checkout.
 
-## 5. Releasing: `crucible sdk` *(built for npm and git channels)*
-
-`config` and `generate` are built; the rest is phase 1b.
+## 5. Releasing: `crucible sdk` *(built for npm, git and PyPI channels)*
 
 ```sh
 crucible sdk config   [--sdk <name>]... [--json]                 # effective configuration
@@ -529,6 +535,7 @@ it takes its floor or the development version.
    | Language | Build | Artifact |
    |---|---|---|
    | TypeScript | `npm install --ignore-scripts`, `npm run build`, `npm pack --ignore-scripts` | `.tgz`, with `dist/` |
+   | Python | `python3 -m build` | wheel and source distribution |
    | any, git channel | none | the package tree, archived |
    | Rust, Cargo registry (phase 3) | `cargo package` | `.crate` |
 
@@ -546,9 +553,11 @@ it takes its floor or the development version.
    lockfile is untouched.
 4. **Test.** Runs the SDK's `test` commands: argument arrays, never a
    shell. `{artifact}` is the built archive and `{package}` the package
-   directory.
+   directory. For Python, `{artifact}` names the wheel and `{sdist}` names
+   the source distribution.
 5. **Record.** Writes `release.json`: each SDK's version, change, reasons
-   and digests, and each artifact's SHA-256 and size.
+   and digests, and each artifact's SHA-256 and size. Python release records
+   list both distributions and their publication bundle.
 
 A failed test leaves the directory for inspection and writes no
 `release.json`. **`verify`** re-hashes every artifact against
@@ -556,8 +565,8 @@ A failed test leaves the directory for inspection and writes no
 
 `crucible sdk describe` and the packaged API reference emit
 `crucible.sdks/1` with a boolean `public` per SDK. It is true for an
-external, non-private SDK on a Git channel or on an npm channel with
-public access. With access omitted, an unscoped package on
+external, non-private SDK on a Git channel, an npm channel with public
+access, or a public PyPI or TestPyPI channel. With access omitted, an unscoped package on
 `registry.npmjs.org` counts as public. Set `access = "public"` to
 declare a scoped npm package public. For Git, set `private = true` when access to the
 distribution repository is restricted. Crucible uses the configured flag
@@ -573,7 +582,31 @@ checks the channel (section 3), uploads, and journals the upload:
 | npm registry | `{ npm = "<registry url>", access = "restricted", dist_tag = "latest" }` | `npm publish <tgz> --ignore-scripts`, the tested tarball |
 | git tags | `{ git = "<url>", branch = "main", path = ".", tag = "v{version}", adopt = [..] }` | clone; write the package's paths and remove what the previous `.crucible` lists; commit, tag, and `git push --atomic` the branch and tag; never re-tags |
 | Cargo registry (phase 3) | `{ cargo = "<registry name>" }` | `cargo publish --no-verify` from the tested tree. Cargo repackages, so `publish` then checks the index's checksum against the tested `.crate`; a mismatch fails the release |
-| Python index (phase 3) | `{ pypi = "<repository url>" }` | `twine upload` of the tested files |
+| Python index | `{ pypi = "<repository url>" }` | `python3 -m twine upload --non-interactive` of the tested wheel and sdist |
+
+For PyPI, set `channel = { pypi = "https://upload.pypi.org/legacy/" }`.
+For TestPyPI, use `https://test.pypi.org/legacy/`. Crucible reads the
+public JSON API and selects the latest stable version. That includes
+yanked releases because their versions are already reserved. Within that
+version, Crucible prefers an unyanked distribution and chooses a wheel
+when equally eligible. For a custom HTTPS repository, Crucible reads the
+Simple API in JSON or HTML. It looks for
+`simple/<normalized-package>/` beside the upload endpoint. For example,
+`https://packages.example/team/legacy/` uses
+`https://packages.example/team/simple/my-sdk/`. A private SDK or one with
+`audience = "internal"` requires a non-public index.
+
+Install `build` in the build job and `twine` in the publish job. The
+publish job can supply `TWINE_PASSWORD` or `PYPI_TOKEN`. The username
+defaults to `__token__` and can be overridden with `TWINE_USERNAME`.
+On a custom index, these credentials also cover reads on the upload
+origin. Set `TWINE_CERT` to a PEM CA bundle when the index uses a private CA.
+
+For GitHub Actions [Trusted Publishing](https://docs.pypi.org/trusted-publishers/),
+configure the publisher on the index and grant `id-token: write` to the
+publish job. With no explicit token, Crucible requests an OIDC identity
+token for the index's audience and exchanges it for a short-lived upload
+token. Dry runs only read the index and print the planned upload.
 
 The git channel is `publish_rust_sdk.py` generalized: it serves private
 crates, and it is the native channel for Go, Swift and PHP (`path` and a
@@ -679,7 +712,7 @@ job installs the matching CLI and each channel's uploader (`npm`, `git`,
 `cargo`); it does not rebuild the SDK artifacts. A reusable form of these jobs belongs in
 `crucible-actions`.
 
-**`tools/sdk_release.py` graduates in phase 3,** with the Python channel.
+**The Weather workflow migration remains a separate step.**
 Its tests are ported, the Weather workflow
 (`.github/workflows/sdk-release.yml`) runs `crucible sdk`, and the tool,
 `tools/sdk-releases/weather.json` and their references in
@@ -751,7 +784,7 @@ pointing here.
 2. **Evidence:** baselines from the last release's snapshot, with the
    source-commit fallback; the always-on model check; change-log entries
    from 0.6.0; configuration signals; `cargo-semver-checks` for Rust.
-3. **More channels and languages:** Python and PyPI, removing
+3. **More channels and languages:** Python and PyPI *(built)*; migration off
    `tools/sdk_release.py`; the Cargo registry channel, which needs the
    runtime crates on a registry (Crucible does not publish them, so
    Rust SDKs use git channels); the other languages' metadata, and
@@ -759,8 +792,8 @@ pointing here.
 4. **Later:** Maven, NuGet, pub.dev, RubyGems, CRAN, C and C++ archives;
    `--prerelease rc` (`-rc.N`, `rcN` for Python, never a baseline, npm's
    `next` dist-tag); `--version <name>=<x.y.z> --reason`; `build` and
-   `publish` command arrays for other channels; `provenance = "minimal"`;
-   per-release SDK lines; OIDC trusted publishing (npmjs.com, PyPI,
+   `publish` command arrays for other channels;
+   per-release SDK lines; OIDC trusted publishing (npmjs.com,
    crates.io; `id-token: write`).
 
 ## Out of scope
@@ -803,7 +836,6 @@ pointing here.
 
 | Ecosystem | description / URLs | license | authors | readme | keywords | private, channel |
 |---|---|---|---|---|---|---|
-| Python | `[project]` `description`, `urls` | PEP 639 `license`, `license-files` | `authors` | `readme` | `keywords` | classifier `Private :: Do Not Upload` |
 | Go | none (module) | `LICENSE` | none | `README.md` | none | git channel only |
 | Java, Kotlin | POM `name`, `description`, `url`, `scm` | `licenses` | `developers` | `README.md` | none | `publishing.repositories` |
 | C# | `Description`, `RepositoryUrl`, `PackageProjectUrl` | `PackageLicenseExpression` / `PackageLicenseFile` | `Authors` | `PackageReadmeFile` | `PackageTags` | `IsPackable=false` when unpublishable |

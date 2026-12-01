@@ -20,8 +20,9 @@ obsolete generated files. Handwritten files and native build directories survive
 regeneration. Keep the ownership manifest.
 The package bundles its runtime and depends only on HTTPX. Set the distribution
 version with `--package-version`. `crucible.json` records the generator and
-service versions and SHA-256 of the lowered wire schema. That hash identifies
-the generated wire description, not the original `.cru` source.
+service versions and the SHA-256 of the lowered wire schema.
+`crucible-model.json` contains the audience-projected compiled model. Both
+records are available as data in the installed module.
 
 The package also carries a generated `README.md`, its PyPI description
 (`readme` in `pyproject.toml`): installing, building the client with its
@@ -43,6 +44,36 @@ The public client name comes from the service: `WeatherClient` for
 
 The async counterpart is `AsyncWeatherClient` or `AsyncLeylineClient`; replace
 earlier `AsyncClient` imports in the same migration.
+
+## Releasing to PyPI
+
+Declare the SDK in `crucible-sdk.toml` at the root of your service repository:
+
+```toml
+schema_version = 1
+model = "model"
+
+[sdk.python]
+package = "example-sdk"
+module_name = "example_sdk"
+out = "generated/python"
+description = "Client for the Example API"
+license = "Apache-2.0"
+provenance = "minimal"
+channel = { pypi = "https://upload.pypi.org/legacy/" }
+test = [["python3", "tests/sdk_consumer.py", "{artifact}"]]
+```
+
+`crucible sdk build` creates a wheel and a source distribution with
+`python3 -m build`. It runs the declared tests with `{artifact}` pointing
+to the wheel and `{sdist}` pointing to the source distribution. Use
+`--first-release python` the first time you build for an empty index.
+
+The minimum Python version remains 3.11. Building the package requires
+setuptools 77.0.3 or later for SPDX license expressions and license files.
+The `minimal` setting omits the service source and generator revisions
+from the packaged records. For metadata keys, verification and publishing
+credentials, see [SDK packaging and releases](../sdk-packaging.md).
 
 ## Calling operations
 

@@ -133,17 +133,45 @@ pub struct HttpResponse {
 /// redirect. [`UreqTransport`] is the real one.
 pub trait HttpTransport {
     fn get(&self, request: &HttpRequest<'_>) -> Result<HttpResponse, String>;
+
+    /// A single OIDC request. Never follows a redirect or exposes the body.
+    fn exchange(
+        &self,
+        _url: &Url,
+        _bearer: Option<&str>,
+        _json: Option<&str>,
+    ) -> Result<Vec<u8>, String> {
+        Err("OIDC exchange is unavailable".into())
+    }
 }
 
 impl<T: HttpTransport + ?Sized> HttpTransport for &T {
     fn get(&self, request: &HttpRequest<'_>) -> Result<HttpResponse, String> {
         (**self).get(request)
     }
+
+    fn exchange(
+        &self,
+        url: &Url,
+        bearer: Option<&str>,
+        json: Option<&str>,
+    ) -> Result<Vec<u8>, String> {
+        (**self).exchange(url, bearer, json)
+    }
 }
 
 impl<T: HttpTransport + ?Sized> HttpTransport for std::rc::Rc<T> {
     fn get(&self, request: &HttpRequest<'_>) -> Result<HttpResponse, String> {
         (**self).get(request)
+    }
+
+    fn exchange(
+        &self,
+        url: &Url,
+        bearer: Option<&str>,
+        json: Option<&str>,
+    ) -> Result<Vec<u8>, String> {
+        (**self).exchange(url, bearer, json)
     }
 }
 
@@ -154,7 +182,12 @@ pub struct UreqTransport {
 
 impl UreqTransport {
     pub fn new() -> Self {
+        Self::with_tls(ureq::tls::TlsConfig::default())
+    }
+
+    pub(crate) fn with_tls(tls: ureq::tls::TlsConfig) -> Self {
         let agent = ureq::Agent::config_builder()
+            .tls_config(tls)
             // Redirects are `get`'s, so it decides where a credential goes.
             .max_redirects(0)
             .https_only(true)
@@ -174,6 +207,42 @@ impl Default for UreqTransport {
 }
 
 impl HttpTransport for UreqTransport {
+    fn exchange(
+        &self,
+        url: &Url,
+        bearer: Option<&str>,
+        json: Option<&str>,
+    ) -> Result<Vec<u8>, String> {
+        if json.is_some() && bearer.is_some() {
+            return Err("OIDC JSON exchanges cannot carry bearer authorization".into());
+        }
+        let response = if let Some(json) = json {
+            self.agent
+                .post(url.as_str())
+                .header("Content-Type", "application/json")
+                .send(json)
+        } else {
+            let mut request = self
+                .agent
+                .get(url.as_str())
+                .header("Accept", "application/json");
+            if let Some(bearer) = bearer {
+                request = request.header("Authorization", format!("Bearer {bearer}"));
+            }
+            request.call()
+        };
+        let mut response = response.map_err(|_| "OIDC request failed".to_owned())?;
+        if !response.status().is_success() {
+            return Err(format!("OIDC returned HTTP {}", response.status().as_u16()));
+        }
+        response
+            .body_mut()
+            .with_config()
+            .limit(1024 * 1024)
+            .read_to_vec()
+            .map_err(|_| "could not read the OIDC response".into())
+    }
+
     fn get(&self, request: &HttpRequest<'_>) -> Result<HttpResponse, String> {
         if request.url.scheme() != "https" {
             return Err(format!("refusing {}: HTTPS only", display(request.url)));
@@ -223,11 +292,28 @@ pub fn get(
     credential: Option<&Credential>,
     limit: u64,
 ) -> Result<HttpResponse, String> {
+    get_with_url(transport, url, accept, credential, limit).map(|(response, _)| response)
+}
+
+/// Like [`get`], also returns the final URL for resolving relative links.
+pub(crate) fn get_with_url(
+    transport: &dyn HttpTransport,
+    url: &Url,
+    accept: &str,
+    credential: Option<&Credential>,
+    limit: u64,
+) -> Result<(HttpResponse, Url), String> {
     let mut url = url.clone();
     for _ in 0..=MAX_REDIRECTS {
         if url.scheme() != "https" {
             return Err(format!(
                 "refusing {}: Crucible downloads over HTTPS only",
+                display(&url)
+            ));
+        }
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err(format!(
+                "refusing {}: URL contains credentials",
                 display(&url)
             ));
         }
@@ -241,7 +327,7 @@ pub fn get(
             limit,
         })?;
         if !matches!(response.status, 301 | 302 | 303 | 307 | 308) {
-            return Ok(response);
+            return Ok((response, url));
         }
         let location = response.location.as_deref().ok_or_else(|| {
             format!(
