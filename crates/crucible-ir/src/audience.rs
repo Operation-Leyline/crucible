@@ -318,6 +318,7 @@ fn external(service: &Service, lenient: bool) -> Result<Service, Diagnostics> {
     result
         .permissions
         .retain(|id, _| !service.resources.contains_key(id) || resources.contains(id));
+    crate::validate::reconcile_retryable_reasons(&mut result);
     project_granted_by(&mut result);
     // `assigns` is the server's obligation (docs/roles.md §4.5), and its
     // paths may name members this view removed.

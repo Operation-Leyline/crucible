@@ -192,6 +192,18 @@ client budgets retries and sets each HTTPX I/O timeout from the remaining
 budget; it cannot interrupt a blocking custom transport. The async client
 additionally uses an overall asyncio timeout. Cancellation and malformed successful JSON are not retried.
 
+For [reason-selective errors](../idl/reference.md#retryable-error-reasons),
+only listed reasons are eligible for retries. A decoded error with an unlisted
+reason returns immediately as a typed error, even when its HTTP status usually
+qualifies for retry. Non-throttling matches require a read-only, idempotent, or
+token-bearing operation. Throttling matches are also eligible on unsafe
+operations.
+
+Each attempt reuses the serialized request and its idempotency token. The
+client returns the typed error when attempts run out. A valid `Retry-After`
+sets the minimum delay for selective retries, with bounded full jitter added
+within the call's configured deadline.
+
 Paginators yield typed pages, copy their input, and reject repeated continuation
 tokens. Use ordinary methods when managing continuation tokens yourself.
 

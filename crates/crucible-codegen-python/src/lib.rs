@@ -64,6 +64,7 @@ pub fn capabilities() -> Capabilities {
         Feature::MediaTypeHeaders,
         Feature::ErrorPayload,
         Feature::ErrorDocumentation,
+        Feature::RetryableReasons,
         Feature::VersionHeader,
         Feature::UnversionedRequired,
         Feature::ServerStreaming,
@@ -223,6 +224,16 @@ pub fn emit_unstamped(service: &Service, options: &Options) -> Result<Vec<File>,
                         "member collides with the configured Python error doc_url attribute",
                     );
                 }
+                if s.error
+                    .as_ref()
+                    .is_some_and(|error| error.retryable_reasons.is_some())
+                    && field(&m.name) == "_selective_retry"
+                {
+                    diagnostics.push(
+                        &id.with_member(&m.name),
+                        "member collides with Python selective retry state",
+                    );
+                }
                 if s.error.is_some()
                     && [
                         "name",
@@ -285,6 +296,16 @@ pub fn emit_unstamped(service: &Service, options: &Options) -> Result<Vec<File>,
             schema["shapes"][id.to_string()]["sensitive"] = serde_json::Value::Bool(true);
         }
         if let Shape::Structure(structure) | Shape::Union(structure) = shape {
+            if let Some(error) = &structure.error
+                && let Some(retry) = &error.retryable_reasons
+            {
+                schema["shapes"][id.to_string()]["error"]["retryableReasons"] = serde_json::json!({
+                    "member": error.reason_member,
+                    "attribute": error.reason_member.as_deref().map(field),
+                    "values": retry.values,
+                    "throttling": retry.throttling,
+                });
+            }
             for member in &structure.members {
                 schema["shapes"][id.to_string()]["members"][&member.name]["optional"] =
                     serde_json::Value::Bool(member.optional_on_client());

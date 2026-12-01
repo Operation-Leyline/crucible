@@ -186,14 +186,84 @@ fn error_documentation(service: &Service, diagnostics: &mut Diagnostics) {
                 "errorDocs requires an error wire code that is neither empty nor a URL dot segment",
             );
         }
-        if let Some(name) = &info.reason_member {
-            let target = shape.member(name).and_then(|m| service.shape(&m.target));
-            if !matches!(target, Some(Shape::Enum(_))) {
+        let target = info
+            .reason_member
+            .as_ref()
+            .and_then(|name| shape.member(name))
+            .and_then(|member| service.shape(&member.target));
+        if let Some(retry) = &info.retryable_reasons {
+            if info.retryable.is_some() {
                 diagnostics.push(
-                    &id.with_member(name),
-                    "error reason metadata must designate a string-enum member of this error",
+                    id,
+                    "selective and blanket retry classifications are mutually exclusive",
                 );
             }
+            // A source declaration is nonempty. A public or historical
+            // projection can remove every listed value and still suppress retries.
+            match target {
+                Some(Shape::Enum(enumeration)) => {
+                    for value in &retry.values {
+                        if !enumeration
+                            .values
+                            .iter()
+                            .any(|variant| &variant.value == value)
+                        {
+                            diagnostics
+                                .push(id, format!("unknown retryable reason wire value `{value}`"));
+                        }
+                    }
+                }
+                _ if !retry.values.is_empty() => diagnostics.push(
+                    id,
+                    "retryable reasons require a designated string-enum member",
+                ),
+                _ => {}
+            }
+        }
+        if let Some(name) = &info.reason_member
+            && !matches!(target, Some(Shape::Enum(_)))
+        {
+            diagnostics.push(
+                &id.with_member(name),
+                "error reason metadata must designate a string-enum member of this error",
+            );
+        }
+    }
+}
+
+/// A projected enum may have fewer variants than the current model.
+pub(crate) fn reconcile_retryable_reasons(service: &mut Service) {
+    let mut changes = Vec::new();
+    for (id, shape) in &service.shapes {
+        let Shape::Structure(shape) = shape else {
+            continue;
+        };
+        let Some(info) = &shape.error else { continue };
+        let Some(mut retry) = info.retryable_reasons.clone() else {
+            continue;
+        };
+        if let Some(Shape::Enum(enumeration)) = info
+            .reason_member
+            .as_deref()
+            .and_then(|name| shape.member(name))
+            .and_then(|member| service.shape(&member.target))
+        {
+            retry.values.retain(|value| {
+                enumeration
+                    .values
+                    .iter()
+                    .any(|variant| &variant.value == value)
+            });
+        } else {
+            retry.values.clear();
+        }
+        changes.push((id.clone(), retry));
+    }
+    for (id, retry) in changes {
+        if let Some(Shape::Structure(shape)) = service.shapes.get_mut(&id)
+            && let Some(info) = &mut shape.error
+        {
+            info.retryable_reasons = Some(retry);
         }
     }
 }

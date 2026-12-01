@@ -456,6 +456,33 @@ pub struct ErrorInfo {
     pub retryable: bool,
     pub throttling: bool,
     pub members: &'static [MemberInfo],
+    #[doc(hidden)]
+    pub retryable_reasons: Option<RetryableReasons>,
+}
+
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct RetryableReasons {
+    pub member: Option<&'static str>,
+    pub values: &'static [&'static str],
+    pub throttling: bool,
+}
+
+impl ErrorInfo {
+    #[doc(hidden)]
+    pub const fn with_retryable_reasons(
+        mut self,
+        member: Option<&'static str>,
+        values: &'static [&'static str],
+        throttling: bool,
+    ) -> Self {
+        self.retryable_reasons = Some(RetryableReasons {
+            member,
+            values,
+            throttling,
+        });
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

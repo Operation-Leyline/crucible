@@ -43,6 +43,7 @@ const REFUSED: &[&str] = &[
     "patterns-unsupported",
     "recursive-output",
     "resource-entry-refusals",
+    "retryable-reasons-invalid",
     "roles-declarations",
     "roles-duplicate-value",
     "roles-grant",

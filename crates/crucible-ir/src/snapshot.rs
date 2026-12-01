@@ -77,7 +77,7 @@ pub fn write(service: &Service, compiler: &str) -> String {
 /// snapshot of the typed contract, as compact JSON. A package ships in
 /// every release, so it holds what a compatibility comparison reads and no
 /// more: no documentation strings (`docs`, example `docs`), error documentation
-/// metadata (`error_docs_base`, `reason_member`), or raw trait maps, which repeat the typed IR (and
+/// metadata (except a reason member used by a retry rule), or raw trait maps, which repeat the typed IR (and
 /// carry documentation, raw vectors and legacy enum definitions with it).
 /// [`read`] reads it like any snapshot.
 pub fn write_contract(service: &Service, compiler: &str) -> String {
@@ -169,7 +169,9 @@ fn typed_contract(service: &mut Service) {
                 member(&mut s.value);
             }
             Shape::Structure(s) | Shape::Union(s) => {
-                if let Some(error) = &mut s.error {
+                if let Some(error) = &mut s.error
+                    && error.retryable_reasons.is_none()
+                {
                     error.reason_member = None;
                 }
                 s.docs = None;

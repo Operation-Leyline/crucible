@@ -331,6 +331,18 @@ backoff. A valid `Retry-After` takes precedence, accepting delta seconds or an
 HTTP date. Invalid and overflowing values fall back to the configured backoff.
 Modeled retry metadata remains available when an error's fields cannot decode.
 
+For [reason-selective errors](../idl/reference.md#retryable-error-reasons),
+only listed reasons are eligible for retries. A decoded error with an unlisted
+reason returns immediately as a typed error, even when its HTTP status usually
+qualifies for retry. Non-throttling matches require a read-only, idempotent, or
+token-bearing operation. Throttling matches are also eligible on unsafe
+operations.
+
+Each attempt reuses the serialized request and its idempotency token. The
+client returns the typed error when attempts run out. A valid `Retry-After`
+sets the minimum delay for selective retries, with bounded full jitter added
+within the call's configured deadline.
+
 Generated operation markers declare `Operation::AUTH_BEARER`. Regenerate clients
 when updating this runtime so authenticated operations carry that declaration.
 Handwritten operation implementations default to no bearer authentication;

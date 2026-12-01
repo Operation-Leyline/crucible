@@ -355,6 +355,12 @@ fn responses(service: &Service, op: &Operation, keys: &[String]) -> Value {
         let mut response = json!({"description": service.name_of(id), "content": content, "headers": response_headers, "x-crucible-errors": [id.to_string()]});
         if let Some(retryable) = &error.retryable {
             response["x-crucible-retryable"] = json!({"throttling": retryable.throttling});
+        } else if let Some(retry) = &error.retryable_reasons {
+            response["x-crucible-retryable-reasons"] = json!({
+                "member": error.reason_member,
+                "values": retry.values,
+                "throttling": retry.throttling,
+            });
         }
         grouped.entry(error.status).or_default().push(response);
     }

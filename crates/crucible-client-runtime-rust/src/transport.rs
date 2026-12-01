@@ -38,6 +38,12 @@ pub trait OperationErrors: Sized + fmt::Debug {
 
     fn info(&self) -> &'static ErrorInfo;
 
+    /// Wire value of the decoded member used by reason-selective retry rules.
+    #[doc(hidden)]
+    fn retry_reason(&self) -> Option<&str> {
+        None
+    }
+
     /// Static documentation page for this modeled error and its known reason.
     fn doc_url(&self) -> Option<&'static str> {
         None
@@ -373,7 +379,14 @@ impl Transport {
                     return Err(Error::Transport(error));
                 }
                 Err(Error::Decode(_))
-                    if retry_safe && transient_status && attempt < retry.max_attempts =>
+                    if retry_safe
+                        && transient_status
+                        && attempt < retry.max_attempts
+                        && !E::classify(
+                            status,
+                            header_error_name(&response_headers).map(short_error_name),
+                        )
+                        .is_some_and(|info| info.retryable_reasons.is_some()) =>
                 {
                     // A bounded opening error body can still have a retryable
                     // status. The response is dropped before the next attempt.
@@ -389,18 +402,19 @@ impl Transport {
                 return decode_output::<O, E>(info.output, &response_headers, &bytes)
                     .map(Sent::Output);
             }
-            let error = decode_error::<E>(status, &response_headers, &bytes);
-            let (throttling, transient) = match &error {
-                Error::Service(error) => {
-                    let info = error.error.info();
-                    (info.throttling, info.retryable || transient_status)
-                }
-                Error::Unknown(error) => (error.throttling, error.retryable || transient_status),
-                _ => (false, transient_status),
-            };
-            if (throttling || (retry_safe && transient)) && attempt < retry.max_attempts {
-                let delay =
-                    retry_after(&response_headers).unwrap_or_else(|| backoff(attempt, &retry));
+            let (error, retry_classification) =
+                decode_error::<E>(status, &response_headers, &bytes);
+            let transient = retry_classification.retryable
+                || (!retry_classification.selective && transient_status);
+            if (retry_classification.throttling || (retry_safe && transient))
+                && attempt < retry.max_attempts
+            {
+                let floor = retry_after(&response_headers);
+                let delay = if retry_classification.selective {
+                    delay_with_floor(floor, backoff(attempt, &retry))
+                } else {
+                    floor.unwrap_or_else(|| backoff(attempt, &retry))
+                };
                 tokio::time::sleep(delay).await;
                 attempt += 1;
                 continue;
@@ -751,20 +765,23 @@ pub fn by_status(status: u16, errors: &[&'static ErrorInfo]) -> Option<&'static 
     }
 }
 
-fn decode_error<E: OperationErrors>(status: u16, headers: &HeaderMap, body: &[u8]) -> Error<E> {
+struct RetryClassification {
+    retryable: bool,
+    throttling: bool,
+    selective: bool,
+}
+
+fn decode_error<E: OperationErrors>(
+    status: u16,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> (Error<E>, RetryClassification) {
     let envelope: Option<Value> = serde_json::from_slice(body).ok();
-    let header_name = headers
-        .get("x-crucible-error")
-        .and_then(|value| value.to_str().ok());
+    let header_name = header_error_name(headers);
     let body_name = envelope
         .as_ref()
         .and_then(|e| e.get("__type").and_then(Value::as_str));
-    // A qualified name (`namespace#Name:detail`) reduces to the shape name.
-    let type_name = header_name.or(body_name).map(|name| {
-        let name = name.split(':').next().unwrap_or(name);
-        name.rsplit('#').next().unwrap_or(name).to_owned()
-    });
-    let type_name = type_name.as_deref();
+    let type_name = header_name.or(body_name).map(short_error_name);
     let info = E::classify(status, type_name);
     let metadata = Box::new(ResponseMetadata {
         status,
@@ -774,7 +791,37 @@ fn decode_error<E: OperationErrors>(status: u16, headers: &HeaderMap, body: &[u8
             .find_map(|name| headers.get(name)?.to_str().ok())
             .map(str::to_owned),
     });
-    match E::decode(status, type_name, headers, body) {
+    let decoded = E::decode(status, type_name, headers, body);
+    let info = decoded.as_ref().map(OperationErrors::info).or(info);
+    let classification = if let Some((info, rule)) =
+        info.and_then(|info| Some((info, info.retryable_reasons.as_ref()?)))
+    {
+        let reason = match decoded.as_ref() {
+            Some(error) => error.retry_reason(),
+            None => rule.member.and_then(|name| {
+                let member = info.members.iter().find(|member| member.name == name)?;
+                match member.location {
+                    Location::Body => envelope.as_ref()?.get(name)?.as_str(),
+                    Location::Header(header) => headers.get(header)?.to_str().ok(),
+                    Location::TextPayload(_) => std::str::from_utf8(body).ok(),
+                    _ => None,
+                }
+            }),
+        };
+        let matched = reason.is_some_and(|reason| rule.values.contains(&reason));
+        RetryClassification {
+            retryable: matched,
+            throttling: matched && rule.throttling,
+            selective: true,
+        }
+    } else {
+        RetryClassification {
+            retryable: info.is_some_and(|info| info.retryable),
+            throttling: info.is_some_and(|info| info.throttling),
+            selective: false,
+        }
+    };
+    let error = match decoded {
         Some(error) => Error::Service(ServiceError { error, metadata }),
         None => Error::Unknown(UnknownError {
             metadata,
@@ -786,10 +833,21 @@ fn decode_error<E: OperationErrors>(status: u16, headers: &HeaderMap, body: &[u8
                 .and_then(|e| e.get("message"))
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            retryable: info.is_some_and(|i| i.retryable),
-            throttling: info.is_some_and(|i| i.throttling),
+            retryable: classification.retryable,
+            throttling: classification.throttling,
         }),
-    }
+    };
+    (error, classification)
+}
+
+fn header_error_name(headers: &HeaderMap) -> Option<&str> {
+    headers.get("x-crucible-error")?.to_str().ok()
+}
+
+fn short_error_name(name: &str) -> &str {
+    // A qualified name (`namespace#Name:detail`) reduces to the shape name.
+    let name = name.split(':').next().unwrap_or(name);
+    name.rsplit('#').next().unwrap_or(name)
 }
 
 // Keep the fallback status policy aligned with every client runtime.
@@ -805,6 +863,18 @@ fn backoff(attempt: u32, retry: &crate::config::Retry) -> Duration {
         .min(retry.max_delay);
     let fraction = f64::from(uuid::Uuid::new_v4().as_u128() as u32) / f64::from(u32::MAX);
     cap.mul_f64(fraction)
+}
+
+// Retry-After is a floor for selective retries. Add jitter so clients
+// receiving the same instruction do not all retry at the same instant.
+fn delay_with_floor(floor: Option<Duration>, jitter: Duration) -> Duration {
+    match floor {
+        Some(floor) => floor
+            .checked_add(jitter)
+            .filter(|delay| tokio::time::Instant::now().checked_add(*delay).is_some())
+            .unwrap_or(floor),
+        None => jitter,
+    }
 }
 
 fn retry_after(headers: &HeaderMap) -> Option<Duration> {
@@ -879,6 +949,19 @@ mod tests {
     }
 
     #[test]
+    fn selective_retry_adds_jitter_above_the_server_floor() {
+        let floor = Duration::from_secs(2);
+        for jitter in [
+            Duration::ZERO,
+            Duration::from_millis(50),
+            Duration::from_millis(100),
+        ] {
+            assert_eq!(delay_with_floor(Some(floor), jitter), floor + jitter);
+            assert_eq!(delay_with_floor(None, jitter), jitter);
+        }
+    }
+
+    #[test]
     fn retry_after_reads_seconds_and_ignores_the_rest() {
         let mut headers = HeaderMap::new();
         headers.insert("retry-after", HeaderValue::from_static("1.5"));
@@ -938,7 +1021,7 @@ mod tests {
             br#"{"__type":"Throttled","message":42}"#.as_slice(),
             br#"{"message":42}"#.as_slice(),
         ] {
-            let Error::Unknown(error) = decode_error::<Malformed>(429, &headers, body) else {
+            let Error::Unknown(error) = decode_error::<Malformed>(429, &headers, body).0 else {
                 panic!("unknown error")
             };
             assert_eq!(error.type_name.as_deref(), Some("Throttled"));
@@ -946,7 +1029,7 @@ mod tests {
             assert_eq!(error.message, None);
         }
         let Error::Unknown(error) =
-            decode_error::<Malformed>(429, &headers, br#"{"__type":"Future","message":42}"#)
+            decode_error::<Malformed>(429, &headers, br#"{"__type":"Future","message":42}"#).0
         else {
             panic!("unknown error")
         };

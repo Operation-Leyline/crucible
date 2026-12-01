@@ -193,7 +193,9 @@ structure   = "structure" ident [ "for" ident { "," ident } ] "{" { member } "}"
                  (* `for A, B`: one view of several resources (decision 34j) *)
 union       = "union" ident "{" { member } "}" ;
 error       = "error" ident "{" { error_entry } "}" ;
-error_entry = "status" number | "retryable" [ "throttling" ] | member ;
+error_entry = "status" number
+              | "retryable" [ "throttling" ] [ "reasons" "[" ident { "," ident } [ "," ] "]" ]
+              | member ;
 
 member      = [ doc ] { annotation } { modifier } ( include | all | elided | field_member ) ;
                                                            (* modifiers: internal, sensitive, clearable *)
@@ -724,6 +726,35 @@ snippets describe these clauses. Server, SDK and service CLI generation
 currently refuse a non-default header name or `unversioned required` as
 unsupported target capabilities. The clauses do not yet configure runtime
 behaviour.
+
+## Retryable error reasons
+
+Use `retryable reasons` to share an error shape between transient and permanent
+failures. The list names variants of the string enum on the error's
+`@errorReason` member. Clients compare the decoded reason to those variants'
+wire values. The list must contain at least one variant. Each name may appear once.
+
+```cru
+error Conflict {
+    status 409
+    retryable reasons [CONCURRENT_MODIFICATION, WRITE_OUTCOME_UNKNOWN]
+    @errorReason
+    reason?: ConflictReason
+}
+
+enum ConflictReason {
+    CONCURRENT_MODIFICATION = "concurrentModification"
+    WRITE_OUTCOME_UNKNOWN = "writeOutcomeUnknown"
+    INVALID_STATE = "invalidState"
+}
+```
+
+Rust, TypeScript, and Python apply non-throttling rules to retry-safe calls.
+Add `throttling` before `reasons` to make matching reasons eligible on unsafe
+operations too.
+A shape accepts one `retryable` declaration. Use the bare declaration for
+shape-wide retryability. Clients return unlisted reasons as typed errors.
+Client generators without selective retry support report an unsupported capability.
 
 ## Error documentation
 

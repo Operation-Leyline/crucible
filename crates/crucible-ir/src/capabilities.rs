@@ -24,6 +24,7 @@ features! {
     MediaTypeHeaders => "media-type-headers",
     ServerStreaming => "server-streaming",
     ErrorDocumentation => "error-documentation",
+    RetryableReasons => "retryable-reasons",
     VersionHeader => "version-header",
     UnversionedRequired => "unversioned-required",
 }

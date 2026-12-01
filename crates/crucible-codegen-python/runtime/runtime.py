@@ -640,7 +640,9 @@ class _Base:
             return None
         if error.throttling:
             return "throttling"
-        if op["safe"] and (error.retryable or error.metadata.status in (500, 502, 503, 504)):
+        if op["safe"] and (error.retryable or (
+            not error.__dict__.get("_selective_retry", False) and error.metadata.status in (500, 502, 503, 504)
+        )):
             return "transient"
         return None
 
@@ -654,7 +656,8 @@ class _Base:
         granted, cost = self._retry.acquire_retry(reason == "timeout")
         if not granted:
             return None
-        return reason, self._delay(attempt, response), cost
+        selective = isinstance(error, ServiceError) and error.__dict__.get("_selective_retry", False)
+        return reason, self._delay(attempt, response, selective), cost
 
     def _succeeded(self, last_cost: int | None) -> None:
         self._retry.after_attempt(False)
@@ -759,15 +762,37 @@ class _Base:
                     doc_url = documentation["reasonUrls"].get(reason, doc_url)
 # END ERROR DOCUMENTATION
         message = converted.get("message", fields.get("message"))
-        raise cls(name=name if name is not None else "UnknownError",
+        selective = error.get("retryableReasons")
+        retryable = error.get("retryable", False)
+        throttling = error.get("throttling", False)
+        if selective is not None:
+            reason = converted.get(selective["attribute"])
+            if cls is ServiceException and selective["member"] is not None:
+                member = selective["member"]
+                binding = next((header for name, header in error["headers"] if name == member), None)
+                if binding is not None:
+                    reason = response.headers.get(binding)
+                elif error.get("payload", [None])[0] == member:
+                    try:
+                        reason = self._payload(error, body)
+                    except (ValueError, TypeError, OverflowError):
+                        reason = None
+                elif isinstance(parsed, dict):
+                    reason = parsed.get(member)
+            retryable = isinstance(reason, str) and reason in selective["values"]
+            throttling = retryable and selective["throttling"]
+        failure = cls(name=name if name is not None else "UnknownError",
                   message=message if isinstance(message, str) else f"HTTP {response.status_code}",
-                  metadata=metadata, retryable=error.get("retryable", False),
+                  metadata=metadata, retryable=retryable,
 # BEGIN ERROR DOCUMENTATION
                   doc_url=doc_url,
 # END ERROR DOCUMENTATION
-                  throttling=error.get("throttling", False), fields=converted)
+                  throttling=throttling, fields=converted)
+        if selective is not None:
+            failure.__dict__["_selective_retry"] = True
+        raise failure
 
-    def _delay(self, attempt: int, response: httpx.Response | None) -> float:
+    def _delay(self, attempt: int, response: httpx.Response | None, selective: bool = False) -> float:
         if response is not None:
             value = response.headers.get("retry-after")
             if value is not None:
@@ -779,7 +804,7 @@ class _Base:
                     except (ValueError, TypeError, OverflowError):
                         delay = -1
                 if math.isfinite(delay) and delay >= 0:
-                    return delay
+                    return delay + self._retry.backoff(attempt) if selective else delay
         return self._retry.backoff(attempt)
 
     def _next_page(self, name: str, page: Any, seen: set[str]) -> Any:

@@ -1012,3 +1012,26 @@ fn clearable_json_payloads_advertise_null() {
         );
     }
 }
+
+#[test]
+fn selective_retry_metadata_names_the_member_wire_values_and_throttling() {
+    let output = generate(&load("retryable-reasons"), &Options::default()).unwrap();
+    let document: Value = serde_json::from_str(&output).unwrap();
+    let responses = &document["paths"]["/writes"]["post"]["responses"];
+    assert_eq!(
+        responses["409"]["x-crucible-retryable-reasons"],
+        json!({
+            "member": "reason",
+            "values": ["concurrentModification", "writeOutcomeUnknown"],
+            "throttling": false,
+        })
+    );
+    assert_eq!(
+        responses["429"]["x-crucible-retryable-reasons"],
+        json!({
+            "member": "reason",
+            "values": ["writeOutcomeUnknown"],
+            "throttling": true,
+        })
+    );
+}

@@ -58,8 +58,8 @@ pub fn projections(service: &Service) -> Result<Vec<Projection>, Diagnostics> {
 /// stores it. The compiler checks each `ApiVersion::service` with source-owned
 /// diagnostics first. This shared chain analysis then follows the current role
 /// through every undo and rename, including across scalar intermediate releases.
-/// Only `ErrorInfo::reason_member` on matching existing error definitions changes;
-/// stored shapes, bindings, defaults and frozen releases remain untouched.
+/// Reconcile the reason member on matching error definitions. A historical
+/// selective rule keeps the reason member the frozen release used.
 pub fn reconcile_error_reason_projections(
     current: &Service,
     versions: &mut [ApiVersion],
@@ -74,7 +74,7 @@ pub fn reconcile_error_reason_projections(
             if let Some(Shape::Structure(stored)) = version.service.shapes.get_mut(id)
                 && let Some(error) = &mut stored.error
             {
-                error.reason_member = reason.reason_member.clone();
+                error.reason_member.clone_from(&reason.reason_member);
             }
         }
     }
@@ -187,6 +187,7 @@ fn reconcile_reason_roles(service: &mut Service) {
             error.reason_member = None;
         }
     }
+    crate::validate::reconcile_retryable_reasons(service);
 }
 
 // Keep the current role through retypes and let the existing rename logic
@@ -306,7 +307,33 @@ fn undo_retaining_reason_roles(
             undo.rename(old, new, from, to);
         }
     }
+    restore_retry_classification(&mut undo.out, frozen);
     undo.finish(newer, warnings)
+}
+
+fn restore_retry_classification(projected: &mut Service, frozen: &Service) {
+    for (id, shape) in &mut projected.shapes {
+        let Shape::Structure(shape) = shape else {
+            continue;
+        };
+        let Some(info) = &mut shape.error else {
+            continue;
+        };
+        let Some(Shape::Structure(old)) = frozen.shape(id) else {
+            continue;
+        };
+        let Some(old) = &old.error else { continue };
+        if info.retryable_reasons.is_some() || old.retryable_reasons.is_some() {
+            // Retry classification affects SDK behavior on this release. In
+            // particular, a newer selective rule must not replace an older
+            // blanket rule or make a previously permanent failure retry.
+            info.retryable = old.retryable;
+            info.retryable_reasons.clone_from(&old.retryable_reasons);
+            if old.retryable_reasons.is_some() {
+                info.reason_member.clone_from(&old.reason_member);
+            }
+        }
+    }
 }
 
 /// A member's name in the older release: `from` when the migration renamed

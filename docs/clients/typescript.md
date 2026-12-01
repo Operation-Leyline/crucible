@@ -227,6 +227,18 @@ same stages and rejects with its reason. Timers and signal listeners are removed
 when the call completes. Late credentials or middleware cannot dispatch another
 request after cancellation.
 
+For [reason-selective errors](../idl/reference.md#retryable-error-reasons),
+only listed reasons are eligible for retries. A decoded error with an unlisted
+reason returns immediately as a typed error, even when its HTTP status usually
+qualifies for retry. Non-throttling matches require a read-only, idempotent, or
+token-bearing operation. Throttling matches are also eligible on unsafe
+operations.
+
+Each attempt reuses the serialized request and its idempotency token. The
+client returns the typed error when attempts run out. A valid `Retry-After`
+sets the minimum delay for selective retries, with bounded full jitter added
+within the call's configured deadline.
+
 The client generates a missing idempotency token once per invocation and
 reuses it across retries of that invocation. Caller input stays unchanged.
 Supply the same explicit token on each call to replay one logical request
