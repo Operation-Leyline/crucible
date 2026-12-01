@@ -311,9 +311,8 @@ version raised by the strongest applicable generator change, the floor,
 and `--bump <name>=patch|minor|major`. A content change with no matching
 generator entry starts as a patch. Below 1.0, a breaking change raises
 the minor version and additive and patch changes raise the patch
-version. A newer artifact counter requires an explicit `--bump` when a
-release is due. A missing counter uses the full applicable history.
-The model the SDK exposes is compared with the last release's
+version. A missing or newer artifact counter requires an explicit
+`--bump` when a release is due. The model the SDK exposes is compared with the last release's
 `crucible-model.json`, with the compatibility guard's comparison at error
 for both families and no exception applied: a finding makes the release
 breaking, with a `model-break` reason that lists it (an excepted break is

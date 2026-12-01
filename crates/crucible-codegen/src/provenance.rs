@@ -73,16 +73,17 @@ fn change_kind_since(
     language: Language,
     previous: Option<u64>,
 ) -> Result<ChangeKind, String> {
+    let previous =
+        previous.ok_or_else(|| "the last release has no generatorChanges counter".to_owned())?;
     let current = changes.last().map_or(0, |change| change.id);
-    if let Some(previous) = previous.filter(|id| *id > current) {
+    if previous > current {
         return Err(format!(
             "the last release records generatorChanges {previous}, newer than this generator's {current}"
         ));
     }
-    // A legacy release could predate any applicable entry.
     Ok(changes
         .iter()
-        .filter(|change| previous.is_none_or(|id| change.id > id))
+        .filter(|change| change.id > previous)
         .filter(|change| {
             change
                 .languages
@@ -423,7 +424,6 @@ summary = "common fix"
         )
         .unwrap();
         for (language, previous, expected) in [
-            (Language::Rust, None, ChangeKind::Breaking),
             (Language::Rust, Some(0), ChangeKind::Breaking),
             (Language::Rust, Some(1), ChangeKind::Additive),
             (Language::Ts, Some(0), ChangeKind::Additive),
@@ -436,6 +436,7 @@ summary = "common fix"
                 Ok(expected)
             );
         }
+        assert!(change_kind_since(&changes, Language::Rust, None).is_err());
         assert!(change_kind_since(&changes, Language::Rust, Some(5)).is_err());
     }
 

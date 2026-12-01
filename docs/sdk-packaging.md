@@ -322,11 +322,12 @@ release. The generator embeds the log, and the release artifact's root
 `crucible.json` records the highest `id` as `generatorChanges`. The
 planner uses the strongest entry strictly above that counter for the
 SDK's language, including entries with `languages = ["*"]`. If no entry
-matches, a content change is a patch. When an older artifact has no
-counter, the planner considers the full applicable history. If the
-artifact's counter is newer than the running generator's, a changed
-release or higher version floor needs an explicit `--bump`. Unchanged
-content at the same floor still skips the release.
+matches, a content change is a patch. When the artifact's counter is
+missing or newer than the running generator's, a changed release or
+higher version floor needs an explicit `--bump`. Unchanged content at
+the same floor still skips the release. Older SDKs that shipped without
+a counter need this explicit bump once. Their next release records the
+new baseline.
 
 The *stable-surface diff* checklist in
 [releases.md](releases.md) gains the rule: a PR that changes a generator's

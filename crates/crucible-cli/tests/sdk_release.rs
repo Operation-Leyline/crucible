@@ -836,7 +836,7 @@ fn a_release_builds_the_reference_at_the_sdk_versions_it_ships_with() {
         eprintln!("skipped: set CRUCIBLE_SDK_NPM_TESTS=1 to run npm");
         return;
     }
-    let service = Service::new(&format!("{RUST}{DOCS}"));
+    let service = Service::new(&format!("{RUST}{DOCS}provenance = \"minimal\"\n"));
     let repo = service.repo();
     fs::write(repo.join("consumer/expected.lock"), lock("0.2.0")).unwrap();
     service.commit("expected lock");
@@ -871,6 +871,12 @@ fn a_release_builds_the_reference_at_the_sdk_versions_it_ships_with() {
     // `out` holds the release, as an SDK's does.
     assert_eq!(rust_guide(&repo.join("generated/docs"))["version"], "0.2.0");
     let plan = json(&fs::read_to_string(release.join("plan.json")).unwrap());
+    let head = service.git_in(&repo, &["rev-parse", "HEAD"]);
+    assert_eq!(plan["sdks"]["docs"]["sourceCommit"], head.as_str());
+    let provenance = json(&fs::read_to_string(release.join("docs/package/crucible.json")).unwrap());
+    assert!(provenance.get("source").is_none());
+    assert!(provenance.get("generatorRevision").is_none());
+    assert_eq!(provenance["generatorChanges"], plan["generator"]["changes"]);
     assert!(plan["sdks"]["docs"]["tools"]["npm"].is_string());
     assert!(plan["sdks"]["docs"]["tools"].get("typescript").is_none());
     let verified = success(service.crucible(&["sdk", "verify", release_arg]));
@@ -969,7 +975,7 @@ fn plans_use_the_last_artifacts_generator_change_counter() {
         (Some(0), "0.2.3", "0.3.0", "breaking"),
         (Some(28), "1.2.3", "1.2.4", "patch"),
         (Some(current), "1.2.3", "1.2.4", "patch"),
-        (None, "1.2.3", "2.0.0", "breaking"),
+        (None, "1.2.3", "1.2.4", "patch"),
         (Some(current + 1), "1.2.3", "1.2.4", "patch"),
     ] {
         let service = Service::new(
@@ -995,9 +1001,14 @@ channel = { git = "{remote}" }
         service.git_in(&repo, &["tag", &tag]);
         service.git_in(&repo, &["push", &service.remote_url(), &tag]);
         let mut args = vec!["sdk", "plan", "--json"];
-        if previous == Some(current + 1) {
+        let unjudged = match previous {
+            None => Some("has no generatorChanges counter"),
+            Some(id) if id > current => Some("newer than this generator"),
+            _ => None,
+        };
+        if let Some(reason) = unjudged {
             let error = failure(service.crucible(&args));
-            assert!(error.contains("newer than this generator"), "{error}");
+            assert!(error.contains(reason), "{error}");
             assert!(error.contains("--bump rust="), "{error}");
             args.extend(["--bump", "rust=patch"]);
         }
