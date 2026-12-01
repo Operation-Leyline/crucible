@@ -15,11 +15,6 @@ version's section when it is prepared.
 
 ## [Unreleased]
 
-### Added
-
-- SDK and API reference packages support minimal provenance. `sdks.json`
-  exposes the configured public channel visibility of each SDK.
-
 ### Fixed
 
 - SDK release planning uses the strongest applicable change recorded in
@@ -70,6 +65,9 @@ version's section when it is prepared.
   release value from overwriting middleware or protocol metadata.
 
 ### Added
+
+- SDK and API reference packages support minimal provenance. `sdks.json`
+  exposes the configured public channel visibility of each SDK.
 
 - API policy can limit operation and error example coverage to public
   operations with `[rules.examples]` and `public_only = true`.

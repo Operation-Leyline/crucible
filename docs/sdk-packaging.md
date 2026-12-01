@@ -557,9 +557,11 @@ A failed test leaves the directory for inspection and writes no
 `crucible.sdks/1` with a boolean `public` per SDK. It is true for an
 external, non-private SDK on a Git channel or on an npm channel with
 public access. For npm, omitted access counts as public on
-`registry.npmjs.org`. An SDK without a channel has `public: false`.
-The separate `released` field records whether the description names a
-released version.
+`registry.npmjs.org`. For Git, set `private = true` when access to the
+distribution repository is restricted. Crucible uses the configured flag
+without checking remote repository permissions. An SDK without a channel
+has `public: false`. The separate `released` field records whether the
+description names a released version.
 
 **`publish`** prints its commands unless `--execute`. For each SDK it
 checks the channel (section 3), uploads, and journals the upload:
