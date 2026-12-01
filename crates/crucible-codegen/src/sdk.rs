@@ -253,14 +253,7 @@ pub struct Metadata {
     pub provenance: Provenance,
 }
 
-/// How much provenance a package carries.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Provenance {
-    #[default]
-    Full,
-    Minimal,
-}
+pub use crucible_codegen_common::provenance::Provenance;
 
 /// Where a release is published.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -271,6 +264,8 @@ pub enum Channel {
         access: Option<String>,
         dist_tag: String,
     },
+    /// A Python package index.
+    Pypi { url: String },
     /// Git tags on a distribution repository.
     Git {
         url: String,
@@ -292,6 +287,7 @@ impl Channel {
             // registry's host passes as private.
             Self::Npm { url, .. } => crucible_codegen_common::metadata::is_public_npm_registry(url),
             Self::Git { .. } => false,
+            Self::Pypi { url } => crucible_codegen_common::metadata::is_public_pypi_registry(url),
         }
     }
 }
@@ -625,6 +621,7 @@ impl Sdk {
                 }
                 set("channel", channel);
             }
+            Some(Channel::Pypi { url }) => set("channel", json!({"pypi": url})),
             Some(Channel::Git {
                 url,
                 install_url,

@@ -18,6 +18,8 @@ exclude.workspace = true
 # redaction and host canonicalization.
 crucible-codegen-common.workspace = true
 base64 = "0.22"
+scraper = { version = "0.24", default-features = false }
+zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 flate2 = "1"
 semver = { version = "1", features = ["serde"] }
 serde.workspace = true

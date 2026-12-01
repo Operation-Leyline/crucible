@@ -195,7 +195,7 @@ result in the release PR.
 or a runtime's public API (a bundled runtime's, or
 `crucible-client-runtime-rust`'s, which every Rust SDK re-exports, and
 minimum toolchain versions) adds an entry to
-`crates/crucible-codegen/sdk-changes.toml`: the next `id`, the languages
+`crates/crucible-codegen-common/sdk-changes.toml`: the next `id`, the languages
 whose SDKs it moves, its kind (`breaking`, `additive` or `patch`) and a
 summary. Generated packages record the highest `id` in `crucible.json`, and
 SDK releases count the entries in between ([SDK packaging](sdk-packaging.md#evidence-for-the-kind-phase-2)).

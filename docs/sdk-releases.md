@@ -198,7 +198,7 @@ Rust and TypeScript packages carry two files at their root, which npm's
   generator was built from, when it has one; `<rev>+dirty` when its
   compiled source trees had uncommitted changes; `crucible --version` prints it too), `generatorChanges` (the
   highest entry of the generator change log,
-  `crates/crucible-codegen/sdk-changes.toml`), `language`, `package`,
+  `crates/crucible-codegen-common/sdk-changes.toml`), `language`, `package`,
   `packageVersion`, `audience`, `service`, `serviceVersion`,
   `schemaSha256` (the shared wire schema's digest), `configSha256` (for a
   declared SDK) and `contentDigest`. `crucible sdk build` adds `source`:

@@ -47,9 +47,8 @@ fn adapters_preserve_every_native_emitters_output() {
                 let client = Client::$variant(options);
                 assert_eq!(client.capabilities(), $emitter::capabilities());
                 let emitted = client.emit(&full).unwrap();
-                // Rust and TypeScript packages gain provenance from the
-                // shared layer; the others emit their own.
-                let emitted = if stringify!($variant) == "Ts" {
+                // Packaged Python also adds root records for Git channels.
+                let emitted = if matches!(stringify!($variant), "Ts" | "Python") {
                     stamped(emitted)
                 } else {
                     emitted
@@ -206,12 +205,17 @@ fn adapters_preserve_every_native_emitters_output() {
 }
 
 /// The generator's own files from a stamped package, after checking the
-/// stamp: `crucible.json` (schema 2) and `crucible-model.json` come last.
+/// root `crucible.json` (schema 2) and `crucible-model.json`.
 fn stamped(mut files: Vec<File>) -> Vec<File> {
-    let model = files.pop().expect("a model snapshot");
-    let provenance = files.pop().expect("a provenance record");
-    assert_eq!(model.path, "crucible-model.json");
-    assert_eq!(provenance.path, "crucible.json");
+    let mut take = |path| {
+        let index = files
+            .iter()
+            .position(|file| file.path == path)
+            .expect("a root record");
+        files.remove(index)
+    };
+    take("crucible-model.json");
+    let provenance = take("crucible.json");
     let record: serde_json::Value = serde_json::from_str(&provenance.contents).unwrap();
     assert_eq!(record["schemaVersion"], 2);
     assert_eq!(

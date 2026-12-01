@@ -33,6 +33,8 @@ pub struct PackageMetadata {
     /// Never published to a public registry: the package carries its
     /// ecosystem's guard against an accidental publish.
     pub private: bool,
+    /// How much provenance the package records.
+    pub provenance: crate::provenance::Provenance,
     /// Where the package is released, when that decides its manifest.
     pub registry: Option<Registry>,
     /// The Git repository and tag this version is released as, for a Git
@@ -71,6 +73,8 @@ pub enum Registry {
     /// Git tags, never a registry: the manifest refuses a registry publish
     /// (`publish = false`, npm `"private": true`).
     Git,
+    /// A Python package index, identified by its upload URL.
+    Pypi(String),
 }
 
 impl Registry {
@@ -88,6 +92,7 @@ impl Registry {
         match self {
             Self::Npm { url, .. } => is_public_npm_registry(url),
             Self::Git => false,
+            Self::Pypi(url) => is_public_pypi_registry(url),
         }
     }
 }
@@ -316,6 +321,21 @@ pub fn is_public_npm_channel(url: &str, access: Option<&str>, package: &str) -> 
         Some("restricted") => false,
         _ => !package.starts_with('@') && is_public_npm_registry(url),
     }
+}
+
+/// Whether the URL names PyPI or TestPyPI.
+pub fn is_public_pypi_registry(url: &str) -> bool {
+    matches!(
+        canonical_host(url).as_deref(),
+        Some(
+            "pypi.org"
+                | "upload.pypi.org"
+                | "test.pypi.org"
+                | "pypi.python.org"
+                | "testpypi.python.org"
+                | "upload.pypi.io"
+        )
+    )
 }
 
 /// Whether `url` is the public npm registry, however it is spelled. A URL

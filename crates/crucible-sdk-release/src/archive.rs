@@ -210,6 +210,14 @@ pub fn read_tarball_files(
     wanted: &[&str],
     limit: u64,
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    read_tarball_matching(tgz, limit, |path| wanted.contains(&path).then_some(path))
+}
+
+pub(crate) fn read_tarball_matching(
+    tgz: &[u8],
+    limit: u64,
+    key: impl Fn(&str) -> Option<&str>,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut archive = tar::Archive::new(GzDecoder::new(tgz));
     let mut found = BTreeMap::new();
     let mut top: Option<String> = None;
@@ -236,9 +244,9 @@ pub fn read_tarball_files(
                 top.unwrap_or_default()
             ));
         }
-        if !wanted.contains(&rest) {
+        let Some(name) = key(rest) else {
             continue;
-        }
+        };
         if entry.size() > limit {
             return Err(format!("{rest} in the tarball is over {limit} bytes"));
         }
@@ -246,7 +254,9 @@ pub fn read_tarball_files(
         entry
             .read_to_end(&mut contents)
             .map_err(|error| format!("a damaged tarball: {error}"))?;
-        found.insert(rest.to_owned(), contents);
+        if found.insert(name.to_owned(), contents).is_some() {
+            return Err(format!("{name} appears more than once in the tarball"));
+        }
     }
     Ok(found)
 }

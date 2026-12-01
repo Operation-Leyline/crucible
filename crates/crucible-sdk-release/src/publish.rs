@@ -197,7 +197,7 @@ pub fn publish(
             },
         )
     };
-    match channel.check_published(&item.version, &item.artifact)? {
+    let partial = match channel.check_published(&item.version, &item.artifact)? {
         Published::SameBytes => {
             if mode == Mode::DryRun {
                 return Ok(Step::AlreadyPublished { notes: Vec::new() });
@@ -219,9 +219,14 @@ pub fn publish(
                 detail,
             });
         }
-        Published::Absent => {}
-    }
-    let latest = channel.latest()?;
+        Published::Absent => false,
+        Published::Partial => true,
+    };
+    let latest = if partial {
+        channel.latest_before_partial(&item.version)?
+    } else {
+        channel.latest()?
+    };
     let latest_baseline = latest.as_ref().map(|release| release.baseline());
     if latest_baseline != item.baseline {
         return Err(PublishError::Moved(Box::new(MovedChannel {

@@ -196,3 +196,9 @@ id = 30
 languages = ["*"]
 kind = "patch"
 summary = "SDK releases record the generator change counter at the package root. Minimal provenance can omit Git source and generator revisions."
+
+[[change]]
+id = 31
+languages = ["python"]
+kind = "patch"
+summary = "Python SDK releases include schema-2 provenance, the projected model, and configured Python distribution metadata."

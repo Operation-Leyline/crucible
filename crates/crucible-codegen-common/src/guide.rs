@@ -104,7 +104,8 @@ impl Guide {
             && match &self.metadata.registry {
                 None => true,
                 Some(Registry::Npm { url, .. }) => crate::metadata::is_public_npm_registry(url),
-                Some(_) => false,
+                Some(Registry::Pypi(url)) => crate::metadata::is_public_pypi_registry(url),
+                Some(Registry::Git) => false,
             }
     }
 
@@ -120,6 +121,10 @@ impl Guide {
             ),
             (None, Some(Registry::Npm { url, .. })) => format!(
                 "{package} is published to the npm registry {}, not to the public one.",
+                code_span(url)
+            ),
+            (None, Some(Registry::Pypi(url))) => format!(
+                "{package} is distributed through the configured Python package index ({}).",
                 code_span(url)
             ),
             (None, Some(Registry::Git)) => format!(

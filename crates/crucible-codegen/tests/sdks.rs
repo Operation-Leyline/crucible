@@ -1403,9 +1403,7 @@ fn big_integer_examples_are_written_in_full_digits() {
 
 #[test]
 fn sdk_channel_visibility_uses_the_resolved_configuration() {
-    let (_directory, path) = repository(
-        "weather",
-        r#"
+    let config = r#"
 schema_version = 1
 model = "model"
 
@@ -1463,8 +1461,28 @@ language = "ts"
 package = "@example/dev"
 out = "out/ts-dev"
 private = false
-"#,
-    );
+"#;
+    let python = r#"
+[sdk.python]
+package = "weather-client"
+module_name = "weather_client"
+out = "out/python"
+private = false
+channel = { pypi = "https://upload.pypi.org/legacy/" }
+
+[sdk.python-private]
+language = "python"
+package = "weather-private"
+module_name = "weather_private"
+out = "out/python-private"
+channel = { pypi = "https://packages.example/legacy/" }
+"#;
+    let full_config = if cfg!(feature = "python") {
+        format!("{config}{python}")
+    } else {
+        config.to_owned()
+    };
+    let (_directory, path) = repository("weather", &full_config);
     let doc: serde_json::Value =
         serde_json::from_str(&describe(&path, "weather", Audience::External).unwrap()).unwrap();
     for (name, public) in [
@@ -1479,5 +1497,29 @@ private = false
     ] {
         assert_eq!(doc["sdks"][name]["public"], public, "{name}");
         assert_eq!(doc["sdks"][name]["released"], false, "{name}");
+    }
+    if cfg!(feature = "python") {
+        assert_eq!(doc["sdks"]["python"]["public"], true);
+        assert_eq!(doc["sdks"]["python-private"]["public"], false);
+        let file = sdk::load(&path).unwrap();
+        let service = common::load("weather");
+        let versions = sdks::Versions::from([
+            ("python".into(), "1.2.3".into()),
+            ("python-private".into(), "1.2.3".into()),
+        ]);
+        let output = sdks::file_at(&file, &service, Audience::External, &versions).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&output.contents).unwrap();
+        assert_eq!(
+            doc["sdks"]["python"]["guide"]["install"]["commands"],
+            serde_json::json!(["pip install weather-client==1.2.3"])
+        );
+        let private = &doc["sdks"]["python-private"]["guide"]["install"];
+        assert_eq!(private["commands"], serde_json::json!([]));
+        assert!(
+            private["note"]
+                .as_str()
+                .unwrap()
+                .contains("packages.example")
+        );
     }
 }

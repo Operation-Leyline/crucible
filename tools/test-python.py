@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 from sdk_test_support import describe_sdk, generator_command, snippets
+from test_python_sdk_release import qualify_release
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -152,4 +153,5 @@ if __name__ == "__main__":
     # A fresh owned directory also prevents stale output from hiding failures.
     with tempfile.TemporaryDirectory(prefix="crucible-python-") as output:
         qualify(Path(output) / "sdk")
+        qualify_release(Path(output) / "release")
     run(sys.executable, "tools/test-native-streaming.py", "python")

@@ -6,6 +6,7 @@ use semver::Version;
 
 use crate::git::{GitChannelConfig, GitTagChannel};
 use crate::npm::{NpmChannel, NpmChannelConfig};
+use crate::pypi::{PypiChannel, PypiChannelConfig};
 use crate::release::{ChannelRead, LastRelease, ReleaseRef};
 
 /// Where one SDK is released. `crucible sdk` makes it from the resolved
@@ -16,6 +17,7 @@ use crate::release::{ChannelRead, LastRelease, ReleaseRef};
 pub enum ChannelConfig {
     Npm(NpmChannelConfig),
     Git(GitChannelConfig),
+    Pypi(PypiChannelConfig),
 }
 
 /// Opens a channel with the real transports: HTTPS for npm with the
@@ -24,6 +26,7 @@ pub enum ChannelConfig {
 pub fn open(config: &ChannelConfig, project: &Path) -> Result<Box<dyn Channel>, ChannelError> {
     Ok(match config {
         ChannelConfig::Npm(config) => Box::new(NpmChannel::from_environment(config, project)?),
+        ChannelConfig::Pypi(config) => Box::new(PypiChannel::new(config)?),
         ChannelConfig::Git(config) => Box::new(GitTagChannel::new(config)?),
     })
 }
@@ -33,6 +36,8 @@ pub fn open(config: &ChannelConfig, project: &Path) -> Result<Box<dyn Channel>, 
 pub enum Published {
     /// Not there.
     Absent,
+    /// At least one file is present and matches, but the upload is incomplete.
+    Partial,
     /// There, with the same bytes: npm's `dist.integrity` is the tarball's,
     /// or the tag's tree holds the package's paths exactly.
     SameBytes,
@@ -102,6 +107,14 @@ pub trait Channel {
     /// Uploads. The caller has checked that the version is absent and the
     /// channel has not moved since the plan.
     fn publish(&self, request: &PublishRequest<'_>) -> Result<PublishOutcome, ChannelError>;
+
+    /// The baseline to recheck when resuming a multi-file upload.
+    fn latest_before_partial(
+        &self,
+        _version: &Version,
+    ) -> Result<Option<ReleaseRef>, ChannelError> {
+        self.latest()
+    }
 
     /// After finding `version` already published with the same bytes (a
     /// rerun), finishes what the upload would have: npm points the

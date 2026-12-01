@@ -1,34 +1,23 @@
 //! What a generated package records about where it came from
 //! (docs/sdk-packaging.md, "Provenance"): `crucible.json` (schema 2) and
 //! `crucible-model.json`, the model as the package's audience sees it.
-//! Rust and TypeScript packages carry both; the other languages keep their
+//! Rust, TypeScript and Python packages carry both; other languages keep their
 //! schema-1 `crucible.json` until their metadata lands.
 
 use std::sync::OnceLock;
 
 use crucible_ir::Audience;
 use crucible_ir::ir::Service;
-use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 use crate::File;
-use crate::sdk::{Language, Provenance};
+use crate::sdk::Language;
 
-/// The provenance record's file name, at the package root.
-pub const PROVENANCE_FILE: &str = "crucible.json";
-/// The audience-projected compiled model's file name, beside it.
-pub const MODEL_FILE: &str = "crucible-model.json";
-/// The generated-file ownership manifest's name.
-pub const OWNERSHIP_FILE: &str = ".crucible";
-/// The `crucible.json` schema this generator writes. Files without a
-/// `schemaVersion` read as 1.
-pub const SCHEMA_VERSION: u32 = 2;
-/// The content digest format. A change to any of its rules is a new label.
-pub const CONTENT_LABEL: &str = "crucible-content-1";
-
-/// The reviewed log of generator and runtime changes that move SDKs.
-const CHANGE_LOG: &str = include_str!("../sdk-changes.toml");
-
+use crucible_codegen_common::provenance::{CHANGE_LOG, records};
+pub use crucible_codegen_common::provenance::{
+    CONTENT_LABEL, MODEL_FILE, OWNERSHIP_FILE, PROVENANCE_FILE, SCHEMA_VERSION, Source, Stamp,
+    content_digest,
+};
+pub(crate) use crucible_codegen_common::provenance::{Package, hex};
 /// How much a change moves an SDK.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ChangeKind {
@@ -57,7 +46,7 @@ pub fn changes() -> &'static [Change] {
 /// The highest change `id` this generator embeds, which `crucible.json`
 /// records as `generatorChanges`.
 pub fn generator_changes() -> u64 {
-    changes().last().map_or(0, |change| change.id)
+    crucible_codegen_common::provenance::change_counter()
 }
 
 /// The strongest recorded change for an SDK since its last release.
@@ -191,59 +180,6 @@ pub fn record_release_changes(files: &mut Vec<File>) -> Result<(), String> {
     Ok(())
 }
 
-/// The Git checkout a release was built from (`crucible sdk build` only:
-/// development exports carry no source).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Source {
-    /// The service repository, without credentials, when it has a remote.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub repository: Option<String>,
-    pub commit: String,
-    /// Some input was untracked or modified, and `--allow-dirty` let it through.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub dirty: bool,
-}
-
-/// What `crucible.json` records beyond what the generator knows itself.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Stamp {
-    /// The SHA-256 of the SDK's effective configuration, for an SDK declared
-    /// in `crucible-sdk.toml`.
-    pub config_sha256: Option<String>,
-    pub source: Option<Source>,
-    pub provenance: Provenance,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Record<'a> {
-    schema_version: u32,
-    generator: &'static str,
-    generator_version: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    generator_revision: Option<String>,
-    generator_changes: u64,
-    language: &'a str,
-    package: &'a str,
-    package_version: &'a str,
-    audience: &'static str,
-    service: String,
-    service_version: &'a str,
-    schema_sha256: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    config_sha256: Option<&'a str>,
-    content_digest: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    source: Option<&'a Source>,
-}
-
-/// The package identity `crucible.json` names.
-pub(crate) struct Package<'a> {
-    pub language: &'a str,
-    pub name: &'a str,
-    pub version: &'a str,
-}
-
 /// Adds `crucible.json` and `crucible-model.json` to a generated package,
 /// after digesting what the generator emitted.
 pub(crate) fn stamp(
@@ -262,43 +198,14 @@ pub(crate) fn stamp(
             file.path
         ));
     }
-    let schema = serde_json::to_string(&crucible_codegen_common::schema(service, str::to_owned))
-        .expect("the wire schema serializes");
-    let full = stamp.provenance == Provenance::Full;
-    let record = Record {
-        schema_version: SCHEMA_VERSION,
-        generator: "crucible",
-        generator_version: env!("CARGO_PKG_VERSION"),
-        generator_revision: full.then(crucible_revision::recorded_revision).flatten(),
-        generator_changes: generator_changes(),
-        language: package.language,
-        package: package.name,
-        package_version: package.version,
-        audience: match audience {
-            Audience::External => "external",
-            Audience::Internal => "internal",
-        },
-        service: service.id.to_string(),
-        service_version: &service.version,
-        schema_sha256: hex(&Sha256::digest(schema.as_bytes())),
-        config_sha256: stamp.config_sha256.as_deref(),
-        content_digest: files_digest(files)?,
-        source: stamp.source.as_ref().filter(|_| full),
-    };
-    let mut text = serde_json::to_string_pretty(&record).expect("provenance serializes");
-    text.push('\n');
-    let model = crucible_ir::snapshot::write_contract(
-        service,
-        &format!("crucible {}", env!("CARGO_PKG_VERSION")),
-    );
-    files.push(File {
-        path: PROVENANCE_FILE.into(),
-        contents: text,
-    });
-    files.push(File {
-        path: MODEL_FILE.into(),
-        contents: model,
-    });
+    let files_to_digest = files
+        .iter()
+        .map(|file| (file.path.as_str(), file.contents.as_bytes(), false));
+    let records = records(service, audience, package, stamp, files_to_digest)?;
+    files.extend(records.map(|(path, contents)| File {
+        path: path.into(),
+        contents,
+    }));
     Ok(())
 }
 
@@ -311,59 +218,10 @@ pub fn files_digest(files: &[File]) -> Result<String, String> {
     )
 }
 
-/// `crucible-content-1`: the package's files as generated, except
-/// `crucible.json`, `crucible-model.json` and `.crucible`. After the label,
-/// one record per file, sorted by path bytes: the path's length as 8 bytes
-/// big-endian, the path (UTF-8, relative, `/`-separated, no `.` or `..`
-/// segments), the content's length the same way, the content, and one byte,
-/// 1 for an executable file and 0 otherwise. Each entry is
-/// `(path, content, executable)`.
-pub fn content_digest<'a>(
-    files: impl IntoIterator<Item = (&'a str, &'a [u8], bool)>,
-) -> Result<String, String> {
-    let mut records: Vec<(&str, &[u8], bool)> = files
-        .into_iter()
-        .filter(|(path, _, _)| !matches!(*path, PROVENANCE_FILE | MODEL_FILE | OWNERSHIP_FILE))
-        .collect();
-    for (path, _, _) in &records {
-        if path.is_empty()
-            || path.starts_with('/')
-            || path.contains(['\\', ':'])
-            || path
-                .split('/')
-                .any(|segment| matches!(segment, "" | "." | ".."))
-        {
-            return Err(format!(
-                "{path:?} is not a relative, /-separated package path"
-            ));
-        }
-    }
-    records.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-    if let Some(pair) = records.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-        return Err(format!("{} appears twice", pair[0].0));
-    }
-    let mut hasher = Sha256::new();
-    hasher.update(CONTENT_LABEL.as_bytes());
-    for (path, content, executable) in records {
-        hasher.update((path.len() as u64).to_be_bytes());
-        hasher.update(path.as_bytes());
-        hasher.update((content.len() as u64).to_be_bytes());
-        hasher.update(content);
-        hasher.update([u8::from(executable)]);
-    }
-    Ok(format!(
-        "{CONTENT_LABEL}:sha256:{}",
-        hex(&hasher.finalize())
-    ))
-}
-
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::{changes, content_digest, generator_changes, parse_changes};
+    use sha2::{Digest, Sha256};
 
     #[test]
     fn the_embedded_change_log_is_well_formed_and_starts_at_zero() {
@@ -468,7 +326,6 @@ summary = "common fix"
     /// The format, spelled out: a reader in another language must agree.
     #[test]
     fn the_content_digest_is_the_documented_byte_format() {
-        use sha2::{Digest, Sha256};
         let mut expected = Sha256::new();
         expected.update(b"crucible-content-1");
         for (path, content, executable) in [("a/b.txt", &b"x\n"[..], 0u8), ("c", b"", 1)] {
