@@ -163,7 +163,10 @@ channel = {{ cargo = "team-sdk" }}
     run("build", "--out", bumped)
     server.corrupt_checksum = True
     failed_publish = run("publish", bumped, "--execute", success=False)
-    assert "checksum" in failed_publish.lower(), failed_publish
+    assert "sparse index checksum for 0.1.1 differs from the tested .crate" in failed_publish, failed_publish
+    uploaded, reported_checksum = server.crates["0.1.1"]
+    assert uploaded == (bumped / "rust" / f"{PACKAGE}-0.1.1.crate").read_bytes()
+    assert reported_checksum != hashlib.sha256(uploaded).hexdigest()
 
 
 def tls_fixture(root):
