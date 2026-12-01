@@ -187,5 +187,5 @@ summary = "TypeScript JSON serialization preserves negative zero as -0.0 for flo
 [[change]]
 id = 29
 languages = ["ts"]
-kind = "patch"
+kind = "breaking"
 summary = "TypeScript calls generate tokens without mutating input, digest middleware forwards buffered request bodies, and response decoders read header-bound fields only from their headers."
