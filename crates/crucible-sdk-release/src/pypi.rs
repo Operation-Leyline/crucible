@@ -329,16 +329,24 @@ impl PypiChannel {
     }
 
     fn latest_except(&self, except: Option<&Version>) -> Result<Option<ReleaseRef>, ChannelError> {
-        // Prefer the wheel and use the filename to break ties deterministically.
+        // Yanked distributions still reserve their version. Within that
+        // version, use an unyanked artifact when one is available.
         self.index()?
             .into_iter()
-            .filter(|file| !file.yanked && except != Some(&file.version))
+            .filter(|file| except != Some(&file.version))
             .max_by(|a, b| {
-                (&a.version, a.filename.ends_with(".whl"), &a.filename).cmp(&(
-                    &b.version,
-                    b.filename.ends_with(".whl"),
-                    &b.filename,
-                ))
+                (
+                    &a.version,
+                    !a.yanked,
+                    a.filename.ends_with(".whl"),
+                    &a.filename,
+                )
+                    .cmp(&(
+                        &b.version,
+                        !b.yanked,
+                        b.filename.ends_with(".whl"),
+                        &b.filename,
+                    ))
             })
             .map(|file| {
                 Ok(ReleaseRef {
@@ -770,7 +778,7 @@ mod tests {
     }
 
     #[test]
-    fn simple_html_resolves_relative_links_and_prefers_an_unyanked_stable_wheel() {
+    fn simple_html_resolves_relative_links_and_retains_the_latest_yanked_version() {
         let channel = PypiChannel::with_transport(
             &PypiChannelConfig {
                 repository: "https://packages.example/team/legacy/".into(),
@@ -781,10 +789,10 @@ mod tests {
         )
         .unwrap();
         let release = channel.latest().unwrap().unwrap();
-        assert_eq!(release.version, Version::new(1, 2, 3));
+        assert_eq!(release.version, Version::new(1, 2, 4));
         assert_eq!(
             release.locator,
-            "https://mirror.example/dist/weather_sdk-1.2.3-py3-none-any.whl"
+            "https://mirror.example/dist/weather_sdk-1.2.4.tar.gz"
         );
         assert_eq!(release.artifact, format!("sha256:{}", "1".repeat(64)));
         assert!(channel.read_release(&release).is_err());
@@ -824,7 +832,7 @@ mod tests {
     }
 
     #[test]
-    fn warehouse_json_uses_release_digests_and_skips_yanked_files() {
+    fn warehouse_json_uses_release_digests_and_prefers_an_unyanked_artifact() {
         let hash = "c".repeat(64);
         let entry = |filename: &str, yanked| {
             serde_json::json!({
@@ -841,13 +849,70 @@ mod tests {
             },
             Box::new(Warehouse(Some(serde_json::json!({"releases": {
                 "1.2.3": [entry("weather_sdk-1.2.3-py3-none-any.whl", false)],
-                "1.2.4": [entry("weather_sdk-1.2.4.tar.gz", true)],
+                "1.2.4": [
+                    entry("weather_sdk-1.2.4-py3-none-any.whl", true),
+                    entry("weather_sdk-1.2.4.tar.gz", false),
+                ],
             }})))),
             Some("upload-token"),
         )
         .unwrap();
         let latest = channel.latest().unwrap().unwrap();
-        assert_eq!(latest.version, Version::new(1, 2, 3));
+        assert_eq!(latest.version, Version::new(1, 2, 4));
+        assert!(latest.locator.ends_with("weather_sdk-1.2.4.tar.gz"));
         assert_eq!(latest.artifact, format!("sha256:{hash}"));
+    }
+
+    #[test]
+    fn publishing_refuses_different_bytes_and_unexpected_distribution_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = dir.path().join("files");
+        std::fs::create_dir(&files).unwrap();
+        let wheel = "weather_sdk-1.2.3-py3-none-any.whl";
+        std::fs::write(files.join(wheel), "tested wheel bytes").unwrap();
+        std::fs::write(files.join("weather_sdk-1.2.3.tar.gz"), "tested sdist bytes").unwrap();
+        let bundle = dir.path().join("bundle.tar");
+        crate::archive::write_tree_archive(&files, &bundle).unwrap();
+        let version = Version::new(1, 2, 3);
+        let request = PublishRequest {
+            sdk: "python",
+            version: &version,
+            artifact: &bundle,
+            source_commit: None,
+            package: Some("weather-sdk"),
+        };
+        for (filename, detail) in [
+            (wheel, "has a different SHA-256"),
+            (
+                "weather_sdk-1.2.3-py2-none-any.whl",
+                "unexpected distribution",
+            ),
+        ] {
+            let channel = PypiChannel::with_transport(
+                &PypiChannelConfig {
+                    repository: "https://upload.pypi.org/legacy/".into(),
+                    package: "weather-sdk".into(),
+                },
+                Box::new(Warehouse(Some(serde_json::json!({"releases": {"1.2.3": [{
+                    "filename": filename,
+                    "url": format!("https://files.example/{filename}"),
+                    "digests": {"sha256": "c".repeat(64)},
+                }]}})))),
+                None,
+            )
+            .unwrap();
+            assert!(
+                matches!(channel.check_published(&version, &bundle).unwrap(),
+                Published::DifferentBytes { detail: message } if message.contains(detail))
+            );
+            if filename == wheel {
+                let error = channel.describe_publish(&request).unwrap_err();
+                assert!(
+                    error
+                        .to_string()
+                        .contains("already exists with a different SHA-256")
+                );
+            }
+        }
     }
 }

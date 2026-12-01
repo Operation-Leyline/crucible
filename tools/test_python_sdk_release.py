@@ -46,7 +46,8 @@ class Index(http.server.BaseHTTPRequestHandler):
                 return
             self.json({"meta": {"api-version": "1.0"}, "files": [
                 {"filename": name, "url": f"/files/{name}",
-                 "hashes": {"sha256": hashlib.sha256(data).hexdigest()}}
+                 "hashes": {"sha256": hashlib.sha256(data).hexdigest()},
+                 "yanked": name in self.server.yanked}
                 for name, data in self.server.files.items()
             ]})
         elif self.path.startswith("/files/"):
@@ -115,6 +116,7 @@ def qualify_release(root):
         server.socket = tls.wrap_socket(server.socket, server_side=True)
         server.files = {}
         server.mints = 0
+        server.yanked = set()
         server.downloads = []
         server.upload_auth = AUTH
         server.allow_uploads = None
@@ -240,6 +242,7 @@ with tarfile.open(sdist) as archive:
     unchanged = json.loads(cli("plan", "--json"))["sdks"]["python"]
     assert "version" not in unchanged and server.downloads[-1].endswith(".tar.gz")
     server.files[wheel.name] = tested_wheel
+    server.yanked.update(server.files)
 
     sdk.write_text(declaration.replace("Fixture SDK", "Updated fixture SDK"), encoding="utf-8")
     git("add", sdk.name)

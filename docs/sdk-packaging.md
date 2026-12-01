@@ -586,9 +586,11 @@ checks the channel (section 3), uploads, and journals the upload:
 
 For PyPI, set `channel = { pypi = "https://upload.pypi.org/legacy/" }`.
 For TestPyPI, use `https://test.pypi.org/legacy/`. Crucible reads the
-public JSON API and prefers the latest stable release's wheel, with its
-sdist as a fallback when no wheel is listed. For a custom HTTPS repository,
-Crucible reads the Simple API in JSON or HTML. It looks for
+public JSON API and selects the latest stable version. That includes
+yanked releases because their versions are already reserved. Within that
+version, Crucible prefers an unyanked distribution and chooses a wheel
+when equally eligible. For a custom HTTPS repository, Crucible reads the
+Simple API in JSON or HTML. It looks for
 `simple/<normalized-package>/` beside the upload endpoint. For example,
 `https://packages.example/team/legacy/` uses
 `https://packages.example/team/simple/my-sdk/`. A private SDK or one with
