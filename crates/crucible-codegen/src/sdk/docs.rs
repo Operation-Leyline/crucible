@@ -63,7 +63,10 @@ pub fn package(
             name: &docs.package,
             version,
         },
-        stamp,
+        &Stamp {
+            provenance: docs.provenance,
+            ..stamp.clone()
+        },
     )
     .map_err(|error| format!("docs: {error}"))?;
     Ok(files)

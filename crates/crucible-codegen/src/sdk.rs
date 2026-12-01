@@ -71,6 +71,7 @@ pub struct Docs {
     pub homepage: Option<String>,
     pub license: Option<String>,
     pub private: bool,
+    pub provenance: Provenance,
     /// An npm channel; the reference is released nowhere without one.
     pub channel: Option<Channel>,
 }
@@ -129,6 +130,7 @@ impl Docs {
         map.insert("homepage".into(), json!(self.homepage));
         map.insert("license".into(), json!(self.license));
         map.insert("private".into(), json!(self.private));
+        map.insert("provenance".into(), json!(self.provenance));
         map.insert(
             "channel".into(),
             match &self.channel {
@@ -251,10 +253,13 @@ pub struct Metadata {
     pub provenance: Provenance,
 }
 
-/// How much provenance a package carries. Only `full` exists yet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How much provenance a package carries.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Provenance {
+    #[default]
     Full,
+    Minimal,
 }
 
 /// Where a release is published.
@@ -601,12 +606,7 @@ impl Sdk {
             set("keywords", json!(metadata.keywords));
         }
         set("private", json!(metadata.private));
-        set(
-            "provenance",
-            json!(match metadata.provenance {
-                Provenance::Full => "full",
-            }),
-        );
+        set("provenance", json!(metadata.provenance));
         if !self.test.is_empty() {
             set("test", json!(self.test));
         }

@@ -85,6 +85,12 @@ pub struct SdkPlan {
     /// The service commit the release was built from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_commit: Option<String>,
+    /// The service remote, without credentials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_repository: Option<String>,
+    /// The build accepted untracked or modified inputs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub source_dirty: bool,
     /// The built package's content digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_digest: Option<String>,
@@ -206,6 +212,9 @@ pub struct LastSummary {
     pub content_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_version: Option<String>,
+    /// The generator change log counter recorded by the last release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generator_changes: Option<u64>,
     /// A pre-schema-2 release's `contractHash`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy_contract_hash: Option<String>,
@@ -222,6 +231,7 @@ impl LastSummary {
             provenance_schema: last.provenance.as_ref().map(|p| p.schema_version),
             content_digest: last.content_digest().map(str::to_owned),
             service_version: last.service_version().map(str::to_owned),
+            generator_changes: last.provenance.as_ref().and_then(|p| p.generator_changes),
             legacy_contract_hash: last
                 .legacy
                 .as_ref()
@@ -330,6 +340,8 @@ mod tests {
             decision: None,
             version: Some("0.1.0".into()),
             source_commit: None,
+            source_repository: None,
+            source_dirty: false,
             content_digest: None,
             tools: BTreeMap::new(),
             artifact: Some(record.clone()),

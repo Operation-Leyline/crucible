@@ -9,7 +9,7 @@ use std::process::Command;
 
 use clap::Args;
 use crucible_codegen::File;
-use crucible_codegen::provenance::{Source, Stamp, files_digest, generator_changes};
+use crucible_codegen::provenance::{self, Source, Stamp, files_digest, generator_changes};
 use crucible_codegen::sdk::{self, Channel, Docs, Language, Sdk, SdkFile};
 use crucible_codegen::sdks::Versions;
 use crucible_ir::ir::Service;
@@ -179,6 +179,7 @@ fn emit(
     let stamp = Stamp {
         config_sha256: Some(sdk.config_sha256(file)),
         source,
+        provenance: sdk.metadata.provenance,
     };
     client
         .emit_with_provenance(&service, sdk.audience, &stamp)
@@ -214,6 +215,8 @@ fn plan_one(
         decision: None,
         version: None,
         source_commit: None,
+        source_repository: None,
+        source_dirty: false,
         content_digest: None,
         tools: BTreeMap::new(),
         artifact: None,
@@ -251,17 +254,32 @@ fn plan_one(
         Some(last) => model_breaks(sdk, &line, last.model.as_deref()),
         None => (Vec::new(), None),
     };
+    let generator_change = read
+        .last()
+        .map_or(Ok(provenance::ChangeKind::Patch), |last| {
+            let previous = last
+                .provenance
+                .as_ref()
+                .and_then(|record| record.generator_changes);
+            provenance::generator_change_kind(sdk.language, previous)
+        });
+    let generator_unjudged = generator_change.as_ref().err().map(String::as_str);
+    let change = match generator_change.as_ref() {
+        Ok(provenance::ChangeKind::Breaking) => ChangeKind::Breaking,
+        Ok(provenance::ChangeKind::Additive) => ChangeKind::Additive,
+        Ok(provenance::ChangeKind::Patch) | Err(_) => ChangeKind::Patch,
+    };
     let decision = choose(&Inputs {
         sdk: name,
         read: &read,
         current_digest: current.as_deref(),
         floor: floor.as_ref(),
-        change: ChangeKind::Patch,
+        change,
         bump: options.bump.get(name).copied(),
         first_release: options.first_release.contains(name),
         cru_service_version: cru.then_some(service_version.as_str()),
         model_breaks: &model_breaks,
-        unjudged: unjudged.as_deref(),
+        unjudged: unjudged.as_deref().or(generator_unjudged),
     })
     .map_err(|error| error.to_string())?;
     plan.last = LastSummary::of(&read);
@@ -408,6 +426,7 @@ fn emit_docs(
     let stamp = Stamp {
         config_sha256: Some(docs.config_sha256(file)),
         source,
+        ..Stamp::default()
     };
     sdk::docs_package(file, docs, full, version, versions, &stamp)
 }
@@ -446,6 +465,8 @@ fn plan_docs(
         decision: None,
         version: None,
         source_commit: None,
+        source_repository: None,
+        source_dirty: false,
         content_digest: None,
         tools: BTreeMap::new(),
         artifact: None,
@@ -519,8 +540,7 @@ fn record(file: &SdkFile, planned: &[(&Sdk, SdkPlan)], docs: Option<&SdkPlan>) -
         ),
         generator: GeneratorRecord {
             version: env!("CARGO_PKG_VERSION").into(),
-            // A `+dirty` build has no verified revision.
-            revision: crucible_revision::verified_revision().map(str::to_owned),
+            revision: crucible_revision::recorded_revision(),
             changes: generator_changes(),
         },
         sdks: planned
@@ -852,6 +872,8 @@ fn package_docs(
 ) -> Result<Vec<File>, String> {
     let source = sdk::docs_source(file, allow_dirty)?;
     plan.source_commit = Some(source.commit.clone());
+    plan.source_repository.clone_from(&source.repository);
+    plan.source_dirty = source.dirty;
     let files = emit_docs(
         file,
         docs,
@@ -890,7 +912,11 @@ fn package(
 ) -> Result<Vec<File>, String> {
     let source = sdk::source(file, sdk, allow_dirty)?;
     plan.source_commit = Some(source.commit.clone());
-    let files = emit(file, sdk, full, plan.version.as_deref(), Some(source))?;
+    plan.source_repository.clone_from(&source.repository);
+    plan.source_dirty = source.dirty;
+    let mut files = emit(file, sdk, full, plan.version.as_deref(), Some(source))?;
+    provenance::record_release_changes(&mut files)
+        .map_err(|error| format!("sdk.{}: {error}", sdk.name))?;
     plan.content_digest =
         Some(files_digest(&files).map_err(|error| format!("sdk.{}: {error}", sdk.name))?);
     if plan.package.is_none() {

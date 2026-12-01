@@ -17,6 +17,9 @@ version's section when it is prepared.
 
 ### Fixed
 
+- SDK release planning uses the strongest applicable change recorded in
+  `sdk-changes.toml` since the previous release.
+
 - The Rust client rejects form feed in JSON response bodies while preserving
   omitted document payloads and explicit JSON null.
 
@@ -62,6 +65,9 @@ version's section when it is prepared.
   release value from overwriting middleware or protocol metadata.
 
 ### Added
+
+- SDK and API reference packages support minimal provenance. `sdks.json`
+  exposes the configured public channel visibility of each SDK.
 
 - API policy can limit operation and error example coverage to public
   operations with `[rules.examples]` and `public_only = true`.

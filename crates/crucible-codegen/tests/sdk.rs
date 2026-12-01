@@ -162,7 +162,7 @@ repository = "github.com/example"
 endpoint = "https://api.example"
 out = "out\\rust"
 keywords = ["9lives", "rust"]
-provenance = "minimal"
+provenance = "unknown"
 channel = { npm = "https://npm.pkg.github.com" }
 
 [sdk.ts]
@@ -195,7 +195,11 @@ out = "x"
     );
     assert_error(&errors, "sdk.rust.out", "write paths with `/`");
     assert_error(&errors, "sdk.rust.keywords", "\"9lives\"");
-    assert_error(&errors, "sdk.rust.provenance", "not built yet");
+    assert_error(
+        &errors,
+        "sdk.rust.provenance",
+        "is not \"full\" or \"minimal\"",
+    );
     assert_error(
         &errors,
         "sdk.rust.channel.npm",
@@ -1296,4 +1300,36 @@ private = true
         "an internal-audience reference never goes to a public registry",
     );
     assert!(public("").is_empty());
+}
+
+#[test]
+fn provenance_is_inherited_and_can_be_overridden() {
+    let (_directory, path) = repository(
+        r#"
+schema_version = 1
+model = "model"
+
+[defaults]
+provenance = "minimal"
+
+[sdk.rust]
+out = "out/rust"
+
+[sdk.ts]
+out = "out/ts"
+package = "weather"
+provenance = "full"
+
+[docs]
+package = "weather-docs"
+out = "out/docs"
+"#,
+    );
+    let file = sdk::load(&path).unwrap();
+    assert_eq!(file.sdks["rust"].effective(&file)["provenance"], "minimal");
+    assert_eq!(file.sdks["ts"].effective(&file)["provenance"], "full");
+    assert_eq!(
+        file.docs.as_ref().unwrap().effective(&file)["provenance"],
+        "minimal"
+    );
 }
