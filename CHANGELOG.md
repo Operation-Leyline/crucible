@@ -29,6 +29,10 @@ version's section when it is prepared.
   grammar (for example `parameters/p` and `items/1/count`). Malformed JSON,
   including HTTP JSON payloads, keeps its empty field path.
 
+- Python falls back to the service exception for malformed modeled errors,
+  retaining HTTP metadata and retry classification. Response headers are the
+  sole source of header-bound members in successful and error responses.
+
 - TypeScript JSON serialization preserves negative zero as `-0.0` for float
   members and decoded documents. Positive zero remains `0`.
 
@@ -53,6 +57,9 @@ version's section when it is prepared.
 
 - API policy can limit operation and error example coverage to public
   operations with `[rules.examples]` and `public_only = true`.
+
+- Python SDKs support clearable inputs and the opt-in `content-sha256` middleware
+  for sync and async clients.
 
 - Rust and TypeScript clients support clearable inputs. Rust builders add
   `clear_<member>()` without changing public fields or value setters;

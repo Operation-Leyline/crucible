@@ -1645,6 +1645,7 @@ fn generate(target: Target, audience: crucible_codegen::Audience) -> Result<(), 
             let service =
                 lower_for_client(&source, audience, &crucible_codegen_python::capabilities())?;
             let client = crucible_codegen::Client::Python(crucible_codegen::PythonOptions {
+                content_sha256: false,
                 metadata: Default::default(),
                 package_name,
                 module_name,

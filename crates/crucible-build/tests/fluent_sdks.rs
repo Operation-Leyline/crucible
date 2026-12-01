@@ -84,6 +84,7 @@ fn fluent_probe() {
                 .endpoint("https://sdk.example")
                 .module_name("weather_client"),
             Client::Python(crucible_build::PythonOptions {
+                content_sha256: false,
                 metadata: Default::default(),
                 package_name: "weather-sdk".into(),
                 package_version: "1.2.3".into(),

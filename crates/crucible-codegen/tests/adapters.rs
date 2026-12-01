@@ -74,6 +74,7 @@ fn adapters_preserve_every_native_emitters_output() {
             Python,
             crucible_codegen_python,
             crucible_codegen::PythonOptions {
+                content_sha256: false,
                 metadata: Default::default(),
                 package_name: "weather".into(),
                 module_name: "weather".into(),

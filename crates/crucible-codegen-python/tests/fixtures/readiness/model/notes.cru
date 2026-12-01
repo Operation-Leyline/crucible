@@ -1,0 +1,47 @@
+service Notes {
+    version "1"
+    protocol json
+    operations [Update, Inspect, EmptyPost, EmptyPut, EmptyPatch, Upload]
+}
+
+idempotent operation Update {
+    http PATCH "/notes"
+    input {
+        clearable description?: string
+        other?: string
+    }
+    example "Clear description" { input { description: null } }
+}
+
+readonly operation Inspect {
+    http GET "/notes"
+    output {
+        @header("X-Detail")
+        detail?: string
+    }
+    errors [Problem]
+}
+
+operation EmptyPost { http POST "/empty" }
+idempotent operation EmptyPut { http PUT "/empty" }
+operation EmptyPatch { http PATCH "/empty" }
+
+operation Upload {
+    http POST "/upload"
+    input {
+        @payload
+        data: blob
+    }
+}
+
+error Problem {
+    status 409
+    message: string
+    nested?: Details
+    @header("X-Detail")
+    detail?: string
+}
+
+structure Details {
+    valid: boolean
+}

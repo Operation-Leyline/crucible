@@ -37,6 +37,7 @@ fn weather() -> crucible_ir::ir::Service {
 
 fn options() -> Options {
     Options {
+        content_sha256: false,
         metadata: Default::default(),
         package_name: "weather-client".into(),
         module_name: "weather_client".into(),
@@ -238,8 +239,9 @@ fn unit_only_service_has_valid_empty_exports() {
         .unwrap();
     assert!(!init.contents.contains("from .models import"));
     assert!(
-        init.contents
-            .contains("from .client import ApiClient, AsyncApiClient")
+        init.contents.contains(
+            "from .client import ApiClient as ApiClient, AsyncApiClient as AsyncApiClient"
+        )
     );
 }
 
@@ -537,4 +539,38 @@ fn error_documentation_is_opt_in_and_reserves_only_the_new_error_attribute() {
     let mut service = service;
     service.error_docs_base = None;
     emit(&service, &options()).expect("existing modeled doc_url is unchanged without errorDocs");
+}
+
+#[test]
+fn clearable_models_and_digest_client_match_goldens() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let service = crucible_lang::load_service(&root.join("fixtures/readiness/model")).unwrap();
+    let config = Options {
+        package_name: "notes-client".into(),
+        module_name: "notes_client".into(),
+        endpoint: None,
+        content_sha256: true,
+        ..options()
+    };
+    for file in emit(&service, &config).unwrap() {
+        if !file.path.ends_with("/models.py") && !file.path.ends_with("/client.py") {
+            continue;
+        }
+        let path = root.join("golden/readiness").join(&file.path);
+        if std::env::var_os("CRUCIBLE_BLESS").is_some() {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, &file.contents).unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(&path)
+                .unwrap_or_default()
+                .replace("\r\n", "\n"),
+            file.contents,
+            "{}",
+            file.path
+        );
+    }
+    let surface = crucible_codegen_python::surface(&service, &config);
+    let operation = &surface.operations["example.pythonreadiness#Update"];
+    assert!(operation.snippet.contains("description=None"));
 }

@@ -70,7 +70,9 @@ Models are exported directly from the package and are keyword-only dataclasses.
 Pass native values, such as `CreateCityInput(name="Oslo", location=None)`, and
 read them directly with `city.city.name`. Lists and maps are ordinary Python
 `list` and `dict` values; iterate `page.cities` or use dictionary lookups. `UNSET` omits a member; `None` writes
-explicit JSON null. Required input members are constructor arguments.
+explicit JSON null. For a clearable input member, omit the keyword to leave
+the stored value unchanged, pass `None` to clear it, or pass a value to replace it.
+Required input members are constructor arguments.
 Timestamps use timezone-aware `datetime`, blobs are `bytes` (base64 in JSON,
 raw as a payload), and integer values retain signed 64-bit precision. Unknown enum strings and union alternatives survive decoding
 and re-encoding. Modeled exceptions subclass `ServiceError`, carrying typed
@@ -143,6 +145,11 @@ transport; the caller retains ownership. The token provider runs on each
 attempt. `middleware=[...]` receives the HTTPX request before sending; async
 middleware may return an awaitable. Generated idempotency tokens remain
 stable through retries without changing the caller's input.
+
+Set `middleware = ["content-sha256"]` in the Python SDK's TOML configuration
+to send `x-amz-content-sha256` on every request with a body and every POST, PUT,
+or PATCH. Both clients hash the exact serialized bytes, including the empty
+body on bodyless writes, and preserve a digest header supplied by the caller.
 
 `max_attempts` includes the first attempt. `base_delay` and `max_delay` control
 full-jitter backoff; valid numeric and HTTP-date Retry-After values take

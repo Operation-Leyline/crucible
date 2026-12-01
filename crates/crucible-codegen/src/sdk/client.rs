@@ -176,6 +176,7 @@ impl Sdk {
             })),
             #[cfg(feature = "python")]
             Language::Python => Ok(Client::Python(crucible_codegen_python::Options {
+                content_sha256: options.middleware.iter().any(|m| m == "content-sha256"),
                 metadata: self.release_metadata(file, release_version)?,
                 package_name: required(&options.package),
                 module_name: required(&options.module_name),

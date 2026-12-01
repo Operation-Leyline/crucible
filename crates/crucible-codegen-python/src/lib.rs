@@ -40,6 +40,7 @@ pub struct Options {
     pub module_name: String,
     pub package_version: String,
     pub endpoint: Option<String>,
+    pub content_sha256: bool,
     /// Description, URLs, license, authors, README, AGENTS.md, keywords,
     /// `private` and the release channel: the generated README and
     /// AGENTS.md use the README, AGENTS.md, URLs, `private` and channel.
@@ -58,6 +59,7 @@ pub fn capabilities() -> Capabilities {
         Feature::BigInteger,
         Feature::BigDecimal,
         Feature::Sparse,
+        Feature::Clearable,
         Feature::NonBlobPayload,
         Feature::MediaTypeHeaders,
         Feature::ErrorPayload,
@@ -387,8 +389,13 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
                     docs.push_str("\n\nAttributes:\n");
                 }
                 for member in &s.members {
+                    let presence = if member.clearable {
+                        " Omit to leave unchanged, or pass None to clear."
+                    } else {
+                        ""
+                    };
                     docs.push_str(&format!(
-                        "    {}: {}\n",
+                        "    {}: {}{presence}\n",
                         field(&member.name),
                         member.docs.as_deref().unwrap_or("Modeled member.")
                     ));
@@ -490,7 +497,12 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
                 "Use with or close(). Share across threads only if all supplied callbacks are thread-safe."
             }
         );
-        client.push_str(&format!("class {name}({base}):\n    {}\n    def __init__(self, endpoint: str | None = None, **kwargs: Any) -> None:\n        super().__init__(endpoint=endpoint or {}, schema=m._SCHEMA, classes=m._CLASSES, **kwargs)\n    __init__.__doc__ = {base}.__init__.__doc__\n\n",literal(&links::text(service, &client_docs)),options.endpoint.as_ref().map_or("None".into(),|s|literal(s))));
+        let digest = if options.content_sha256 {
+            "    _content_sha256 = True\n\n"
+        } else {
+            ""
+        };
+        client.push_str(&format!("class {name}({base}):\n    {}\n{digest}    def __init__(self, endpoint: str | None = None, **kwargs: Any) -> None:\n        super().__init__(endpoint=endpoint or {}, schema=m._SCHEMA, classes=m._CLASSES, **kwargs)\n    __init__.__doc__ = {base}.__init__.__doc__\n\n",literal(&links::text(service, &client_docs)),options.endpoint.as_ref().map_or("None".into(),|s|literal(s))));
         for op in &service.operations {
             let input = op
                 .input
@@ -555,11 +567,15 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         literal(&options.package_version),
         literal(module)
     );
+    // Explicit re-exports keep top-level imports visible to strict type checkers.
     let exports = service
         .shapes
         .keys()
         .filter(|id| !id.is_prelude())
-        .map(|id| format!("    {},", service.name_of(id)))
+        .map(|id| {
+            let name = service.name_of(id);
+            format!("    {name} as {name},")
+        })
         .collect::<Vec<_>>()
         .join("\n");
     let model_import = if exports.is_empty() {
@@ -568,7 +584,7 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         format!("from .models import (\n{exports}\n)\n")
     };
     let stream_import = if streaming {
-        "from .stream import ResponseStream, AsyncResponseStream, StreamProtocolError\n"
+        "from .stream import ResponseStream as ResponseStream, AsyncResponseStream as AsyncResponseStream, StreamProtocolError as StreamProtocolError\n"
     } else {
         ""
     };
@@ -641,7 +657,7 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         file(
             format!("src/{module}/__init__.py"),
             format!(
-                "from .client import {client_name}, {async_client_name}\n{model_import}from .runtime import UNSET, ServiceError, {exception}, NetworkError, ResponseMetadata\nfrom .timestamp import Timestamp\n{stream_import}from .telemetry import TelemetryHook, OpenTelemetryHook, OperationStarted, AttemptStarted, AttemptFinished, OperationFinished\n"
+                "from .client import {client_name} as {client_name}, {async_client_name} as {async_client_name}\n{model_import}from .runtime import UNSET as UNSET, ServiceError as ServiceError, {exception} as {exception}, NetworkError as NetworkError, ResponseMetadata as ResponseMetadata\nfrom .timestamp import Timestamp as Timestamp\n{stream_import}from .telemetry import TelemetryHook as TelemetryHook, OpenTelemetryHook as OpenTelemetryHook, OperationStarted as OperationStarted, AttemptStarted as AttemptStarted, AttemptFinished as AttemptFinished, OperationFinished as OperationFinished\n"
             ),
         ),
     ]);

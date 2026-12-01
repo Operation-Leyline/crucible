@@ -34,6 +34,7 @@ pub fn clients() -> Vec<(&'static str, Client)> {
         (
             "python",
             Client::Python(crucible_codegen::PythonOptions {
+                content_sha256: false,
                 metadata: Default::default(),
                 package_name: "hostile".into(),
                 module_name: "hostile".into(),
