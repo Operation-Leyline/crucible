@@ -1,4 +1,4 @@
-use crucible_codegen_common::{PackageMetadata, guide};
+use crucible_codegen_common::guide;
 use crucible_ir::Diagnostics;
 use crucible_ir::ir::Service;
 
@@ -45,7 +45,7 @@ pub fn emit_client_package(
             "a Cargo SDK package cannot name an npm registry",
         );
     }
-    let dependency = runtime(&options.runtime, metadata)
+    let dependency = runtime(&options.runtime)
         .map_err(|message| diagnostics.push(&service.id, message))
         .ok();
     if !diagnostics.is_empty() {
@@ -193,8 +193,8 @@ fn package_metadata(metadata: &crucible_codegen_common::PackageMetadata) -> Stri
     if !metadata.keywords.is_empty() {
         key("keywords", list(&metadata.keywords));
     }
-    // A Git channel is never a registry (docs/sdk-packaging.md's table), and
-    // a private package is never published from its manifest either.
+    // A Cargo channel allowlists its registry. Git channels and private
+    // packages without a Cargo registry disable Cargo publishing.
     if let Some(crucible_codegen_common::Registry::Cargo(registry)) = &metadata.registry {
         key("publish", list(std::slice::from_ref(registry)));
     } else if metadata.private || metadata.registry == Some(crucible_codegen_common::Registry::Git)
@@ -204,18 +204,9 @@ fn package_metadata(metadata: &crucible_codegen_common::PackageMetadata) -> Stri
     keys
 }
 
-fn runtime(dependency: &RuntimeDependency, metadata: &PackageMetadata) -> Result<String, String> {
-    if matches!(
-        metadata.registry,
-        Some(crucible_codegen_common::Registry::Cargo(_))
-    ) && !matches!(dependency, RuntimeDependency::Path(_))
-    {
-        return Ok(format!(
-            "{{ version = {} }}",
-            literal(concat!("=", env!("CARGO_PKG_VERSION")))
-        ));
-    }
+fn runtime(dependency: &RuntimeDependency) -> Result<String, String> {
     match dependency {
+        RuntimeDependency::Registry => Ok(registry_runtime(env!("CARGO_PKG_VERSION"))),
         RuntimeDependency::Auto => auto_runtime(
             crate::source_revision(),
             crucible_revision::packaged(),
@@ -286,9 +277,13 @@ fn auto_runtime(revision: Option<&str>, packaged: bool, version: &str) -> Result
             literal(REPOSITORY),
             literal(revision)
         )),
-        None if packaged => Ok(format!("{{ version = {} }}", literal(&format!("={version}")))),
+        None if packaged => Ok(registry_runtime(version)),
         None => Err("this generator has no verified Crucible Git provenance; select an explicit runtime Git repository/revision or a local development runtime path".into()),
     }
+}
+
+fn registry_runtime(version: &str) -> String {
+    format!("{{ version = {} }}", literal(&format!("={version}")))
 }
 
 fn local_runtime_version(path: &std::path::Path) -> Result<String, String> {

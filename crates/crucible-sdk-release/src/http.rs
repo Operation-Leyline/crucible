@@ -635,4 +635,43 @@ mod tests {
             .unwrap_err();
         assert!(error.contains("HTTPS only"), "{error}");
     }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn revocation_uses_authenticated_https_delete_and_refuses_redirects() {
+        use std::io::{BufRead, BufReader};
+        use std::path::Path;
+        use std::process::{Command, Stdio};
+
+        let staging = tempfile::tempdir().unwrap();
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/test_cargo_sdk_release.py");
+        let mut child = Command::new("python3")
+            .arg(script)
+            .arg("--revocation-server")
+            .arg(staging.path())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start local HTTPS revocation server");
+        let mut ready = String::new();
+        let result = (|| {
+            BufReader::new(child.stdout.take().expect("server stdout"))
+                .read_line(&mut ready)
+                .map_err(|error| error.to_string())?;
+            let server: serde_json::Value =
+                serde_json::from_str(&ready).map_err(|error| error.to_string())?;
+            let port = server["port"].as_u64().ok_or("server omitted its port")?;
+            let cert = Path::new(server["cert"].as_str().ok_or("server omitted its cert")?);
+            let transport = UreqTransport::with_tls(super::tls_config(cert, "test certificate")?);
+            let origin = format!("https://127.0.0.1:{port}");
+            let revoked = transport.revoke(&url(&format!("{origin}/tokens")), "local-minted-token");
+            let redirect =
+                transport.revoke(&url(&format!("{origin}/redirect")), "local-minted-token");
+            Ok::<_, String>((revoked, redirect))
+        })();
+        let _ = child.kill();
+        child.wait().expect("reap local HTTPS server");
+        let (revoked, redirect) = result.unwrap();
+        assert_eq!(revoked, Ok(()));
+        assert_eq!(redirect, Err("token revocation returned HTTP 307".into()));
+    }
 }

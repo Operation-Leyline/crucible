@@ -388,7 +388,7 @@ pub(crate) fn guide(service: &Service, options: &ClientOptions) -> Guide {
             ))
         }
         (None, Some(crucible_codegen_common::Registry::Cargo(registry)))
-            if registry != "crates-io" =>
+            if !crucible_codegen_common::metadata::is_public_cargo_registry(registry) =>
         {
             Some(format!(
                 "{{ version = {}, registry = {} }}",

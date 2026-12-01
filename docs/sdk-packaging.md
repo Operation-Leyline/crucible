@@ -454,7 +454,8 @@ when a built archive holds something else: npm's holds `dist/`, not
 - text is LF: generators emit LF, and a copied README or license is
   normalized from CRLF when copied, before it is written or hashed;
 - symlinks, absolute paths, timestamps and environment data cannot appear:
-  the writer refuses symlinks. Git releases refuse a local `runtime_path`;
+  the writer refuses symlinks. A release refuses a local `runtime_path`
+  unless a Cargo registry channel replaces it with its registry dependency;
 - a change to any of these rules is a new label, never a silent change.
 
 The model snapshot is left out because a newer compiler may write the same
@@ -588,9 +589,9 @@ For crates.io, set `channel = { cargo = "crates-io" }`. The SDK must
 be external and public. The generated manifest allows publishing to that
 registry and pins `crucible-client-runtime-rust` to the exact compiler version
 on crates.io. Publish the matching runtime and `crucible-wire` before
-building the SDK release. For local development, `runtime_path` can select a
-checkout of the runtime for `sdk generate`. Release builds use the registry
-dependency. Consumer tests can use a Cargo patch in the consumer workspace
+building the SDK release. Development exports keep their configured or
+automatic runtime. Set `runtime_path` to use a local runtime checkout with
+`sdk generate`. Consumer tests can use a Cargo patch in the consumer workspace
 when testing a local runtime.
 
 For an alternative registry, set a name such as
@@ -601,10 +602,14 @@ Set `CARGO_HTTP_CAINFO` to a PEM CA bundle for a private CA. The
 planner includes yanked stable versions, since those versions remain
 reserved. An index 404 requires `--first-release rust`.
 
-The build records the tested `.crate` and its source tree archive.
-The publish job needs the same Cargo version. It repackages with the lockfile
-from the tested archive and compares the resulting index checksum with the
-recorded artifact. Supply `CARGO_REGISTRY_TOKEN` for crates.io or
+The build checks that the `.crate` includes the two provenance files and
+records its checksum alongside the source tree archive. Cargo packaging
+skips the built-in compilation check. The configured consumer tests can
+exercise the generated tree or the `.crate` through `{artifact}`.
+Use the same Cargo version in the publish job. Crucible repackages with the
+lockfile from the tested archive and checks its checksum before uploading.
+After uploading, Crucible confirms that the sparse index reports that
+checksum. Supply `CARGO_REGISTRY_TOKEN` for crates.io or
 `CARGO_REGISTRIES_COMPANY_TOKEN` for the example alternative registry.
 For crates.io [Trusted Publishing](https://crates.io/docs/trusted-publishing),
 configure the GitHub Actions publisher and grant the job `id-token: write`.
@@ -616,7 +621,8 @@ use npm 11.5.1 or later and Node.js 22.14.0 or later. Configure the public
 package's publisher on npm and grant the GitHub Actions job
 `id-token: write`. With both GitHub OIDC variables available and no
 registry token in `.npmrc`, Crucible adds `--provenance` to
-`npm publish`. Use a registry-scoped token for other npm registries.
+`npm publish`. Use a registry-scoped token for other npm registries or to repair an npm dist-tag
+on a resumed release.
 
 For PyPI, set `channel = { pypi = "https://upload.pypi.org/legacy/" }`.
 For TestPyPI, use `https://test.pypi.org/legacy/`. Crucible reads the

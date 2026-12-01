@@ -289,7 +289,9 @@ impl Channel {
             // registry's host passes as private.
             Self::Npm { url, .. } => crucible_codegen_common::metadata::is_public_npm_registry(url),
             Self::Git { .. } => false,
-            Self::Cargo { registry } => registry == "crates-io",
+            Self::Cargo { registry } => {
+                crucible_codegen_common::metadata::is_public_cargo_registry(registry)
+            }
             Self::Pypi { url } => crucible_codegen_common::metadata::is_public_pypi_registry(url),
         }
     }

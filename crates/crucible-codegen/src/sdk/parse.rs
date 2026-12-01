@@ -958,20 +958,10 @@ fn channel(
                 "a Cargo channel publishes Rust SDKs",
             );
         }
-        if registry.is_empty()
-            || !registry
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-            || !registry
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_alphanumeric)
-            || (registry.eq_ignore_ascii_case("crates-io") && registry != "crates-io")
+        if let Some(problem) =
+            crucible_codegen_common::metadata::cargo_registry_name_problem(&registry)
         {
-            context.error(
-                &format!("{at}.cargo"),
-                "use a Cargo registry name such as crates-io",
-            );
+            context.error(&format!("{at}.cargo"), problem);
             return None;
         }
         return Some(Channel::Cargo { registry });

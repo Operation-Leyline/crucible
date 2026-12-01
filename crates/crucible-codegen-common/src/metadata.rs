@@ -94,10 +94,28 @@ impl Registry {
         match self {
             Self::Npm { url, .. } => is_public_npm_registry(url),
             Self::Git => false,
-            Self::Cargo(name) => name == "crates-io",
+            Self::Cargo(name) => is_public_cargo_registry(name),
             Self::Pypi(url) => is_public_pypi_registry(url),
         }
     }
+}
+
+/// Whether a Cargo registry name denotes the public registry.
+pub fn is_public_cargo_registry(name: &str) -> bool {
+    name == "crates-io"
+}
+
+/// An alternative registry uses a Cargo identifier and cannot alias crates.io.
+pub fn cargo_registry_name_problem(name: &str) -> Option<&'static str> {
+    let valid = name
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphanumeric)
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        && (!name.eq_ignore_ascii_case("crates-io") || is_public_cargo_registry(name));
+    (!valid).then_some("use a Cargo registry name such as crates-io")
 }
 
 impl PackageMetadata {
@@ -151,6 +169,11 @@ impl PackageMetadata {
             && let Some(problem) = url_problem(url).or_else(|| pypi_url_problem(url))
         {
             problems.push(format!("the PyPI registry {problem}"));
+        }
+        if let Some(Registry::Cargo(name)) = &self.registry
+            && let Some(problem) = cargo_registry_name_problem(name)
+        {
+            problems.push(problem.into());
         }
         if self.private && self.registry.as_ref().is_some_and(Registry::is_public) {
             problems.push("a private package never names a public registry".into());

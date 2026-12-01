@@ -987,7 +987,8 @@ fn package(
         }
         (Some(ChannelConfig::Cargo(config)), _) => {
             let tree = dir.join("package.tar");
-            write_tree_archive(&package, &tree).map_err(|error| error.to_string())?;
+            write_tree_archive(&package, &tree)
+                .map_err(|error| format!("cannot archive {}: {error}", shown(&package)))?;
             let artifact = cargo_pack(
                 config,
                 plan.version.as_deref().expect("built version"),
@@ -995,8 +996,10 @@ fn package(
                 &dir,
                 &mut plan.tools,
             )?;
-            plan.source_tree =
-                Some(ArtifactRecord::of(out, &tree).map_err(|error| error.to_string())?);
+            plan.source_tree = Some(
+                ArtifactRecord::of(out, &tree)
+                    .map_err(|error| format!("cannot hash {}: {error}", shown(&tree)))?,
+            );
             artifact
         }
         // A git channel publishes the package tree itself.

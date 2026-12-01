@@ -54,12 +54,16 @@ pub struct Lookup {
 pub(crate) fn trusted_publishing(registry: &Url, lookup: &Lookup, env: Env<'_>) -> bool {
     lookup.publish_problem.is_some()
         && registry.as_str() == "https://registry.npmjs.org/"
-        && [
-            "ACTIONS_ID_TOKEN_REQUEST_URL",
-            "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
-        ]
-        .iter()
-        .all(|name| env(name).is_some_and(|value| !value.trim().is_empty()))
+        && env("ACTIONS_ID_TOKEN_REQUEST_URL")
+            .and_then(|value| Url::parse(&value).ok())
+            .is_some_and(|url| {
+                url.scheme() == "https"
+                    && url.host().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.fragment().is_none()
+            })
+        && env("ACTIONS_ID_TOKEN_REQUEST_TOKEN").is_some_and(|value| !value.trim().is_empty())
 }
 
 /// The credential for `registry` from the merged `.npmrc` layers.

@@ -62,6 +62,19 @@ class Index(http.server.BaseHTTPRequestHandler):
         else:
             self.reply(404)
 
+    def do_DELETE(self):
+        if self.headers.get("Authorization") != "Bearer local-minted-token":
+            self.reply(401)
+        elif self.path == "/tokens":
+            self.reply(204)
+        elif self.path == "/redirect":
+            self.send_response(307)
+            self.send_header("Location", "/tokens")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        else:
+            self.reply(404)
+
     def do_PUT(self):
         if self.path != "/api/v1/crates/new" or self.headers.get("Authorization") != TOKEN:
             self.reply(403)
@@ -91,8 +104,8 @@ def exercise(cli, root, server, cert):
         encoding="utf-8",
     )
     env = dict(os.environ, CARGO_HOME=str(cargo_home), CARGO_HTTP_CAINFO=str(cert),
-               CARGO_REGISTRIES_FIXTURE_INDEX=f"sparse+{origin}/sdk/",
-               CARGO_REGISTRIES_FIXTURE_TOKEN=TOKEN, NO_PROXY="127.0.0.1")
+               CARGO_REGISTRIES_TEAM_SDK_INDEX=f"sparse+{origin}/sdk/",
+               CARGO_REGISTRIES_TEAM_SDK_TOKEN=TOKEN, NO_PROXY="127.0.0.1")
     sdk_file = repo / "crucible-sdk.toml"
     declaration = f"""
 schema_version = 1
@@ -104,13 +117,14 @@ out = "generated"
 license = "Apache-2.0"
 repository = "https://example.com/weather"
 provenance = "minimal"
-channel = {{ cargo = "fixture" }}
+channel = {{ cargo = "team-sdk" }}
 """
     sdk_file.write_text(declaration, encoding="utf-8")
 
     def git(*args):
         subprocess.run(["git", "-c", "user.name=SDK Test", "-c", "user.email=test@example.com",
-                        *args], cwd=repo, check=True, capture_output=True)
+                        *args], cwd=repo, check=True, capture_output=True,
+                       env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull})
 
     def run(*args, success=True):
         result = subprocess.run([cli, "sdk", *map(str, args)], cwd=repo, env=env,
@@ -148,21 +162,35 @@ channel = {{ cargo = "fixture" }}
     bumped = root / "bumped"
     run("build", "--out", bumped)
     server.corrupt_checksum = True
-    assert "checksum" in run("publish", bumped, "--execute", success=False)
+    failed_publish = run("publish", bumped, "--execute", success=False)
+    assert "checksum" in failed_publish.lower(), failed_publish
+
+
+def tls_fixture(root):
+    cert, key = root / "cert.pem", root / "key.pem"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+         "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+         "-addext", "basicConstraints=critical,CA:FALSE", "-keyout", key, "-out", cert],
+        check=True, capture_output=True,
+    )
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(cert, key)
+    return tls, cert
+
+
+def serve_revocation(root):
+    tls, cert = tls_fixture(root)
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Index) as server:
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        print(json.dumps({"port": server.server_port, "cert": str(cert)}), flush=True)
+        server.serve_forever()
 
 
 def main(cli, runtime):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        cert, key = root / "cert.pem", root / "key.pem"
-        subprocess.run(
-            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-             "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
-             "-addext", "basicConstraints=critical,CA:FALSE", "-keyout", key, "-out", cert],
-            check=True, capture_output=True,
-        )
-        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        tls.load_cert_chain(cert, key)
+        tls, cert = tls_fixture(root)
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Index) as server:
             server.socket = tls.wrap_socket(server.socket, server_side=True)
             server.crates = {}
@@ -178,4 +206,7 @@ def main(cli, runtime):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve(), sys.argv[2])
+    if sys.argv[1] == "--revocation-server":
+        serve_revocation(Path(sys.argv[2]))
+    else:
+        main(Path(sys.argv[1]).resolve(), sys.argv[2])

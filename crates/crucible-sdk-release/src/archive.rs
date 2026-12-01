@@ -229,7 +229,7 @@ pub(crate) fn read_tarball_matching_root(
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut archive = tar::Archive::new(GzDecoder::new(tgz));
     let mut found = BTreeMap::new();
-    let mut top = expected_root.map(str::to_owned);
+    let mut top: Option<String> = None;
     for entry in archive
         .entries()
         .map_err(|error| format!("not a tarball: {error}"))?
@@ -247,6 +247,13 @@ pub(crate) fn read_tarball_matching_root(
         let Some((root, rest)) = path.split_once('/') else {
             continue;
         };
+        if let Some(expected) = expected_root
+            && root != expected
+        {
+            return Err(format!(
+                "the tarball top directory is {root}, expected {expected}"
+            ));
+        }
         if top.get_or_insert_with(|| root.to_owned()) != root {
             return Err(format!(
                 "the tarball has more than one top directory ({} and {root})",

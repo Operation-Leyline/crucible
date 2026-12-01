@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crucible_codegen_common::metadata::{cargo_registry_name_problem, is_public_cargo_registry};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -16,7 +17,6 @@ use crate::provenance::{MODEL_FILE, PROVENANCE_FILE, Provenance};
 use crate::release::{LastRelease, ReleaseRef};
 
 const MAX_DOWNLOAD: u64 = 64 << 20;
-const CRATES_IO: &str = "crates-io";
 const CRATES_IO_INDEX: &str = "https://index.crates.io/";
 const OIDC_ENDPOINT: &str = "https://crates.io/api/v1/trusted_publishing/tokens";
 
@@ -31,13 +31,13 @@ pub struct CargoChannelConfig {
 
 impl CargoChannelConfig {
     pub fn is_public(&self) -> bool {
-        self.registry == CRATES_IO
+        is_public_cargo_registry(&self.registry)
     }
 
     pub fn index_variable(&self) -> String {
         format!(
             "CARGO_REGISTRIES_{}_INDEX",
-            self.registry.to_ascii_uppercase()
+            self.registry.to_ascii_uppercase().replace('-', "_")
         )
     }
 
@@ -47,7 +47,7 @@ impl CargoChannelConfig {
         } else {
             format!(
                 "CARGO_REGISTRIES_{}_TOKEN",
-                self.registry.to_ascii_uppercase()
+                self.registry.to_ascii_uppercase().replace('-', "_")
             )
         }
     }
@@ -82,6 +82,11 @@ fn https(text: &str) -> Option<Url> {
             && url.password().is_none()
             && url.fragment().is_none()
     })
+}
+
+fn crates_io_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.');
+    host == "crates.io" || host.ends_with(".crates.io")
 }
 
 fn name_valid(name: &str) -> bool {
@@ -135,11 +140,11 @@ impl CargoChannel {
             channel: "Cargo registry".into(),
             reason: reason.into(),
         };
-        if !name_valid(&config.registry)
-            || !name_valid(&config.package)
-            || (config.registry.eq_ignore_ascii_case(CRATES_IO) && !config.is_public())
-        {
-            return Err(invalid("invalid registry or crate name"));
+        if let Some(problem) = cargo_registry_name_problem(&config.registry) {
+            return Err(invalid(problem));
+        }
+        if !name_valid(&config.package) {
+            return Err(invalid("invalid crate name"));
         }
         let index = match (config.is_public(), config.index.as_deref()) {
             (true, None) => CRATES_IO_INDEX,
@@ -153,7 +158,7 @@ impl CargoChannel {
         let index = https(&format!("{}/", index.trim_end_matches('/')))
             .filter(|url| url.query().is_none())
             .ok_or_else(|| invalid("the sparse index must be a credential-free HTTPS URL"))?;
-        if !config.is_public() && index.host_str() == Some("index.crates.io") {
+        if !config.is_public() && index.host_str().is_some_and(crates_io_host) {
             return Err(invalid(
                 "use the crates-io registry name for the public index",
             ));
@@ -265,6 +270,9 @@ impl CargoChannel {
 
     fn command(&self, action: &str) -> CommandLine {
         CommandLine::new("cargo")
+            // Cargo can discover an underscore alias from the environment for a
+            // hyphenated name. The command already pins the selected index.
+            .env_remove(self.config.index_variable())
             .env_remove("ACTIONS_ID_TOKEN_REQUEST_URL")
             .env_remove("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
             .args([
@@ -295,34 +303,15 @@ impl CargoChannel {
         dest: &Path,
     ) -> Result<String, ChannelError> {
         let dir = self.stage(tree)?;
+        let source = dir.path().join("source");
         let version_output = self
             .runner
-            .run(&CommandLine::new("cargo").arg("--version").cwd(dir.path()))
+            .run(&CommandLine::new("cargo").arg("--version").cwd(&source))
             .map_err(|error| self.artifact_error(tree, error.to_string()))?;
         if !version_output.success {
             return Err(self.artifact_error(tree, "cargo --version failed"));
         }
-        let target = dir.path().join("target");
-        let command = self
-            .command("package")
-            .cwd(dir.path())
-            .arg("--target-dir")
-            .arg(target.to_string_lossy());
-        let output = self
-            .runner
-            .run(&command)
-            .map_err(|error| self.artifact_error(tree, error.to_string()))?;
-        if !output.success {
-            let reason = output.stderr_text();
-            let reason = self.token.as_ref().map_or_else(
-                || reason.clone(),
-                |token| reason.replace(token, "<redacted>"),
-            );
-            return Err(self.artifact_error(tree, format!("cargo package failed: {reason}")));
-        }
-        let filename = format!("{}-{version}.crate", self.config.package);
-        let bytes = fs::read(target.join("package").join(filename))
-            .map_err(|error| self.artifact_error(dest, error.to_string()))?;
+        let bytes = self.package_bytes(&source, tree, version, false)?;
         verify_crate(&bytes, &self.config.package, version)
             .map_err(|reason| self.artifact_error(dest, reason))?;
         fs::write(dest, bytes).map_err(|error| self.artifact_error(dest, error.to_string()))?;
@@ -334,9 +323,43 @@ impl CargoChannel {
     fn stage(&self, tree: &Path) -> Result<tempfile::TempDir, ChannelError> {
         let dir =
             tempfile::tempdir().map_err(|error| self.artifact_error(tree, error.to_string()))?;
-        extract_tree_archive(tree, dir.path())
+        extract_tree_archive(tree, &dir.path().join("source"))
             .map_err(|error| self.artifact_error(tree, error.to_string()))?;
         Ok(dir)
+    }
+
+    fn package_command(&self, locked: bool) -> CommandLine {
+        let command = self.command("package").args(["--target-dir", "../target"]);
+        if locked {
+            command.arg("--locked")
+        } else {
+            command
+        }
+    }
+
+    fn package_bytes(
+        &self,
+        source: &Path,
+        tree: &Path,
+        version: &str,
+        locked: bool,
+    ) -> Result<Vec<u8>, ChannelError> {
+        let command = self.package_command(locked).cwd(source);
+        let output = self
+            .runner
+            .run(&command)
+            .map_err(|error| self.artifact_error(tree, error.to_string()))?;
+        if !output.success {
+            let stderr = output.stderr_text();
+            let reason = match &self.token {
+                Some(token) => stderr.replace(token, "<redacted>"),
+                None => stderr,
+            };
+            return Err(self.artifact_error(tree, format!("cargo package failed: {reason}")));
+        }
+        let filename = format!("{}-{version}.crate", self.config.package);
+        fs::read(source.join("../target/package").join(filename))
+            .map_err(|error| self.artifact_error(tree, error.to_string()))
     }
 
     fn trusted_token(
@@ -397,7 +420,14 @@ impl CargoChannel {
             detail.clear();
         }
         if detail.is_empty() {
-            return Err(self.publish_error("cargo publish failed"));
+            let status = output.code.map_or_else(
+                || "without an exit code".into(),
+                |code| format!("with exit code {code}"),
+            );
+            return Err(self.publish_error(format!(
+                "cargo publish failed {status}; check the registry configuration and {}",
+                self.config.token_variable()
+            )));
         }
         Err(self.publish_error(format!("cargo publish failed: {detail}")))
     }
@@ -543,6 +573,7 @@ impl Channel for CargoChannel {
                 "extract {} into a temporary directory and copy Cargo.lock from the tested crate",
                 tree.display()
             ),
+            self.package_command(true).to_string(),
             self.command("publish").arg("--locked").to_string(),
         ])
     }
@@ -553,10 +584,7 @@ impl Channel for CargoChannel {
                 .api
                 .as_deref()
                 .and_then(https)
-                .filter(|api| {
-                    api.host_str()
-                        .is_some_and(|host| host.trim_end_matches('.') != "crates.io")
-                })
+                .filter(|api| api.host_str().is_some_and(|host| !crates_io_host(host)))
                 .ok_or_else(|| {
                     self.publish_error(
                         "the index must advertise an alternative HTTPS publishing API",
@@ -565,21 +593,24 @@ impl Channel for CargoChannel {
         }
         let tree = cargo_tree_path(request.artifact);
         let dir = self.stage(&tree)?;
+        let source = dir.path().join("source");
         let bytes = fs::read(request.artifact)
             .map_err(|error| self.artifact_error(request.artifact, error.to_string()))?;
-        let mut files = crate_files(
-            &bytes,
-            &self.config.package,
-            &request.version.to_string(),
-            &["Cargo.lock"],
-        )
-        .map_err(|reason| self.artifact_error(request.artifact, reason))?;
+        let version = request.version.to_string();
+        let mut files = crate_files(&bytes, &self.config.package, &version, &["Cargo.lock"])
+            .map_err(|reason| self.artifact_error(request.artifact, reason))?;
         let lock = files
             .remove("Cargo.lock")
             .ok_or_else(|| self.artifact_error(request.artifact, "crate is missing Cargo.lock"))?;
-        fs::write(dir.path().join("Cargo.lock"), lock)
+        fs::write(source.join("Cargo.lock"), lock)
             .map_err(|error| self.artifact_error(&tree, error.to_string()))?;
-        self.upload(dir.path(), |name| std::env::var(name).ok())?;
+        let candidate = self.package_bytes(&source, &tree, &version, true)?;
+        if sha256_bytes(&candidate) != sha256_bytes(&bytes) {
+            return Err(self.publish_error(
+                "the repackaged crate does not match the tested checksum; use the same Cargo version as the build job",
+            ));
+        }
+        self.upload(&source, |name| std::env::var(name).ok())?;
         for attempt in 0..12 {
             if attempt > 0 {
                 std::thread::sleep(Duration::from_secs(5));
@@ -676,6 +707,19 @@ mod tests {
     impl CommandRunner for Runner {
         fn run(&self, command: &CommandLine) -> io::Result<CommandOutput> {
             assert_eq!(command.program, "cargo");
+            if command.args[0] == "package" {
+                assert!(command.args.iter().any(|value| value == "--locked"));
+                let package = command.cwd.as_ref().unwrap().join("../target/package");
+                std::fs::create_dir_all(&package)?;
+                std::fs::write(
+                    package.join("weather-1.2.0.crate"),
+                    archive("weather-1.2.0"),
+                )?;
+                return Ok(CommandOutput {
+                    success: true,
+                    ..Default::default()
+                });
+            }
             assert_eq!(
                 &command.args[..5],
                 [
@@ -799,7 +843,11 @@ mod tests {
         let provenance = last.provenance.as_ref().unwrap();
         assert_eq!(provenance.generator_changes, Some(31));
         assert_eq!(provenance.source, None);
-        assert!(verify_crate(&bytes, "other", "1.2.0").is_err());
+        let error = verify_crate(&bytes, "other", "1.2.0").unwrap_err();
+        assert!(
+            error.contains("top directory is weather-1.2.0, expected other-1.2.0"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -828,7 +876,7 @@ mod tests {
                 response(ENTRY, Some("explicit"), 200, entry("1.2.0", remote, false)),
             ]);
             assert!(
-                channel.describe_publish(&request).unwrap()[1]
+                channel.describe_publish(&request).unwrap()[2]
                     .contains("cargo publish --no-verify")
             );
             assert_eq!(channel.publish(&request).is_ok(), good);
@@ -837,6 +885,85 @@ mod tests {
                 good
             );
         }
+    }
+
+    #[test]
+    fn alternative_registry_requires_a_private_https_index_and_publish_api() {
+        let version = "1.2.0".parse().unwrap();
+        let request = PublishRequest {
+            sdk: "rust",
+            version: &version,
+            artifact: std::path::Path::new("not-staged.crate"),
+            source_commit: None,
+            package: Some("weather"),
+        };
+        for api in [
+            None,
+            Some("http://registry.example"),
+            Some("https://crates.io"),
+            Some("https://www.crates.io."),
+        ] {
+            let config = serde_json::json!({"dl": "https://registry.example/download", "api": api})
+                .to_string();
+            let error = channel(vec![response(CONFIG, Some("explicit"), 200, config)])
+                .publish(&request)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("alternative HTTPS publishing API"),
+                "{error}"
+            );
+        }
+        for index in [
+            None,
+            Some("http://registry.example"),
+            Some("https://index.crates.io."),
+        ] {
+            let config = CargoChannelConfig {
+                index: index.map(str::to_owned),
+                ..config()
+            };
+            assert!(
+                CargoChannel::with_transport(
+                    &config,
+                    Box::new(Http {
+                        responses: RefCell::default(),
+                        revoked: RefCell::default()
+                    }),
+                    Box::new(Runner),
+                    None,
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn bytes_that_cannot_be_repackaged_fail_before_the_upload() {
+        let root = tempfile::tempdir().unwrap();
+        let input = root.path().join("input");
+        std::fs::create_dir(&input).unwrap();
+        std::fs::write(input.join("Cargo.toml"), "").unwrap();
+        write_tree_archive(&input, &root.path().join("package.tar")).unwrap();
+        let mut bytes = archive("weather-1.2.0");
+        bytes[4] = 42; // Change gzip's modification time without changing the tar.
+        let artifact = root.path().join("weather-1.2.0.crate");
+        std::fs::write(&artifact, bytes).unwrap();
+        let version = "1.2.0".parse().unwrap();
+        let error = channel(vec![response(CONFIG, Some("explicit"), 200, INDEX_CONFIG)])
+            .publish(&PublishRequest {
+                sdk: "rust",
+                version: &version,
+                artifact: &artifact,
+                source_commit: None,
+                package: Some("weather"),
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("repackaged crate does not match the tested checksum"),
+            "{error}"
+        );
     }
 
     #[test]

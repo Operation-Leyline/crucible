@@ -167,6 +167,15 @@ impl<T: CommandRunner + ?Sized> CommandRunner for std::rc::Rc<T> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn command_debug_omits_secret_environment_values() {
+        let command =
+            super::CommandLine::new("cargo").env("CARGO_REGISTRY_TOKEN", "fixture-secret");
+        let debug = format!("{command:?}");
+        assert!(debug.contains("CARGO_REGISTRY_TOKEN"));
+        assert!(!debug.contains("fixture-secret"));
+    }
+
     use super::CommandLine;
 
     #[test]

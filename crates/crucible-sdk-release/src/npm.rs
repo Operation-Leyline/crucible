@@ -224,9 +224,9 @@ impl NpmChannel {
         self
     }
 
-    /// Fails before an upload that npm would refuse late: no credential at
-    /// the exact registry key, or an npm before 9, which let
-    /// `publishConfig` override the registry pinned on the command line.
+    /// Token publishing needs npm 9 to pin the command's registry.
+    /// GitHub Actions Trusted Publishing needs npm 11.5.1 and can exchange
+    /// a workflow identity when the registry has no usable token.
     fn ready_to_publish(&self) -> Result<(), ChannelError> {
         let failed = |reason: String| ChannelError::Publish {
             channel: self.describe(),
@@ -511,7 +511,18 @@ impl NpmChannel {
         command.arg("--dry-run=false")
     }
 
-    fn publish_command(&self, artifact: &Path, tag: &str) -> CommandLine {
+    fn publish_command(&self, artifact: &Path, tag: &str) -> Result<CommandLine, ChannelError> {
+        let absolute;
+        let artifact = if self.trusted_publishing {
+            absolute = std::path::absolute(artifact).map_err(|error| ChannelError::Artifact {
+                channel: self.describe(),
+                path: artifact.to_owned(),
+                reason: error.to_string(),
+            })?;
+            &absolute
+        } else {
+            artifact
+        };
         let mut command = self.npm_command([
             "publish".to_owned(),
             artifact.to_string_lossy().into_owned(),
@@ -520,12 +531,18 @@ impl NpmChannel {
             tag.to_owned(),
         ]);
         if self.trusted_publishing {
-            command = command.arg("--provenance");
+            command = command.args([
+                "--provenance",
+                "--userconfig",
+                "./user.npmrc",
+                "--globalconfig",
+                "./global.npmrc",
+            ]);
         }
         if let Some(access) = self.config.access {
             command = command.args(["--access", access.as_str()]);
         }
-        command
+        Ok(command)
     }
 
     /// Waits until the registry shows what an `npm` command claimed to do.
@@ -710,7 +727,11 @@ impl Channel for NpmChannel {
         self.ready_to_publish()?;
         let packument = self.packument()?;
         let tag = self.publish_tag(packument.as_ref(), request.version);
-        let mut lines = vec![self.publish_command(request.artifact, &tag).to_string()];
+        let mut lines = Vec::new();
+        if self.trusted_publishing {
+            lines.push("run npm in an empty temporary directory for Trusted Publishing".into());
+        }
+        lines.push(self.publish_command(request.artifact, &tag)?.to_string());
         if tag != self.config.dist_tag {
             lines.push(format!(
                 "(dist-tag {} already points past {}, so it stays)",
@@ -725,7 +746,28 @@ impl Channel for NpmChannel {
         self.ready_to_publish()?;
         let packument = self.packument()?;
         let tag = self.publish_tag(packument.as_ref(), request.version);
-        self.run(&self.publish_command(request.artifact, &tag))?;
+        let mut command = self.publish_command(request.artifact, &tag)?;
+        // npm can preserve an unresolved setup-node token from the project
+        // config over the OIDC token in its user config. Restrict this one
+        // command to an empty project and empty configuration for the other layers.
+        let temporary = self
+            .trusted_publishing
+            .then(tempfile::tempdir)
+            .transpose()
+            .map_err(|error| ChannelError::Publish {
+                channel: self.describe(),
+                reason: error.to_string(),
+            })?;
+        if let Some(directory) = &temporary {
+            fs::write(directory.path().join("package.json"), "{}\n").map_err(|error| {
+                ChannelError::Publish {
+                    channel: self.describe(),
+                    reason: error.to_string(),
+                }
+            })?;
+            command = command.cwd(directory.path());
+        }
+        self.run(&command)?;
         let bytes = fs::read(request.artifact).map_err(|error| ChannelError::Artifact {
             channel: self.describe(),
             path: request.artifact.to_owned(),
@@ -750,7 +792,6 @@ impl Channel for NpmChannel {
     }
 
     fn settle(&self, version: &Version) -> Result<Vec<String>, ChannelError> {
-        self.ready_to_publish()?;
         let packument = self
             .packument()?
             .ok_or_else(|| self.unreadable("the package disappeared"))?;
@@ -758,6 +799,13 @@ impl Channel for NpmChannel {
         match packument.tag(tag) {
             Some(current) if current >= *version => Ok(Vec::new()),
             _ => {
+                if let Some(problem) = &self.publish_problem {
+                    return Err(ChannelError::Publish {
+                        channel: self.describe(),
+                        reason: format!("repairing a dist-tag needs a registry token: {problem}"),
+                    });
+                }
+                self.ready_to_publish()?;
                 let command = self.npm_command([
                     "dist-tag".to_owned(),
                     "add".into(),
@@ -878,22 +926,29 @@ mod tests {
             }
         }
 
-        for (url, oidc, token, ready, provenance) in [
-            ("https://registry.npmjs.org/", true, false, true, true),
-            ("https://registry.npmjs.org/", false, false, false, false),
-            ("https://npm.pkg.github.com/", true, false, false, false),
-            ("https://registry.npmjs.org/", true, true, true, false),
+        for (url, oidc, configured, ready, provenance) in [
+            ("https://registry.npmjs.org/", true, "", true, true),
+            (
+                "https://registry.npmjs.org/",
+                true,
+                "${NODE_AUTH_TOKEN}",
+                true,
+                true,
+            ),
+            ("https://registry.npmjs.org/", false, "", false, false),
+            ("https://npm.pkg.github.com/", true, "", false, false),
+            ("https://registry.npmjs.org/", true, "explicit", true, false),
         ] {
             let registry = registry_url(url).unwrap();
-            let env = |name: &str| {
-                (name == "ACTIONS_ID_TOKEN_REQUEST_URL"
-                    || (oidc && name == "ACTIONS_ID_TOKEN_REQUEST_TOKEN"))
-                    .then(|| "fixture".to_owned())
+            let env = |name: &str| match name {
+                "ACTIONS_ID_TOKEN_REQUEST_URL" => Some("https://actions.example/oidc".into()),
+                "ACTIONS_ID_TOKEN_REQUEST_TOKEN" if oidc => Some("fixture".into()),
+                _ => None,
             };
-            let config = if token {
-                format!("{}:_authToken=explicit", npmrc::registry_key(&registry))
-            } else {
+            let config = if configured.is_empty() {
                 String::new()
+            } else {
+                format!("{}:_authToken={configured}", npmrc::registry_key(&registry))
             };
             let lookup = npmrc::parse(&registry, &config, &env);
             let trusted_publishing = npmrc::trusted_publishing(&registry, &lookup, &env);
@@ -907,15 +962,16 @@ mod tests {
             channel.publish_problem = lookup.publish_problem;
             channel.trusted_publishing = trusted_publishing;
             assert_eq!(channel.ready_to_publish().is_ok(), ready, "{url}");
-            assert_eq!(
-                channel
-                    .publish_command(Path::new("sdk.tgz"), "latest")
-                    .args
-                    .iter()
-                    .any(|arg| arg == "--provenance"),
-                provenance,
-                "{url}"
-            );
+            let command = channel
+                .publish_command(Path::new("sdk.tgz"), "latest")
+                .unwrap();
+            for flag in ["--provenance", "--userconfig", "--globalconfig"] {
+                assert_eq!(
+                    command.args.iter().any(|arg| arg == flag),
+                    provenance,
+                    "{url}: {flag}"
+                );
+            }
         }
     }
 

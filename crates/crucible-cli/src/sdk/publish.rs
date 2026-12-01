@@ -69,26 +69,26 @@ fn records(release: &Path) -> Result<(PlanRecord, ReleaseRecord), String> {
 pub(crate) fn verify(release: &Path) -> Result<(), String> {
     let (plan, record) = records(release)?;
     let label = |name: &String| label(name, plan.sdks.get(name));
-    let problems: Vec<String> = record
-        .sdks
-        .iter()
-        .flat_map(|(name, built)| {
-            built.artifacts().filter_map(move |artifact| {
-                artifact
-                    .verify(release)
-                    .err()
-                    .map(|error| format!("{}: {error}", label(name)))
-            })
-        })
-        .collect();
+    let mut problems = Vec::new();
+    for (name, built) in &record.sdks {
+        let before = problems.len();
+        problems.extend(built.artifacts().filter_map(|artifact| {
+            artifact
+                .verify(release)
+                .err()
+                .map(|error| format!("{}: {error}", label(name)))
+        }));
+        if problems.len() == before
+            && let Some(ChannelConfig::Cargo(config)) = &plan.sdks[name].channel
+            && let Err(error) = verify_cargo_artifacts(built, release, &config.package)
+        {
+            problems.push(format!("{}: {error}", label(name)));
+        }
+    }
     if !problems.is_empty() {
         return Err(problems.join("\n"));
     }
     for (name, built) in &record.sdks {
-        if let Some(ChannelConfig::Cargo(config)) = &plan.sdks[name].channel {
-            verify_cargo_artifacts(built, release, &config.package)
-                .map_err(|error| format!("{}: {error}", label(name)))?;
-        }
         for artifact in built.artifacts() {
             println!(
                 "{} {}: {} ({} bytes, sha256 {})",
