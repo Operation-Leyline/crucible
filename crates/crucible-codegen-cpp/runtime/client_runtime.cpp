@@ -3,7 +3,6 @@
 #include <array>
 #include <charconv>
 #include <random>
-#include <set>
 
 namespace crucible_generated::runtime {
 namespace {
@@ -168,11 +167,19 @@ bool ClientRuntime::authenticate(const Json& operation, HttpRequest& request, co
     request.headers.insert_or_assign("authorization", "Bearer " + *token);
     return true;
 }
-Json ClientRuntime::apply_headers(const std::string& target, const Json& bindings, const HttpResponse& response, const Json& body) const {
-    auto object = body.object();
+Json ClientRuntime::apply_headers(const std::string& target, const Json& bindings, const HttpResponse& response, Json body) const {
+    auto& object = body.mutable_object();
     const auto& members = schema_->shape(target).at("members");
-    for (const auto& binding : bindings.at("headers").array()) { const auto& pair = binding.array(); const auto found = response.headers.find(lower(pair[1].string())); if (found != response.headers.end()) object.insert_or_assign(pair[0].string(), media(header(*schema_, members.at(pair[0].string()), found->second, binding_format(bindings, pair[0].string())), bindings, pair[0].string(), false)); }
-    return Json(std::move(object));
+    for (const auto& binding : bindings.at("headers").array()) {
+        const auto& pair = binding.array();
+        const auto& member = pair[0].string();
+        const auto found = response.headers.find(lower(pair[1].string()));
+        if (found == response.headers.end()) object.erase(member);
+        else object.insert_or_assign(member, media(header(*schema_, members.at(member), found->second, binding_format(bindings, member)), bindings, member, false));
+    }
+    const auto* payload = bindings.find("payload");
+    if (payload && !payload->is_null()) return body;
+    return document(*schema_, target, body, false);
 }
 Json ClientRuntime::success(const Json& operation, const HttpResponse& response) const {
     const auto& bindings = operation.at("response");
@@ -180,10 +187,11 @@ Json ClientRuntime::success(const Json& operation, const HttpResponse& response)
     Json body(Json::Object{});
     if (!payload.is_null()) {
         body = Json(Json::Object{{payload.array()[0].string(), payload_value(*schema_, operation.at("output").string(), bindings, response.body)}});
-    } else if (!bindings.at("body").array().empty() && !response.body.empty()) body = document(*schema_, operation.at("output").string(), Json::parse(response.body), false);
+    } else if (!bindings.at("body").array().empty() && !response.body.empty()) body = Json::parse(response.body);
     (void)body.object();
     const auto& output = operation.at("output");
-    return output.is_null() ? body : apply_headers(output.string(), bindings, response, body);
+    if (output.is_null()) return body;
+    return apply_headers(output.string(), bindings, response, std::move(body));
 }
 std::pair<ErrorMetadata, std::exception_ptr> ClientRuntime::failure(const Json& operation, const HttpResponse& response) const {
     Json body(Json::Object{});
@@ -208,8 +216,15 @@ std::pair<ErrorMetadata, std::exception_ptr> ClientRuntime::failure(const Json& 
     if (shape) {
         try {
             const auto* payload = traits->find("payload");
-            auto modeled = payload ? Json(Json::Object{{payload->array()[0].string(), payload_value(*schema_, matches[0], *traits, response.body)}}) : document(*schema_, matches[0], body, false);
-            const auto error = errors_(matches[0], apply_headers(matches[0], *traits, response, modeled), metadata); if (error) return {metadata, error};
+            Json modeled;
+            if (payload) {
+                Json::Object payload_fields;
+                payload_fields.emplace(payload->array()[0].string(), payload_value(*schema_, matches[0], *traits, response.body));
+                modeled = apply_headers(matches[0], *traits, response, Json(std::move(payload_fields)));
+            } else {
+                modeled = apply_headers(matches[0], *traits, response, std::move(body));
+            }
+            if (const auto error = errors_(matches[0], modeled, metadata)) return {metadata, error};
         }
         catch (const std::invalid_argument&) { /* Preserve metadata if modeled members are malformed. */ }
     }

@@ -71,6 +71,8 @@ def cases():
     yield "body-identity", None, 403, body(__type="Denied", detail="access/needed"), {}, "Denied/reason-access%2Fneeded", "detail", "access/needed"
     yield "status-identity", None, 418, body(failureReason=".."), {}, "MappedReasonError/reason-%2E%2E", "failure_reason", ".."
     yield "header-reason", "HeaderError", 409, body(reason="future"), {"X-Error-Reason": "access/needed"}, "HeaderError/reason-access%2Fneeded", "reason", "access/needed"
+    yield "header-absent-with-body-reason", "HeaderError", 409, body(reason="..", labels="not a list"), {}, "HeaderError", None, None
+    yield "header-absent-with-body-null", "HeaderError", 409, body(reason=None), {}, "HeaderError", None, None
     yield "header-empty", "HeaderError", 409, body(message="problem"), {"X-Error-Reason": ""}, "HeaderError/reason-", "reason", ""
     yield "header-future", "HeaderError", 409, body(message="problem"), {"X-Error-Reason": "future"}, "HeaderError", "reason", "future"
     yield "header-identity-precedence", "HeaderError", 409, body(__type="Denied", detail="access/needed"), {"X-Error-Reason": ".."}, "HeaderError/reason-%2E%2E", "reason", ".."
@@ -133,6 +135,10 @@ class ErrorDocumentationTests(unittest.TestCase):
         self.assertEqual(error.metadata.body, raw)
         if attribute is not None:
             self.assertEqual(getattr(error, attribute), value)
+        elif status == 409:
+            self.assertIsInstance(error, sdk.HeaderError)
+            self.assertFalse(hasattr(error, "reason"))
+            self.assertFalse(hasattr(error, "labels"))
         if raw in (b"", b" \t\r\n") and isinstance(error, sdk.DocumentPayloadError):
             self.assertFalse(hasattr(error, "data"))
         elif raw == b"null" and isinstance(error, sdk.DocumentPayloadError):
@@ -157,6 +163,21 @@ class ErrorDocumentationTests(unittest.TestCase):
                     if label.startswith(("invalid-", "nonfinite-", "document-invalid-")):
                         self.assertIs(type(caught.exception), sdk.TroubleshootingException)
                     self.assertEqual(self.requests, before + 1)
+
+    def test_output_reads_reason_only_from_header(self):
+        with sdk.TroubleshootingClient(endpoint=self.endpoint, max_attempts=1) as client:
+            for wire_reason, headers, expected in (
+                ('".."', {}, sdk.UNSET),
+                ("null", {}, sdk.UNSET),
+                ('".."', {"X-Error-Reason": "access/needed"}, "access/needed"),
+            ):
+                with self.subTest(wire_reason=wire_reason, headers=headers):
+                    body = f'{{"detail":"from body","reason":{wire_reason},"labels":"not a list"}}'.encode()
+                    self.responses.put((None, 200, body, headers))
+                    output = client.inspect()
+                    self.assertEqual(output.detail, "from body")
+                    self.assertEqual(output.reason, expected)
+                    self.assertIs(output.labels, sdk.UNSET)
 
     def test_strict_error_members_validate_nested_required_values(self):
         from error_docs_client.runtime import _Codec

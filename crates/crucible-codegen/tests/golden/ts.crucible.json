@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "generator": "crucible",
   "generatorVersion": "0.10.1",
-  "generatorChanges": 35,
+  "generatorChanges": 36,
   "language": "ts",
   "package": "@example/weather",
   "packageVersion": "0.0.0-dev",

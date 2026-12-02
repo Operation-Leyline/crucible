@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using Example.ErrorDocs;
+using Example.ErrorDocs.Models;
 
 // A separate NuGet consumer using actual HttpClient and loopback TCP responses.
 static class Program
@@ -34,9 +35,11 @@ static class Program
                     var wireHeaders = request.ToString().ToLowerInvariant();
                     if (!wireHeaders.Contains("\nexample-version: 1") || wireHeaders.Contains("\ncrucible-version:")) throw new Exception("release carrier");
                     var body = Encoding.UTF8.GetBytes(test["body"]!.GetValue<string>());
-                    var headers = $"HTTP/1.1 {test["status"]!.GetValue<int>()} Fixture\r\nConnection: close\r\nContent-Length: {body.Length}\r\nx-request-id: documentation-consumer\r\n";
+                    var headers = $"HTTP/1.1 {test["status"]!.GetValue<int>()} Fixture\r\nConnection: close\r\nContent-Length: {body.Length}\r\n";
+                    if (test["name"]!.GetValue<string>() != "undesignated") headers += "x-request-id: documentation-consumer\r\n";
                     if (test["identity"] is JsonNode identity) headers += $"x-crucible-error: {identity.GetValue<string>()}\r\n";
                     if (test["header"] is JsonNode reason) headers += $"X-Error-Reason: {reason.GetValue<string>()}\r\n";
+                    if (test["labelsHeader"] is JsonNode labels) headers += $"X-Labels: {labels.GetValue<string>()}\r\n";
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(headers + "\r\n"), stop.Token);
                     await stream.WriteAsync(body, stop.Token);
                 }
@@ -53,14 +56,30 @@ static class Program
             });
             foreach (var test in cases.Select(item => item!))
             {
+                var header = test["header"]?.GetValue<string>();
+                if (test["status"]!.GetValue<int>() == 200)
+                {
+                    var output = await client.InspectAsync();
+                    var labels = test["labelsHeader"]?.GetValue<string>().Split(", ");
+                    if (output.Detail != "from body" || output.ReasonPresence.IsSet != (header is not null) || output.Reason?.Value != header
+                        || output.LabelsPresence.IsSet != (labels is not null)
+                        || (labels is not null && output.Labels?.SequenceEqual(labels) != true))
+                        throw new Exception($"{test["name"]}: output {output}");
+                    continue;
+                }
                 ServiceError actual;
                 try { await client.InspectAsync(); throw new Exception("expected modeled response failure"); }
                 catch (ServiceError error) { actual = error; }
                 var expected = test["docUrl"]?.GetValue<string>();
                 var typed = actual.GetType() != typeof(TroubleshootingException);
+                var expectedRequestId = test["name"]!.GetValue<string>() == "undesignated" ? "body-request" : "documentation-consumer";
                 if (actual.DocUrl != expected || typed != test["typed"]!.GetValue<bool>()
-                    || actual.StatusCode != test["status"]!.GetValue<int>() || actual.RequestId != "documentation-consumer")
+                    || actual.StatusCode != test["status"]!.GetValue<int>() || actual.RequestId != expectedRequestId)
                     throw new Exception($"{test["name"]}: URL={actual.DocUrl}, type={actual.GetType()}, status={actual.StatusCode}");
+                if (actual is HeaderError modeled && (modeled.ReasonPresence.IsSet != (header is not null) || modeled.Reason?.Value != header))
+                    throw new Exception($"{test["name"]}: bound reason {modeled}");
+                if (actual is PlainError plain && (plain.Message != "denied" || plain.MessageValuePresence.IsSet || plain.RequestIdValuePresence.IsSet))
+                    throw new Exception($"{test["name"]}: generic message {plain.Message}, modeled fields {plain}");
             }
             await serving;
         }

@@ -156,21 +156,24 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
 }
 .crucible_apply_headers <- function(target, bindings, response, body) {
   for (binding in bindings$headers) {
+    member <- binding[[1L]]
     value <- response$headers[[tolower(binding[[2L]])]]
     if (!is.null(value)) {
-      description <- .crucible_shape(target)$members[[binding[[1L]]]]; format <- bindings[['timestampFormats']][[binding[[1L]]]]
+      description <- .crucible_shape(target)$members[[member]]; format <- bindings[['timestampFormats']][[member]]
       parsed <- .crucible_header(description, value, format)
       if (!is.null(format)) parsed <- .crucible_reformat(parsed, description, format, FALSE)
-      body[binding[[1L]]] <- list(.crucible_media(parsed, bindings, binding[[1L]], FALSE))
+      body[member] <- list(.crucible_media(parsed, bindings, member, FALSE))
+    } else {
+      body[member] <- NULL
     }
   }
-  body
+  if (is.null(bindings$payload)) .crucible_document(body, target) else body
 }
 .crucible_success <- function(op, response) {
   payload <- op$response$payload
   if (!is.null(payload)) { body <- json_object(); body[payload[[1L]]] <- list(.crucible_payload(op$output, op$response, response$body)) }
   else if (!length(op$response$body) || !length(response$body)) body <- json_object()
-  else { body <- .crucible_document(json_parse(response$body), op$output); if (!.crucible_is_object(body)) stop('Expected response object', call. = FALSE) }
+  else { body <- json_parse(response$body); if (!.crucible_is_object(body)) stop('Expected response object', call. = FALSE) }
   if (!is.null(op$output)) body <- .crucible_apply_headers(op$output, op$response, response, body)
   body
 }
@@ -190,7 +193,7 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
   if (is.null(request_id)) request_id <- text(body[['requestId']])
   metadata <- list(name = name, message = message, status = response$status, request_id = request_id, headers = response$headers, retryable = isTRUE(traits$retryable), throttling = isTRUE(traits$throttling))
   model <- if (is.null(target)) NULL else tryCatch({
-    object <- if (is.null(traits$payload)) .crucible_document(body, target) else { value <- json_object(); value[traits$payload[[1L]]] <- list(.crucible_payload(target, traits, response$body)); value }
+    object <- if (is.null(traits$payload)) body else { value <- json_object(); value[traits$payload[[1L]]] <- list(.crucible_payload(target, traits, response$body)); value }
     .crucible_codec(.crucible_apply_headers(target, traits, response, object), target)
   }, error = function(e) NULL)
   error <- .crucible_condition(c(if (!is.null(model)) shape$name, 'ServiceException', 'crucible_service_error'), message, metadata = metadata, model = model)

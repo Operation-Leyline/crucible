@@ -44,6 +44,8 @@ public:
     using Value = std::variant<std::nullptr_t, bool, Number, std::string, Array, Object>;
 private:
     Value value_;
+    friend class ClientRuntime;
+    [[nodiscard]] Object& mutable_object();
 public:
     Json() : value_(nullptr) {}
     explicit Json(std::nullptr_t) : value_(nullptr) {}

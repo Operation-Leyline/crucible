@@ -218,12 +218,18 @@ final class HeaderError extends errors.TroubleshootingException implements wire.
   Reason? get reason => _reasonPresence != null ? _reasonPresence.value : _reason;
   /// Whether `reason` was omitted, set to null, or given a value.
   wire.Field<Reason> get reasonPresence => _reasonPresence ?? (_reason == null ? const wire.Field.unset() : wire.Field.value(_reason));
-  const HeaderError({required this.message, Reason? reason, wire.Field<Reason>? reasonPresence, errors.ErrorMetadata metadata = const errors.ErrorMetadata()}) : _reason = reason, _reasonPresence = reasonPresence, super(metadata);
+  final Labels? _labels;
+  final wire.Field<Labels>? _labelsPresence;
+  Labels? get labels => _labelsPresence != null ? _labelsPresence.value : _labels;
+  /// Whether `labels` was omitted, set to null, or given a value.
+  wire.Field<Labels> get labelsPresence => _labelsPresence ?? (_labels == null ? const wire.Field.unset() : wire.Field.value(_labels));
+  const HeaderError({required this.message, Reason? reason, wire.Field<Reason>? reasonPresence, Labels? labels, wire.Field<Labels>? labelsPresence, errors.ErrorMetadata metadata = const errors.ErrorMetadata()}) : _reason = reason, _reasonPresence = reasonPresence, _labels = labels, _labelsPresence = labelsPresence, super(metadata);
   factory HeaderError.fromWire(core.Object? value, wire.WireContext context, {errors.ErrorMetadata metadata = const errors.ErrorMetadata()}) {
     final object = wire.wireObject(value);
     return HeaderError(
       message: context.read<core.String>("message", object),
       reasonPresence: context.optional<Reason>("reason", object),
+      labelsPresence: context.optional<Labels>("labels", object),
       metadata: metadata,
     );
   }
@@ -232,26 +238,49 @@ final class HeaderError extends errors.TroubleshootingException implements wire.
     final object = <core.String, core.Object?>{};
     context.put(object, "message", this.message);
     context.put(object, "reason", this.reasonPresence);
+    context.put(object, "labels", this.labelsPresence);
     return object;
   }
   @core.override
-  core.String toString() => describe.describe('HeaderError', <core.String, core.Object?>{"message": message, "reason": reason}, metadata: metadata);
+  core.String toString() => describe.describe('HeaderError', <core.String, core.Object?>{"message": message, "reason": reason, "labels": labels}, metadata: metadata);
 }
 final class InspectOutput implements wire.WireModel {
-  const InspectOutput();
+  final core.String? _detail;
+  final wire.Field<core.String>? _detailPresence;
+  core.String? get detail => _detailPresence != null ? _detailPresence.value : _detail;
+  /// Whether `detail` was omitted, set to null, or given a value.
+  wire.Field<core.String> get detailPresence => _detailPresence ?? (_detail == null ? const wire.Field.unset() : wire.Field.value(_detail));
+  final Reason? _reason;
+  final wire.Field<Reason>? _reasonPresence;
+  Reason? get reason => _reasonPresence != null ? _reasonPresence.value : _reason;
+  /// Whether `reason` was omitted, set to null, or given a value.
+  wire.Field<Reason> get reasonPresence => _reasonPresence ?? (_reason == null ? const wire.Field.unset() : wire.Field.value(_reason));
+  final Labels? _labels;
+  final wire.Field<Labels>? _labelsPresence;
+  Labels? get labels => _labelsPresence != null ? _labelsPresence.value : _labels;
+  /// Whether `labels` was omitted, set to null, or given a value.
+  wire.Field<Labels> get labelsPresence => _labelsPresence ?? (_labels == null ? const wire.Field.unset() : wire.Field.value(_labels));
+  const InspectOutput({core.String? detail, wire.Field<core.String>? detailPresence, Reason? reason, wire.Field<Reason>? reasonPresence, Labels? labels, wire.Field<Labels>? labelsPresence}) : _detail = detail, _detailPresence = detailPresence, _reason = reason, _reasonPresence = reasonPresence, _labels = labels, _labelsPresence = labelsPresence;
   factory InspectOutput.fromWire(core.Object? value, wire.WireContext context) {
-    wire.wireObject(value);
+    final object = wire.wireObject(value);
     return InspectOutput(
+      detailPresence: context.optional<core.String>("detail", object),
+      reasonPresence: context.optional<Reason>("reason", object),
+      labelsPresence: context.optional<Labels>("labels", object),
     );
   }
   @core.override
   core.Object toWire(wire.WireContext context) {
     final object = <core.String, core.Object?>{};
+    context.put(object, "detail", this.detailPresence);
+    context.put(object, "reason", this.reasonPresence);
+    context.put(object, "labels", this.labelsPresence);
     return object;
   }
   @core.override
-  core.String toString() => describe.describe('InspectOutput', <core.String, core.Object?>{});
+  core.String toString() => describe.describe('InspectOutput', <core.String, core.Object?>{"detail": detail, "reason": reason, "labels": labels});
 }
+typedef Labels = core.List<core.String>;
 final class MappedReasonError extends errors.TroubleshootingException implements wire.WireModel {
   /// The model's documentation for this error and its known reason.
   @core.override
@@ -329,17 +358,27 @@ final class PlainError extends errors.TroubleshootingException implements wire.W
   core.String get docUrl {
     return "https://docs.example.test/errors/PlainError";
   }
-  final core.String message;
+  final core.String? _message;
+  final wire.Field<core.String>? _messagePresence;
+  core.String? get message => _messagePresence != null ? _messagePresence.value : _message;
+  /// Whether `message` was omitted, set to null, or given a value.
+  wire.Field<core.String> get messagePresence => _messagePresence ?? (_message == null ? const wire.Field.unset() : wire.Field.value(_message));
+  final core.String? _requestId;
+  final wire.Field<core.String>? _requestIdPresence;
+  core.String? get requestId => _requestIdPresence != null ? _requestIdPresence.value : _requestId;
+  /// Whether `requestId` was omitted, set to null, or given a value.
+  wire.Field<core.String> get requestIdPresence => _requestIdPresence ?? (_requestId == null ? const wire.Field.unset() : wire.Field.value(_requestId));
   final Reason? _reason;
   final wire.Field<Reason>? _reasonPresence;
   Reason? get reason => _reasonPresence != null ? _reasonPresence.value : _reason;
   /// Whether `reason` was omitted, set to null, or given a value.
   wire.Field<Reason> get reasonPresence => _reasonPresence ?? (_reason == null ? const wire.Field.unset() : wire.Field.value(_reason));
-  const PlainError({required this.message, Reason? reason, wire.Field<Reason>? reasonPresence, errors.ErrorMetadata metadata = const errors.ErrorMetadata()}) : _reason = reason, _reasonPresence = reasonPresence, super(metadata);
+  const PlainError({core.String? message, wire.Field<core.String>? messagePresence, core.String? requestId, wire.Field<core.String>? requestIdPresence, Reason? reason, wire.Field<Reason>? reasonPresence, errors.ErrorMetadata metadata = const errors.ErrorMetadata()}) : _message = message, _messagePresence = messagePresence, _requestId = requestId, _requestIdPresence = requestIdPresence, _reason = reason, _reasonPresence = reasonPresence, super(metadata);
   factory PlainError.fromWire(core.Object? value, wire.WireContext context, {errors.ErrorMetadata metadata = const errors.ErrorMetadata()}) {
     final object = wire.wireObject(value);
     return PlainError(
-      message: context.read<core.String>("message", object),
+      messagePresence: context.optional<core.String>("message", object),
+      requestIdPresence: context.optional<core.String>("requestId", object),
       reasonPresence: context.optional<Reason>("reason", object),
       metadata: metadata,
     );
@@ -347,12 +386,13 @@ final class PlainError extends errors.TroubleshootingException implements wire.W
   @core.override
   core.Object toWire(wire.WireContext context) {
     final object = <core.String, core.Object?>{};
-    context.put(object, "message", this.message);
+    context.put(object, "message", this.messagePresence);
+    context.put(object, "requestId", this.requestIdPresence);
     context.put(object, "reason", this.reasonPresence);
     return object;
   }
   @core.override
-  core.String toString() => describe.describe('PlainError', <core.String, core.Object?>{"message": message, "reason": reason}, metadata: metadata);
+  core.String toString() => describe.describe('PlainError', <core.String, core.Object?>{"message": message, "requestId": requestId, "reason": reason}, metadata: metadata);
 }
 final class Reason implements wire.WireModel {
   /// The string sent on the wire; a value this client does not list is kept as is.
@@ -412,6 +452,7 @@ core.Object decodeModel(core.String target, core.Object? value, wire.WireContext
     case "example.error_docs#DocumentPayloadError": return DocumentPayloadError.fromWire(value, context);
     case "example.error_docs#HeaderError": return HeaderError.fromWire(value, context);
     case "example.error_docs#InspectOutput": return InspectOutput.fromWire(value, context);
+    case "example.error_docs#Labels": return context.codec.collection(value, context.shape).map((item) => context.codec.decode(item, context.child(context.shape['member'])) as core.String).toList();
     case "example.error_docs#MappedReasonError": return MappedReasonError.fromWire(value, context);
     case "example.error_docs#PayloadError": return PayloadError.fromWire(value, context);
     case "example.error_docs#PlainError": return PlainError.fromWire(value, context);

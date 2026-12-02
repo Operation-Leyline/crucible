@@ -42,7 +42,7 @@ class ClientRuntime {
     /// Sets the bearer token when the operation takes one; returns whether the request carries an identity.
     [[nodiscard]] bool authenticate(const Json& operation, HttpRequest& request, const CallScope& scope) const;
     [[nodiscard]] Json success(const Json& operation, const HttpResponse& response) const;
-    [[nodiscard]] Json apply_headers(const std::string& target, const Json& bindings, const HttpResponse& response, const Json& body) const;
+    [[nodiscard]] Json apply_headers(const std::string& target, const Json& bindings, const HttpResponse& response, Json body) const;
     [[nodiscard]] std::pair<ErrorMetadata, std::exception_ptr> failure(const Json& operation, const HttpResponse& response) const;
     [[nodiscard]] double retry_delay(unsigned attempt, const std::optional<std::string>& header) const;
 public:

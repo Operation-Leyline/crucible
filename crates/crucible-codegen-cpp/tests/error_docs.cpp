@@ -23,6 +23,15 @@ int main() {
             ClientConfig config;
             config.endpoint = endpoint; config.max_attempts = 1;
             TroubleshootingClient client(config);
+            if (test.at("status").number().integer() == 200) {
+                const auto output = client.inspect();
+                const auto& header = test.at("header");
+                check(output.detail.is_set() && *output.detail == "from body", label);
+                check(output.reason.is_set() == !header.is_null(), label);
+                if (!header.is_null()) check(output.reason->value == header.string(), label);
+                client.close();
+                continue;
+            }
             try { (void)client.inspect(); }
             catch (const TroubleshootingException&) { saved = std::current_exception(); }
             client.close();
@@ -32,11 +41,18 @@ int main() {
         catch (const TroubleshootingException& error) {
             const auto copied = error;
             const auto expected = test.at("docUrl").is_null() ? std::nullopt : std::optional<std::string>(test.at("docUrl").string());
+            check(copied.metadata().status == test.at("status").number().integer(), label);
             check(copied.doc_url() == expected, label);
             check(copied.metadata().doc_url == expected, label);
             if (!test.at("typed").is_null()) check((typeid(error) != typeid(TroubleshootingException)) == test.at("typed").boolean(), label);
+            if (const auto* modeled = dynamic_cast<const models::HeaderError*>(&error)) {
+                const auto& header = test.at("header");
+                check(modeled->reason.is_set() == !header.is_null(), label);
+                if (!header.is_null()) check(modeled->reason->value == header.string(), label);
+            }
             if (label == "default-known") check(dynamic_cast<const models::DefaultReason&>(error).detail.value == "access/needed", label);
             if (label == "default-empty") check(dynamic_cast<const models::DefaultEmptyReason&>(error).detail.value.empty(), label);
+            if (label == "required-header-present-with-body") check(dynamic_cast<const models::RequiredHeaderReason&>(error).reason.value == "access/needed", label);
             if (label == "mapped-member") check(dynamic_cast<const models::MappedReasonError&>(error).failure_reason->value == "access/needed", label);
             if (label == "document-empty" || label == "document-whitespace" || label == "document-null") {
                 const auto& payload = dynamic_cast<const models::DocumentPayloadError&>(error).data;

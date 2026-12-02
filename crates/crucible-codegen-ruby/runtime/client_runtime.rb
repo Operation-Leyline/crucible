@@ -184,9 +184,9 @@ module CrucibleGenerated
           {payload[0] => payload_value(op.fetch('output'), bindings, response.body)}
         elsif bindings.fetch('body').empty? || response.body.empty?
           {}
-        else WireCodec.object(@codec.document(op.fetch('output'), ExactJson.decode(response.body), encode: false))
+        else WireCodec.object(ExactJson.decode(response.body))
         end
-        op['output'] ? apply_headers(op['output'], bindings, response, body) : body
+        op['output'] ? apply_headers!(op['output'], bindings, response, body) : body
       end
       def header_value(target, member, text, format)
         description = @codec.shape(target).fetch('members').fetch(member)
@@ -199,19 +199,21 @@ module CrucibleGenerated
         end
         retime(@codec.header(description.merge('format' => format), text), context, format, nil)
       end
-      def apply_headers(target, bindings, response, body)
-        object = body.dup
+      def apply_headers!(target, bindings, response, body)
         members = @codec.shape(target).fetch('members')
         formats = bindings.fetch('timestampFormats', {})
         bindings.fetch('headers').each do |member, wire|
           text = response.headers[wire.downcase]
-          next if text.nil?
-          object[member] = if formats[member]
+          if text.nil?
+            body.delete(member)
+            next
+          end
+          body[member] = if formats[member]
             header_value(target, member, text, formats[member])
           else media(@codec.header(members.fetch(member), text), bindings, member, false)
           end
         end
-        object
+        bindings['payload'] ? body : @codec.document(target, body, encode: false)
       end
       def failure(op, response)
         # BEGIN ERROR DOCUMENTATION
@@ -250,9 +252,9 @@ module CrucibleGenerated
             raise ::ArgumentError, 'Invalid error object' unless payload || valid_error_object
             # END ERROR DOCUMENTATION
             body = if payload then {payload[0] => payload_value(target, traits, response.body)}
-            else @codec.document(target, body, encode: false)
+            else body
             end
-            object = apply_headers(target, traits, response, body)
+            object = apply_headers!(target, traits, response, body)
             return @codec.error(target, object, metadata)
           rescue ::ArgumentError, ::TypeError
             # Keep wire metadata when modeled members cannot be decoded.

@@ -228,41 +228,79 @@ public struct Unit: Swift.Sendable, WireCodable, ModelDescription {
             get { `reasonPresence`.value }
             set { `reasonPresence` = newValue.map { .value($0) } ?? .null }
         }
+        /// Whether `labels` was omitted, set to null, or given a value.
+        public var `labelsPresence`: OptionalValue<`Labels`>
+        public var `labels`: `Labels`? {
+            get { `labelsPresence`.value }
+            set { `labelsPresence` = newValue.map { .value($0) } ?? .null }
+        }
         /// Status, request ID and retry classification of the failed response.
         public var metadata: ErrorMetadata
-        public var description: Swift.String { Describe.format("HeaderError", [("message", `message`), ("reason", `reason`), ("metadata", metadata)]) }
-        public init(`message`: Swift.String, `reason`: `Reason`? = nil, `reasonPresence`: OptionalValue<`Reason`>? = nil, metadata: ErrorMetadata = ErrorMetadata()) {
+        public var description: Swift.String { Describe.format("HeaderError", [("message", `message`), ("reason", `reason`), ("labels", `labels`), ("metadata", metadata)]) }
+        public init(`message`: Swift.String, `reason`: `Reason`? = nil, `reasonPresence`: OptionalValue<`Reason`>? = nil, `labels`: `Labels`? = nil, `labelsPresence`: OptionalValue<`Labels`>? = nil, metadata: ErrorMetadata = ErrorMetadata()) {
             self.`message` = `message`
             self.`reasonPresence` = `reasonPresence` ?? (`reason`.map { .value($0) } ?? .unset)
+            self.`labelsPresence` = `labelsPresence` ?? (`labels`.map { .value($0) } ?? .unset)
             self.metadata = metadata
         }
         static func fromWire(_ value: JSONValue, _ context: WireContext) throws -> Self {
             let object = try value.object
             return try Self(
                 message: context.codec.read(context.target, "message", object, as: Swift.String.self),
-                reasonPresence: context.codec.optional(context.target, "reason", object, as: `Reason`.self)
+                reasonPresence: context.codec.optional(context.target, "reason", object, as: `Reason`.self),
+                labelsPresence: context.codec.optional(context.target, "labels", object, as: `Labels`.self)
             )
         }
         func toWire(_ context: WireContext) throws -> JSONValue {
             var object: [Swift.String: JSONValue] = [:]
             try context.codec.put(context.target, "message", self.`message`, into: &object)
             try context.codec.put(context.target, "reason", self.`reasonPresence`, into: &object)
+            try context.codec.put(context.target, "labels", self.`labelsPresence`, into: &object)
             return .object(object)
         }
     }
     public struct `InspectOutput`: Swift.Sendable, WireCodable, ModelDescription {
-        public var description: Swift.String { Describe.format("InspectOutput", []) }
-        public init() {
+        /// Whether `detail` was omitted, set to null, or given a value.
+        public var `detailPresence`: OptionalValue<Swift.String>
+        public var `detail`: Swift.String? {
+            get { `detailPresence`.value }
+            set { `detailPresence` = newValue.map { .value($0) } ?? .null }
+        }
+        /// Whether `reason` was omitted, set to null, or given a value.
+        public var `reasonPresence`: OptionalValue<`Reason`>
+        public var `reason`: `Reason`? {
+            get { `reasonPresence`.value }
+            set { `reasonPresence` = newValue.map { .value($0) } ?? .null }
+        }
+        /// Whether `labels` was omitted, set to null, or given a value.
+        public var `labelsPresence`: OptionalValue<`Labels`>
+        public var `labels`: `Labels`? {
+            get { `labelsPresence`.value }
+            set { `labelsPresence` = newValue.map { .value($0) } ?? .null }
+        }
+        public var description: Swift.String { Describe.format("InspectOutput", [("detail", `detail`), ("reason", `reason`), ("labels", `labels`)]) }
+        public init(`detail`: Swift.String? = nil, `detailPresence`: OptionalValue<Swift.String>? = nil, `reason`: `Reason`? = nil, `reasonPresence`: OptionalValue<`Reason`>? = nil, `labels`: `Labels`? = nil, `labelsPresence`: OptionalValue<`Labels`>? = nil) {
+            self.`detailPresence` = `detailPresence` ?? (`detail`.map { .value($0) } ?? .unset)
+            self.`reasonPresence` = `reasonPresence` ?? (`reason`.map { .value($0) } ?? .unset)
+            self.`labelsPresence` = `labelsPresence` ?? (`labels`.map { .value($0) } ?? .unset)
         }
         static func fromWire(_ value: JSONValue, _ context: WireContext) throws -> Self {
-            _ = try value.object
-            return Self(
+            let object = try value.object
+            return try Self(
+                detailPresence: context.codec.optional(context.target, "detail", object, as: Swift.String.self),
+                reasonPresence: context.codec.optional(context.target, "reason", object, as: `Reason`.self),
+                labelsPresence: context.codec.optional(context.target, "labels", object, as: `Labels`.self)
             )
         }
         func toWire(_ context: WireContext) throws -> JSONValue {
-            return .object([:])
+            var object: [Swift.String: JSONValue] = [:]
+            try context.codec.put(context.target, "detail", self.`detailPresence`, into: &object)
+            try context.codec.put(context.target, "reason", self.`reasonPresence`, into: &object)
+            try context.codec.put(context.target, "labels", self.`labelsPresence`, into: &object)
+            return .object(object)
         }
     }
+    public typealias `Labels` = Swift.Array<Swift.String>
     public struct `MappedReasonError`: Swift.Sendable, WireCodable, ModelDescription, TroubleshootingException {
         /// The model's documentation for this error and its known reason.
         public var docURL: Swift.String? {
@@ -344,7 +382,18 @@ public struct Unit: Swift.Sendable, WireCodable, ModelDescription {
         public var docURL: Swift.String? {
             return "https://docs.example.test/errors/PlainError"
         }
-        public var `message`: Swift.String
+        /// Whether `message` was omitted, set to null, or given a value.
+        public var `messagePresence`: OptionalValue<Swift.String>
+        public var `message`: Swift.String? {
+            get { `messagePresence`.value }
+            set { `messagePresence` = newValue.map { .value($0) } ?? .null }
+        }
+        /// Whether `requestId` was omitted, set to null, or given a value.
+        public var `requestIdPresence`: OptionalValue<Swift.String>
+        public var `requestId`: Swift.String? {
+            get { `requestIdPresence`.value }
+            set { `requestIdPresence` = newValue.map { .value($0) } ?? .null }
+        }
         /// Whether `reason` was omitted, set to null, or given a value.
         public var `reasonPresence`: OptionalValue<`Reason`>
         public var `reason`: `Reason`? {
@@ -353,22 +402,25 @@ public struct Unit: Swift.Sendable, WireCodable, ModelDescription {
         }
         /// Status, request ID and retry classification of the failed response.
         public var metadata: ErrorMetadata
-        public var description: Swift.String { Describe.format("PlainError", [("message", `message`), ("reason", `reason`), ("metadata", metadata)]) }
-        public init(`message`: Swift.String, `reason`: `Reason`? = nil, `reasonPresence`: OptionalValue<`Reason`>? = nil, metadata: ErrorMetadata = ErrorMetadata()) {
-            self.`message` = `message`
+        public var description: Swift.String { Describe.format("PlainError", [("message", `message`), ("requestId", `requestId`), ("reason", `reason`), ("metadata", metadata)]) }
+        public init(`message`: Swift.String? = nil, `messagePresence`: OptionalValue<Swift.String>? = nil, `requestId`: Swift.String? = nil, `requestIdPresence`: OptionalValue<Swift.String>? = nil, `reason`: `Reason`? = nil, `reasonPresence`: OptionalValue<`Reason`>? = nil, metadata: ErrorMetadata = ErrorMetadata()) {
+            self.`messagePresence` = `messagePresence` ?? (`message`.map { .value($0) } ?? .unset)
+            self.`requestIdPresence` = `requestIdPresence` ?? (`requestId`.map { .value($0) } ?? .unset)
             self.`reasonPresence` = `reasonPresence` ?? (`reason`.map { .value($0) } ?? .unset)
             self.metadata = metadata
         }
         static func fromWire(_ value: JSONValue, _ context: WireContext) throws -> Self {
             let object = try value.object
             return try Self(
-                message: context.codec.read(context.target, "message", object, as: Swift.String.self),
+                messagePresence: context.codec.optional(context.target, "message", object, as: Swift.String.self),
+                requestIdPresence: context.codec.optional(context.target, "requestId", object, as: Swift.String.self),
                 reasonPresence: context.codec.optional(context.target, "reason", object, as: `Reason`.self)
             )
         }
         func toWire(_ context: WireContext) throws -> JSONValue {
             var object: [Swift.String: JSONValue] = [:]
-            try context.codec.put(context.target, "message", self.`message`, into: &object)
+            try context.codec.put(context.target, "message", self.`messagePresence`, into: &object)
+            try context.codec.put(context.target, "requestId", self.`requestIdPresence`, into: &object)
             try context.codec.put(context.target, "reason", self.`reasonPresence`, into: &object)
             return .object(object)
         }

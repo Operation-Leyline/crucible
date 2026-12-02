@@ -267,9 +267,12 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
     private fun applyHeaders(target: String, body: MutableMap<String, JsonElement>, bindings: JsonObject, response: WireResponse) {
         bindings.array("headers").forEach {
             val pair = it.jsonArray; val name = pair[0].jsonPrimitive.content
-            response.header(pair[1].jsonPrimitive.content)?.let { value ->
+            val value = response.header(pair[1].jsonPrimitive.content)
+            if (value != null) {
                 val member=codec.shape(target).obj("members").obj(name); val format=(bindings["timestampFormats"] as? JsonObject)?.text(name)
                 body[name] = codec.boundaryTime(member,headerEncoding(bindings, name, codec.header(member, value, format), false),format,false)
+            } else {
+                body.remove(name)
             }
         }
     }
@@ -286,6 +289,8 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             parsed?.toMutableMap() ?: mutableMapOf()
         } catch (_: Exception) { mutableMapOf() }
         fun text(name: String): String? = (body[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        var bodyRequestId: String? = null
+        var bodyMessage: String? = null
         var name = response.header("x-crucible-error") ?: text("__type")
         val declared = op.array("errors").map { it.jsonPrimitive.content }
         val target = if (name != null) declared.firstOrNull { (codec.shape(it).obj("error").text("wireCode") ?: codec.shape(it).text("name")) == name } else
@@ -309,6 +314,8 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                 }
                 // END ERROR DOCUMENTATION
             }
+            bodyRequestId = text("requestId")
+            bodyMessage = text("message")
             applyHeaders(target, body, metadata!!, response)
             val decoded = codec.decode(target, JsonObject(body)) as ServiceError
             // BEGIN ERROR DOCUMENTATION
@@ -322,8 +329,8 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             // END ERROR DOCUMENTATION
             decoded
         } catch (_: Exception) { ServiceException() }
-        error.initialize(name ?: "UnknownError", text("message") ?: "HTTP ${response.status}", response.status,
-            response.header("x-request-id") ?: text("requestId"), response.headers, metadata?.flag("retryable") == true, metadata?.flag("throttling") == true)
+        error.initialize(name ?: "UnknownError", text("message") ?: bodyMessage ?: "HTTP ${response.status}", response.status,
+            response.header("x-request-id") ?: text("requestId") ?: bodyRequestId, response.headers, metadata?.flag("retryable") == true, metadata?.flag("throttling") == true)
         // BEGIN ERROR DOCUMENTATION
         error.initializeDocumentation(documentationUrl)
         // END ERROR DOCUMENTATION

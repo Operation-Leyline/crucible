@@ -126,7 +126,14 @@ status crucible_generated_binding_token(arena *storage, const yyjson_val *operat
     return OK;
 }
 static const yyjson_val *shape(const yyjson_val *schema, const yyjson_val *id);
-static status document(yyjson_mut_doc *doc, const yyjson_val *schema, const yyjson_val *target, const yyjson_val *value, bool encode, yyjson_mut_val **out, unsigned depth, error *issue) {
+static bool header_bound(const yyjson_val *headers, string name) {
+    size_t index, count; yyjson_val *pair;
+    yyjson_arr_foreach((yyjson_val *)headers, index, count, pair) {
+        if (crucible_generated_string_equal(text(yyjson_arr_get(pair, 0)), name)) return true;
+    }
+    return false;
+}
+static status document(yyjson_mut_doc *doc, const yyjson_val *schema, const yyjson_val *target, const yyjson_val *value, bool encode, yyjson_mut_val **out, unsigned depth, error *issue, const yyjson_val *headers) {
     if (depth > 255) return fail(issue, "Document nesting limit");
     const yyjson_val *type = shape(schema, target), *kind = get(type, "kind");
     yyjson_mut_val *result = NULL;
@@ -137,9 +144,10 @@ static status document(yyjson_mut_doc *doc, const yyjson_val *schema, const yyjs
         const yyjson_val *members = get(type, "members");
         yyjson_obj_foreach((yyjson_val *)value, index, count, key, item) {
             string name = text(key);
+            if (headers && header_bound(headers, name)) continue;
             const yyjson_val *member = yyjson_obj_getn((yyjson_val *)members, name.data, name.length);
             yyjson_mut_val *converted;
-            if (member) { TRY(document(doc, schema, get(member, "target"), item, encode, &converted, depth + 1, issue)); }
+            if (member) { TRY(document(doc, schema, get(member, "target"), item, encode, &converted, depth + 1, issue, NULL)); }
             else {
                 if (!named(kind, "union")) continue;
                 converted = yyjson_val_mut_copy(doc, item);
@@ -153,9 +161,9 @@ static status document(yyjson_mut_doc *doc, const yyjson_val *schema, const yyjs
         const yyjson_val *child = get(get(type, map ? "value" : "member"), "target");
         size_t index, count; yyjson_val *key, *item;
         if (map) {
-            yyjson_obj_foreach((yyjson_val *)value, index, count, key, item) { yyjson_mut_val *converted; TRY(document(doc, schema, child, item, encode, &converted, depth + 1, issue)); TRY(set(doc, result, text(key), converted, issue)); }
+            yyjson_obj_foreach((yyjson_val *)value, index, count, key, item) { yyjson_mut_val *converted; TRY(document(doc, schema, child, item, encode, &converted, depth + 1, issue, NULL)); TRY(set(doc, result, text(key), converted, issue)); }
         } else {
-            yyjson_arr_foreach((yyjson_val *)value, index, count, item) { yyjson_mut_val *converted; TRY(document(doc, schema, child, item, encode, &converted, depth + 1, issue)); if (!yyjson_mut_arr_add_val(result, converted)) return crucible_generated_fail(issue, OOM, "JSON allocation failed"); }
+            yyjson_arr_foreach((yyjson_val *)value, index, count, item) { yyjson_mut_val *converted; TRY(document(doc, schema, child, item, encode, &converted, depth + 1, issue, NULL)); if (!yyjson_mut_arr_add_val(result, converted)) return crucible_generated_fail(issue, OOM, "JSON allocation failed"); }
         }
     } else result = yyjson_val_mut_copy(doc, value);
     if (!result) return crucible_generated_fail(issue, OOM, "JSON allocation failed");
@@ -238,7 +246,7 @@ static status read_payload(arena *storage, yyjson_mut_doc *doc, const yyjson_val
         *out = yyjson_mut_strncpy(doc, raw.data ? raw.data : "", raw.length);
     } else if (named(kind, "document")) {
         if (!bytes.length) { *out = yyjson_mut_null(doc); }
-        else { const yyjson_val *parsed; TRY(crucible_generated_json_parse(storage, (string){(const char *)bytes.data, bytes.length}, &parsed, issue)); return document(doc, schema, payload_target(schema, target, bindings), parsed, false, out, 0, issue); }
+        else { const yyjson_val *parsed; TRY(crucible_generated_json_parse(storage, (string){(const char *)bytes.data, bytes.length}, &parsed, issue)); return document(doc, schema, payload_target(schema, target, bindings), parsed, false, out, 0, issue, NULL); }
     } else { const yyjson_val *encoded; TRY(crucible_generated_model_encode(storage, &blob_shape, &bytes, &encoded, issue)); *out = yyjson_val_mut_copy(doc, encoded); }
     return *out ? OK : crucible_generated_fail(issue, OOM, "JSON allocation failed");
 }
@@ -324,7 +332,7 @@ status crucible_generated_binding_prepare(arena *storage, const yyjson_val *sche
         }
         const yyjson_val *owned; string encoded;
         TRY(crucible_generated_json_own(storage, body, &owned, issue));
-        TRY(document(doc, schema, get(op, "input"), owned, true, &body, 0, issue));
+        TRY(document(doc, schema, get(op, "input"), owned, true, &body, 0, issue, NULL));
         TRY(crucible_generated_json_own(storage, body, &owned, issue));
         TRY(crucible_generated_json_write(storage, owned, &encoded, issue));
         request.has_body = true; request.body = (crucible_generated_blob){(const unsigned char *)encoded.data, encoded.length};
@@ -339,7 +347,7 @@ status crucible_generated_binding_prepare(arena *storage, const yyjson_val *sche
             if (named(kind, "string")) { string raw = text(value); request.body = (crucible_generated_blob){(const unsigned char *)raw.data, raw.length}; }
             else if (named(kind, "document")) {
                 yyjson_mut_doc *doc; TRY(mutable(storage, &doc, issue)); yyjson_mut_val *converted; const yyjson_val *owned; string raw;
-                TRY(document(doc, schema, payload_target(schema, get(op, "input"), bindings), value, true, &converted, 0, issue));
+                TRY(document(doc, schema, payload_target(schema, get(op, "input"), bindings), value, true, &converted, 0, issue, NULL));
                 TRY(crucible_generated_json_own(storage, converted, &owned, issue)); TRY(crucible_generated_json_write(storage, owned, &raw, issue));
                 request.body = (crucible_generated_blob){(const unsigned char *)raw.data, raw.length};
             } else { const void *decoded; TRY(crucible_generated_model_decode(storage, &blob_shape, value, &decoded, issue)); request.body = *(const crucible_generated_blob *)decoded; }
@@ -449,7 +457,7 @@ status crucible_generated_binding_success(arena *storage, const yyjson_val *sche
         const yyjson_val *parsed;
         TRY(crucible_generated_json_parse(storage, (string){(const char *)response->body.data, response->body.length}, &parsed, issue));
         if (!yyjson_is_obj(parsed)) return fail(issue, "Expected response object");
-        TRY(document(doc, schema, get(op, "output"), parsed, false, &body, 0, issue));
+        TRY(document(doc, schema, get(op, "output"), parsed, false, &body, 0, issue, get(bindings, "headers")));
         if (!body) return crucible_generated_fail(issue, OOM, "JSON allocation failed");
     }
     if (yyjson_is_str(get(op, "output"))) { TRY(apply_headers(storage, doc, body, schema, get(op, "output"), bindings, response->headers, issue)); }
@@ -498,7 +506,7 @@ status crucible_generated_binding_failure(arena *storage, const yyjson_val *sche
             yyjson_mut_val *value; typed = yyjson_mut_obj(doc);
             code = read_payload(storage, doc, schema, matched, traits, result->response.body, &value, &ignored);
             if (!code) code = set(doc, typed, text(yyjson_arr_get((yyjson_val *)payload, 0)), value, &ignored);
-        } else code = document(doc, schema, matched, body, false, &typed, 0, &ignored);
+        } else code = document(doc, schema, matched, body, false, &typed, 0, &ignored, get(traits, "headers"));
         if (!code) code = apply_headers(storage, doc, typed, schema, matched, traits, result->response.headers, &ignored);
         const yyjson_val *value = NULL;
         if (!code) code = crucible_generated_json_own(storage, typed, &value, &ignored);

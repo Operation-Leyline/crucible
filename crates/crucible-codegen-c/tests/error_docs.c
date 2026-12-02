@@ -21,6 +21,16 @@ int main(void) {
         docs_error issue = {0};
         check(docs_client_new(&config, &client, &issue) == docs_ok, label);
         docs_operations_inspect_result result = {0};
+        const char *header = yyjson_get_str(yyjson_obj_get(test, "header"));
+        if (yyjson_get_int(yyjson_obj_get(test, "status")) == 200) {
+            check(docs_operations_inspect(client, NULL, NULL, &result, &issue) == docs_ok, label);
+            check(docs_string_equal(result.value->detail.value, docs_string_view("from body")), label);
+            check(result.value->reason.state == (header ? docs_present : docs_absent), label);
+            if (header) check(docs_string_equal(result.value->reason.value, docs_string_view(header)), label);
+            docs_operations_inspect_result_free(&result);
+            docs_client_free(client);
+            continue;
+        }
         check(docs_operations_inspect(client, NULL, NULL, &result, &issue) == docs_service_error, label);
         /* Both code and reason URLs must remain valid after the schema arena dies. */
         docs_client_free(client);
@@ -29,6 +39,11 @@ int main(void) {
         else check(docs_string_equal(result.base.doc_url, (docs_string){yyjson_get_str(expected), yyjson_get_len(expected)}), label);
         yyjson_val *typed = yyjson_obj_get(test, "typed");
         if (yyjson_is_bool(typed)) check((result.base.error_shape != NULL) == yyjson_get_bool(typed), label);
+        const docs_models_header_error *header_error = docs_error_as_header_error(&result.base);
+        if (header_error) {
+            check(header_error->reason.state == (header ? docs_present : docs_absent), label);
+            if (header) check(docs_string_equal(header_error->reason.value, docs_string_view(header)), label);
+        }
         if (strcmp(label, "default-known") == 0) {
             const docs_models_default_reason *model = docs_error_as_default_reason(&result.base);
             check(model && docs_string_equal(docs_models_default_reason_get_detail(model), docs_string_view("access/needed")), label);

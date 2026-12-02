@@ -23,6 +23,9 @@ func TestErrorDocumentationOverHTTP(t *testing.T) {
 		reason      string
 		checkReason bool
 	}{
+		{name: "output-absent-with-body-reason", status: 200, body: `{"detail":"from body","reason":".."}`},
+		{name: "output-absent-with-body-null", status: 200, body: `{"detail":"from body","reason":null}`},
+		{name: "output-header-wins", status: 200, body: `{"detail":"from body","reason":".."}`, headers: map[string]string{"X-Error-Reason": "access/needed"}},
 		{name: "default-known", code: "DefaultReason", status: 419, body: `{"message":"problem"}`, page: "DefaultReason/reason-access%2Fneeded", reason: "access/needed", checkReason: true},
 		{name: "default-empty", code: "DefaultEmptyReason", status: 420, body: `{"message":"problem"}`, page: "DefaultEmptyReason/reason-", checkReason: true},
 		{name: "default-explicit-null", code: "DefaultReason", status: 419, body: `{"message":"problem","detail":null}`, page: "DefaultReason"},
@@ -76,6 +79,8 @@ func TestErrorDocumentationOverHTTP(t *testing.T) {
 		{name: "body-identity", status: 403, body: `{"__type":"Denied","detail":"access/needed","message":"problem"}`, page: "Denied/reason-access%2Fneeded", reason: "access/needed", checkReason: true},
 		{name: "status-identity", status: 418, body: `{"failureReason":"..","message":"problem"}`, page: "MappedReasonError/reason-%2E%2E", reason: "..", checkReason: true},
 		{name: "header-reason", code: "HeaderError", status: 409, body: `{"reason":"future","message":"problem"}`, headers: map[string]string{"X-Error-Reason": "access/needed"}, page: "HeaderError/reason-access%2Fneeded", reason: "access/needed", checkReason: true},
+		{name: "header-absent-with-body-reason", code: "HeaderError", status: 409, body: `{"reason":"..","message":"problem"}`, page: "HeaderError"},
+		{name: "header-absent-with-body-null", code: "HeaderError", status: 409, body: `{"reason":null,"message":"problem"}`, page: "HeaderError"},
 		{name: "header-empty", code: "HeaderError", status: 409, body: `{"message":"problem"}`, headers: map[string]string{"X-Error-Reason": ""}, page: "HeaderError/reason-", checkReason: true},
 		{name: "header-future", code: "HeaderError", status: 409, body: `{"message":"problem"}`, headers: map[string]string{"X-Error-Reason": "future"}, page: "HeaderError", reason: "future", checkReason: true},
 		{name: "header-identity-precedence", code: "HeaderError", status: 409, body: `{"__type":"Denied","detail":"access/needed","message":"problem"}`, headers: map[string]string{"X-Error-Reason": ".."}, page: "HeaderError/reason-%2E%2E", reason: "..", checkReason: true},
@@ -121,7 +126,17 @@ func TestErrorDocumentationOverHTTP(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = client.Inspect(context.Background(), sdk.Unit{})
+			output, err := client.Inspect(context.Background(), sdk.Unit{})
+			if requests.Load() != 1 {
+				t.Errorf("requests = %d", requests.Load())
+			}
+			header, hasHeader := test.headers["X-Error-Reason"]
+			if test.status == 200 {
+				if err != nil || output.GetDetail() != "from body" || output.HasReason() != hasHeader || string(output.GetReason()) != header {
+					t.Fatalf("unexpected result: %#v, %v", output, err)
+				}
+				return
+			}
 			var service *sdk.ServiceError
 			if !errors.As(err, &service) {
 				t.Fatalf("not a service error: %T %v", err, err)
@@ -136,8 +151,11 @@ func TestErrorDocumentationOverHTTP(t *testing.T) {
 			if service.Metadata.Status != test.status || service.Metadata.RequestID != "error-docs-request" || string(service.Metadata.Body) != test.body {
 				t.Errorf("lost HTTP metadata: %#v", service.Metadata)
 			}
-			if requests.Load() != 1 {
-				t.Errorf("requests = %d", requests.Load())
+			if test.code == "HeaderError" {
+				modeled, ok := err.(*sdk.HeaderError)
+				if !ok || modeled.HasReason() != hasHeader || string(modeled.GetReason()) != header {
+					t.Fatalf("unexpected header error: %#v", err)
+				}
 			}
 			if test.checkReason {
 				var reason string

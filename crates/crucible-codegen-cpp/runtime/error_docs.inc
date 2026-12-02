@@ -1,4 +1,3 @@
-            modeled = apply_headers(matches[0], *traits, response, modeled);
             if (documentation) {
                 const auto* member = documentation->find("reasonMember");
                 if (member && string(*member)) {
@@ -10,4 +9,4 @@
                     }
                 }
             }
-            const auto error = errors_(matches[0], modeled, metadata); if (error) return {metadata, error};
+            if (const auto error = errors_(matches[0], modeled, metadata)) return {metadata, error};
