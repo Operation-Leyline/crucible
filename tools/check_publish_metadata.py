@@ -113,8 +113,8 @@ def notice_problems(package, notice):
     return []
 
 
-def publish_order(packages):
-    """Dependencies first; ties broken by name so the order is deterministic.
+def publish_order(packages, priority=()):
+    """Dependencies first, with optional priority for eligible crates.
 
     Dev-dependency cycles do not constrain publishing (cargo strips the version
     from a dev-dependency that has a path), so only normal and build edges count.
@@ -127,14 +127,17 @@ def publish_order(packages):
         }
         for p in packages
     }
+    rank = {name: index for index, name in enumerate(priority)}
     order, done = [], set()
     while len(done) < len(deps):
         ready = sorted(n for n, d in deps.items() if n not in done and d <= done)
         if not ready:
             cycle = sorted(set(deps) - done)
             raise ValueError(f"dependency cycle among: {', '.join(cycle)}")
-        order.extend(ready)
-        done.update(ready)
+        preferred = min(ready, key=lambda name: rank.get(name, len(rank)))
+        layer = [preferred] if preferred in rank else ready
+        order.extend(layer)
+        done.update(layer)
     return order
 
 

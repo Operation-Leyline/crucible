@@ -7,7 +7,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import check_publish_metadata as check
+if __package__:
+    from . import check_publish_metadata as check
+else:
+    import check_publish_metadata as check
 
 
 def package(name, deps=(), **overrides):

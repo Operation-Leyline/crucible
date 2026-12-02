@@ -2,9 +2,9 @@
 
 Crucible versions are released manually as GitHub tags (`vX.Y.Z`) and releases.
 The framework and generators
-share `[workspace.package].version`. Crucible is not distributed through
-crates.io: consumers depend on a release tag by git, and this workflow publishes
-no registry packages.
+share `[workspace.package].version`. Starting with 0.10.0, 36 library crates
+also publish to crates.io. GitHub Releases distribute the CLI and LSP binaries.
+The crates.io packages named `crucible` and `crucible-cli` belong to other projects.
 
 Every release has an entry in the [CHANGELOG](../CHANGELOG.md). Upgrading
 consumers start at [Migrating between releases](migrating.md).
@@ -121,7 +121,7 @@ requirements in member manifests, every lockfile that pins workspace crates
 (the core, e2e and Leyline locks and each standalone consumer under
 `tests/consumers/`), the tag in the install snippets of the docs listed in
 `VERSIONED_DOCS` (the `crucible-api` README, `docs/explorer.md`,
-`docs/framework.md` and `docs/json-schema.md`) and in the `--tag` commands of `COMMAND_DOCS` (`README.md`
+`docs/framework.md` and `docs/json-schema.md`) and in the installer URLs and `--tag` commands of `COMMAND_DOCS` (`README.md`
 and `docs/quickstart.md`). It prints each file it changed, one per line, and nothing
 else on standard output, so that list is the set to stage and review; do not
 keep a separate list by hand. Staging it first lets `git diff --cached` show
@@ -225,3 +225,30 @@ does not prove publication; check the publish job and GitHub release.
 If creating the GitHub release fails after its tag was created, inspect the
 tag's commit and the successful qualification before completing the existing
 release manually. Do not move or reuse a published version tag.
+
+### Publishing library crates
+
+From a clean checkout of the qualified release tag, validate the package
+metadata and preview the plan:
+
+```sh
+python3 tools/check_publish_metadata.py
+python3 tools/publish_crates.py --dry-run
+```
+
+The dry run checks each Cargo package file list. The publish helper uploads
+one crate at a time in dependency order, starting with `crucible-wire` and
+`crucible-client-runtime-rust`. Use Cargo's configured crates.io credential
+provider or set `CARGO_REGISTRY_TOKEN` in the environment before publishing:
+
+```sh
+python3 tools/publish_crates.py --skip-published --wait-on-rate-limit
+```
+
+The same command resumes an interrupted run by checking each exact version
+in the crates.io sparse index. The initial new-crate quota allows a burst of
+five crates and refills one slot every ten minutes. With
+`--wait-on-rate-limit`, the helper waits after an HTTP 429 and stops on other
+errors. To publish only the Rust SDK runtimes first, add
+`--only crucible-wire,crucible-client-runtime-rust`. Any dependencies outside
+an `--only` selection must already be available on crates.io.

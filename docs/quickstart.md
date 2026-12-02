@@ -4,13 +4,13 @@ You need Rust 1.88 or newer. Install the prebuilt `crucible` CLI on macOS or
 Linux:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Operation-Leyline/crucible/releases/download/v0.9.0/crucible-cli-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Operation-Leyline/crucible/releases/download/v0.10.0/crucible-cli-installer.sh | sh
 ```
 
 On Windows, run in PowerShell:
 
 ```powershell
-Invoke-RestMethod https://github.com/Operation-Leyline/crucible/releases/download/v0.9.0/crucible-cli-installer.ps1 | Invoke-Expression
+Invoke-RestMethod https://github.com/Operation-Leyline/crucible/releases/download/v0.10.0/crucible-cli-installer.ps1 | Invoke-Expression
 ```
 
 Create and run the starter:
@@ -97,7 +97,7 @@ To build the CLI from source, use the release tag. `crucible-cli` on crates.io
 is an unrelated package:
 
 ```sh
-cargo install --git https://github.com/Operation-Leyline/crucible --tag v0.9.0 crucible-cli --locked
+cargo install --git https://github.com/Operation-Leyline/crucible --tag v0.10.0 crucible-cli --locked
 ```
 
 ## Editor support

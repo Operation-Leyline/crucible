@@ -167,15 +167,30 @@ version = "0.1.0"
                     command = root / doc
                     current = command.read_text()
                     command.write_text("cargo install --git https://example.test/c --tag v0.1.0 crucible-cli --locked\n")
-                    with self.assertRaisesRegex(ValueError, "must use --tag v0.2.0"):
+                    with self.assertRaisesRegex(ValueError, "must use version v0.2.0"):
                         check(root, "0.2.0")
                     command.write_text("no install command\n")
-                    with self.assertRaisesRegex(ValueError, "no --tag install command"):
+                    with self.assertRaisesRegex(ValueError, "no versioned CLI install command"):
                         check(root, "0.2.0")
                     command.write_text(current)
                     check(root, "0.2.0")
             readme.unlink()
             with self.assertRaisesRegex(ValueError, "is missing"):
+                check(root, "0.2.0")
+
+    def test_prepare_updates_installer_urls_without_a_cargo_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.fixture(root)
+            readme = root / "README.md"
+            readme.write_text(
+                "https://github.com/Operation-Leyline/crucible/releases/download/v0.1.0/crucible-cli-installer.sh\n"
+                "https://github.com/Operation-Leyline/crucible/releases/download/v0.1.0/crucible-cli-installer.ps1\n"
+            )
+            prepare(root, "0.2.0")
+            self.assertEqual(readme.read_text().count("/releases/download/v0.2.0/"), 2)
+            readme.write_text(readme.read_text().replace("v0.2.0", "v0.1.0", 1))
+            with self.assertRaisesRegex(ValueError, "must use.*v0.2.0"):
                 check(root, "0.2.0")
 
     def test_prepare_updates_both_lockfiles_without_upgrading_dependencies_or_examples(self):

@@ -15,56 +15,12 @@ version's section when it is prepared.
 
 ## [Unreleased]
 
-### Fixed
-
-- SDK release planning uses the strongest applicable change recorded in
-  `sdk-changes.toml` since the previous release.
-
-- The Rust client rejects form feed in JSON response bodies while preserving
-  omitted document payloads and explicit JSON null.
-
-- Publishable Rust crate packages include the repository NOTICE.
-
-- TypeScript SDK calls generate an idempotency token per invocation without
-  changing the caller’s input. Retries reuse the same token and serialized
-  body.
-- TypeScript content digest middleware forwards a fresh request with the exact
-  bytes it hashed, avoiding request body cancellation in Node.
-- TypeScript SDK outputs and modeled errors read header-bound fields only
-  from their HTTP headers.
-
-- A number in place of a tagged enum keeps its member, map-entry or list-index
-  path when the JSON is valid. Malformed bodies still have an empty path.
-
-- Server request decoding names the failing member using the validation path
-  grammar (for example `parameters/p` and `items/1/count`). Malformed JSON,
-  including HTTP JSON payloads, keeps its empty field path.
-
-- Python falls back to the service exception for malformed modeled errors,
-  retaining HTTP metadata and retry classification. Response headers are the
-  sole source of header-bound members in successful and error responses.
-
-- TypeScript JSON serialization preserves negative zero as `-0.0` for float
-  members and decoded documents. Positive zero remains `0`.
-
-- Rust and TypeScript call snippets preserve explicit clears from model examples.
-  Rust snippets use the builder’s clear method, including collision suffixes;
-  TypeScript snippets keep the member as `null`.
-
-- Lowering refuses `clearable` on `@token` members: idempotency tokens identify
-  requests, and clearing one would remove the key that makes retries safe.
-
-- Client-audience outputs retain the “Returns only what the caller may see.”
-  note when visible requirements accompany an internal filter. Descriptions
-  and OpenAPI mark these requirement lists with `filtered: true`. Resource
-  identifiers retain declaration order even without permissions, so composite
-  scope identities detect reordering; older release snapshots still load.
-
-- Release header validation also reserves built-in content-digest, method
-  refusal, response streaming and explorer security headers, preventing the
-  release value from overwriting middleware or protocol metadata.
+## [0.10.0] - 2026-12-02
 
 ### Added
+
+- The 36 library crates are available for crates.io publication in dependency
+  order through `tools/publish_crates.py`.
 
 - Rust SDKs can release through Cargo sparse registries and use crates.io
   Trusted Publishing. TypeScript SDKs can use npm Trusted Publishing.
@@ -427,6 +383,53 @@ version's section when it is prepared.
   `anonymous`.
 
 ### Fixed
+
+- SDK release planning uses the strongest applicable change recorded in
+  `sdk-changes.toml` since the previous release.
+
+- The Rust client rejects form feed in JSON response bodies while preserving
+  omitted document payloads and explicit JSON null.
+
+- Publishable Rust crate packages include the repository NOTICE.
+
+- TypeScript SDK calls generate an idempotency token per invocation without
+  changing the caller’s input. Retries reuse the same token and serialized
+  body.
+- TypeScript content digest middleware forwards a fresh request with the exact
+  bytes it hashed, avoiding request body cancellation in Node.
+- TypeScript SDK outputs and modeled errors read header-bound fields only
+  from their HTTP headers.
+
+- A number in place of a tagged enum keeps its member, map-entry or list-index
+  path when the JSON is valid. Malformed bodies still have an empty path.
+
+- Server request decoding names the failing member using the validation path
+  grammar (for example `parameters/p` and `items/1/count`). Malformed JSON,
+  including HTTP JSON payloads, keeps its empty field path.
+
+- Python falls back to the service exception for malformed modeled errors,
+  retaining HTTP metadata and retry classification. Response headers are the
+  sole source of header-bound members in successful and error responses.
+
+- TypeScript JSON serialization preserves negative zero as `-0.0` for float
+  members and decoded documents. Positive zero remains `0`.
+
+- Rust and TypeScript call snippets preserve explicit clears from model examples.
+  Rust snippets use the builder’s clear method, including collision suffixes;
+  TypeScript snippets keep the member as `null`.
+
+- Lowering refuses `clearable` on `@token` members: idempotency tokens identify
+  requests, and clearing one would remove the key that makes retries safe.
+
+- Client-audience outputs retain the “Returns only what the caller may see.”
+  note when visible requirements accompany an internal filter. Descriptions
+  and OpenAPI mark these requirement lists with `filtered: true`. Resource
+  identifiers retain declaration order even without permissions, so composite
+  scope identities detect reordering; older release snapshots still load.
+
+- Release header validation also reserves built-in content-digest, method
+  refusal, response streaming and explorer security headers, preventing the
+  release value from overwriting middleware or protocol metadata.
 
 - Rust server bindings of a model with typed permissions compile on the
   MSRV (Rust 1.88): an operation's `REQUIREMENTS` names its clauses as a
