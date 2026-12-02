@@ -1,6 +1,7 @@
 use super::{enum_constant, field, literal, ty};
 use crucible_codegen_common::docs;
 use crucible_ir::ir::{DocNotes, Member, Service, Shape, SimpleKind};
+use std::collections::BTreeSet;
 
 /// Doc comment with the model's notes, then the native deprecation attribute
 /// so the compiler flags use sites.
@@ -148,6 +149,7 @@ pub fn emit(service: &Service) -> String {
                 out.push_str(&super::error_docs::accessor(service, id));
                 let mut params = Vec::new();
                 let mut initializers = Vec::new();
+                let mut used = BTreeSet::from([name.to_owned()]);
                 for member in &structure.members {
                     let field = field(&member.name);
                     let value = ty(service, &member.target);
@@ -158,15 +160,38 @@ pub fn emit(service: &Service) -> String {
                         params.push(format!("wire.Field<{value}>? {field}Presence"));
                         initializers.push(format!("_{field} = {field}"));
                         initializers.push(format!("_{field}Presence = {field}Presence"));
+                        used.insert(format!("{field}Presence"));
                     } else {
                         out.push_str(&format!("{member_docs}  final {value} {field};\n"));
                         params.push(format!("required this.{field}"));
                     }
+                    // A method can shadow an unqualified type used by this class.
+                    used.extend([field, value]);
                 }
                 if error { params.push("errors.ErrorMetadata metadata = const errors.ErrorMetadata()".into()); initializers.push("super(metadata)".into()); }
                 let params = if params.is_empty() {String::new()} else {format!("{{{}}}", params.join(", "))};
                 let initialization = if initializers.is_empty() { String::new() } else { format!(" : {}", initializers.join(", ")) };
                 out.push_str(&format!("  const {name}({params}){initialization};\n"));
+                for member in structure.members.iter().filter(|m| m.clearable) {
+                    let base = format!("clear{}", variant(&field(&member.name)));
+                    let mut method = base.clone();
+                    let mut suffix = 2;
+                    while !used.insert(method.clone()) {
+                        method = format!("{base}{suffix}");
+                        suffix += 1;
+                    }
+                    out.push_str(&format!("  /// Returns a copy that clears this member by sending JSON null.\n  {name} {method}() => {name}(\n"));
+                    for other in &structure.members {
+                        let field = field(&other.name);
+                        if other.name == member.name {
+                            out.push_str(&format!("    {field}Presence: const wire.Field.nullValue(),\n"));
+                        } else {
+                            let parameter = if other.optional_on_client() { format!("{field}Presence") } else { field };
+                            out.push_str(&format!("    {parameter}: this.{parameter},\n"));
+                        }
+                    }
+                    out.push_str("  );\n");
+                }
                 out.push_str(&format!("  factory {name}.fromWire(core.Object? value, wire.WireContext context{}) {{\n    {}wire.wireObject(value);\n    return {name}(\n", if error {", {errors.ErrorMetadata metadata = const errors.ErrorMetadata()}"} else {""}, if structure.members.is_empty() { "" } else { "final object = " }));
                 for member in &structure.members {
                     out.push_str(&format!("      {}{}: context.{}<{}>({}, object),\n", field(&member.name), if member.optional_on_client() { "Presence" } else { "" }, if member.optional_on_client() {"optional"} else {"read"}, ty(service, &member.target), literal(&member.name)));

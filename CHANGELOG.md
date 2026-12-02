@@ -15,6 +15,12 @@ version's section when it is prepared.
 
 ## [Unreleased]
 
+### Added
+
+- Ruby, PHP, Dart, Swift, C, C++, and R SDKs support `clearable` input members,
+  including JSON payloads marked `clearable`. Omission keeps the value,
+  explicit null clears it, and a supplied value replaces it. (#493)
+
 ### Fixed
 
 - Prefer the `X-Crucible-Error` header when Java and Kotlin SDKs identify service errors. (#418)

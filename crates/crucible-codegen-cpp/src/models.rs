@@ -250,6 +250,21 @@ impl<'a> Layout<'a> {
                             format!(" : {}", initializers.join(", "))
                         }
                     ));
+                    let mut used: BTreeSet<_> =
+                        structure.members.iter().map(|m| field(&m.name)).collect();
+                    used.insert(name.to_owned());
+                    for member in structure.members.iter().filter(|m| m.clearable) {
+                        let field = field(&member.name);
+                        let base = format!("clear_{field}");
+                        let mut name = base.clone();
+                        let mut suffix = 2;
+                        while !used.insert(name.clone()) {
+                            name = format!("{base}{suffix}");
+                            suffix += 1;
+                        }
+                        let ty = self.ty(&id, &member.target);
+                        header.push_str(&format!("    /** Clears this input member by sending explicit JSON null. */\n    void {name}() {{ this->{field} = {runtime}::Field<{ty}>::null(); }}\n"));
+                    }
                     header.push_str(&format!("    /** Diagnostic representation with sensitive data redacted. */\n    friend std::string debug_string([[maybe_unused]] const {name}& model) {{ {runtime}::Debug debug({});\n", literal(name)));
                     for m in &structure.members {
                         let sensitive = shape.sensitive()

@@ -143,7 +143,8 @@ HttpRequest ClientRuntime::prepare(const Json& operation, const Json& input) con
     const auto& payload = bindings.at("payload");
     if (!payload.is_null()) {
         const auto found = values.find(payload.array()[0].string());
-        if (found != values.end() && !found->second.is_null()) {
+        const auto* clearable = bindings.find("clearablePayload");
+        if (found != values.end() && (!found->second.is_null() || (clearable && clearable->boolean()))) {
             const auto* kind = bindings.find("payloadKind");
             if (kind && kind->string() == "string") request.body = found->second.string();
             else if (kind && kind->string() == "document") request.body = document(*schema_, payload_target(*schema_, operation.at("input").string(), bindings), found->second, true).dump();

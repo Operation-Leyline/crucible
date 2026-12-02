@@ -94,7 +94,8 @@ internal final class ClientRuntime: Sendable {
             for member in members { let name = try member.string; if let value = values[name] { object[name] = value } }
             body = try codec.document(op["input"]!.string, .object(object), encode: true).data(); headers["content-type"] = "application/json"
         }
-        if let payload = try Self.payload(bindings), let value = values[payload.0], value != .null {
+        if let payload = try Self.payload(bindings), let value = values[payload.0],
+           value != .null || bindings["clearablePayload"]?.flag == true {
             switch bindings["payloadKind"]?.text ?? "blob" {
             case "string": body = try Data(value.string.utf8)
             case "document": body = try codec.document(codec.member(op["input"]!.string, payload.0)["target"]!.string, value, encode: true).data()

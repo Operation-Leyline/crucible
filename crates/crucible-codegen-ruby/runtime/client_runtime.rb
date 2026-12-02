@@ -125,7 +125,7 @@ module CrucibleGenerated
           body, headers['content-type'] = ExactJson.encode(@codec.document(op.fetch('input'), object, encode: true)), 'application/json'
         end
         payload = bindings['payload']
-        if payload && values[payload[0]]
+        if payload && (values[payload[0]] || (bindings['clearablePayload'] && values.key?(payload[0])))
           value = values[payload[0]]
           body = case bindings.fetch('payloadKind', 'blob')
           when 'string' then WireCodec.string(value).encode(::Encoding::UTF_8)

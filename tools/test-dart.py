@@ -12,7 +12,7 @@ import threading
 
 from sdk_test_support import ROOT, describe_sdk, run, snippets, weather
 from sdk_error_docs_fixture import error_docs_fixture, required_document_model
-from sdk_conformance_model import qualification_model
+from sdk_conformance_model import add_clearable_inputs, qualification_model
 from sdk_cru_packages import copy_package, rename_shapes, replace_once, write_package
 from dart_http_fixture import fixture
 
@@ -38,7 +38,7 @@ def qualify(output):
     qualify_error_documentation(output)
     package = output / "sdk"
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "dart",
-        str(qualification_model(output)), "--out", str(package), "--package-name", "weather_client")
+        str(add_clearable_inputs(qualification_model(output))), "--out", str(package), "--package-name", "weather_client")
     manifest = json.loads((package / "pubspec.yaml").read_text())
     manifest["dev_dependencies"] = {"test": "^1.25.15"}
     (package / "pubspec.yaml").write_text(json.dumps(manifest), encoding="utf-8")
@@ -65,6 +65,7 @@ void main() {
     with weather() as endpoint, fixture() as fixture_url:
         fixtures = {"weatherUrl": endpoint, "fixtureUrl": fixture_url,
             "retryCases": (ROOT / "tests/conformance/retry.json").read_text(),
+            "clearableCases": (ROOT / "tests/conformance/clearable-serialization.json").read_text(),
             "headerCases": (ROOT / "tests/conformance/header-lists.json").read_text(),
             "serializationCases": (ROOT / "tests/conformance/serialization.json").read_text()}
         (tests / "fixtures.dart").write_text("\n".join(

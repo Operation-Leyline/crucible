@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 from sdk_test_support import ROOT, describe_sdk, run, snippets, weather
 from sdk_cru_packages import replace_once
+from sdk_conformance_model import add_clearable_inputs
 from sdk_native_docs_model import qualification_model
 from sdk_http_fixture import fixture
 from r_http_fixture import edge_fixture
@@ -106,7 +107,7 @@ def qualify_error_docs(output):
 def qualify(output):
     qualify_error_docs(output)
     package = output / "sdk"
-    model_path = qualification_model(output)
+    model_path = add_clearable_inputs(qualification_model(output))
     (model_path / "exact.cru").write_text(EXACT_VALUES, encoding="utf-8", newline="\n")
     replace_once(model_path, "        clientToken?: string\n",
                  "        clientToken?: string\n        exactValues?: ExactValues\n")
@@ -122,6 +123,7 @@ def qualify(output):
         run(RSCRIPT, str(ROOT / "crates/crucible-codegen-r/tests/runtime.R"), str(library),
             env=dict(os.environ, WEATHER_URL=endpoint, FIXTURE_URL=fixture_url,
                      RETRY_CASES=str(ROOT / "tests/conformance/retry.json"),
+                     CLEARABLE_CASES=str(ROOT / "tests/conformance/clearable-serialization.json"),
                      HEADER_CASES=str(ROOT / "tests/conformance/header-lists.json")))
         run(RSCRIPT, str(ROOT / "crates/crucible-codegen-r/tests/proxy.R"), str(library),
             env=dict(os.environ, http_proxy=fixture_url, https_proxy=fixture_url,

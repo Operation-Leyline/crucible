@@ -334,7 +334,7 @@ status crucible_generated_binding_prepare(arena *storage, const yyjson_val *sche
     if (yyjson_is_arr(payload)) {
         string member = text(yyjson_arr_get((yyjson_val *)payload, 0));
         const yyjson_val *value = yyjson_obj_getn((yyjson_val *)input, member.data, member.length);
-        if (value && !yyjson_is_null(value)) {
+        if (value && (!yyjson_is_null(value) || yyjson_get_bool((yyjson_val *)get(bindings, "clearablePayload")))) {
             const yyjson_val *kind = get(bindings, "payloadKind");
             if (named(kind, "string")) { string raw = text(value); request.body = (crucible_generated_blob){(const unsigned char *)raw.data, raw.length}; }
             else if (named(kind, "document")) {

@@ -176,6 +176,7 @@ pub fn capabilities() -> crucible_ir::Capabilities {
         crucible_ir::Feature::BigInteger,
         crucible_ir::Feature::BigDecimal,
         crucible_ir::Feature::Sparse,
+        crucible_ir::Feature::Clearable,
     ])
 }
 

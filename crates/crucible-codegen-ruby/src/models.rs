@@ -159,6 +159,9 @@ pub fn emit(service: &Service, options: &Options) -> Vec<File> {
                             docs::escape_block(&deprecated.note())
                         ));
                     }
+                    if member.clearable {
+                        text.push_str("Omit this keyword to leave the value unchanged, or pass nil to clear it.\n\n");
+                    }
                     let kind = yard_type(service, &member.target);
                     if member.optional_on_client() {
                         text.push_str(&format!("@return [{kind}, nil] nil when sent as null; {{Runtime::UNSET}} when omitted"));

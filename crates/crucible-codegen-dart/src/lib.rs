@@ -381,6 +381,7 @@ pub fn capabilities() -> crucible_ir::Capabilities {
         Feature::ErrorPayload,
         Feature::MediaTypeHeaders,
         Feature::Sparse,
+        Feature::Clearable,
         Feature::ErrorDocumentation,
         Feature::VersionHeader,
         Feature::UnversionedRequired,

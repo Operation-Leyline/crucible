@@ -116,7 +116,8 @@ final class ClientRuntime
             $headers['content-type'] = 'application/json';
         }
         $payload = $bindings->get('payload');
-        if (is_array($payload) && isset($values[$payload[0]])) {
+        if (is_array($payload) && (isset($values[$payload[0]])
+            || ($bindings->get('clearablePayload') === true && array_key_exists($payload[0], $values)))) {
             $value = $values[$payload[0]];
             $kind = $bindings->get('payloadKind') ?? 'blob';
             if ($kind === 'string') $body = WireCodec::string($value);

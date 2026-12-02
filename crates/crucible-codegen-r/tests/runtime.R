@@ -13,6 +13,25 @@ fake <- function(handler) {
   state
 }
 sdk <- function(fake, ...) WeatherClient(client_config(endpoint = 'https://example.invalid', transport = fake$send, base_delay = 0, ...))
+captured <- fake(function(...) response(204L, ''))
+client <- sdk(captured)
+rows <- jsonlite::fromJSON(Sys.getenv('CLEARABLE_CASES'), simplifyVector = FALSE)$cases
+for (row in rows) {
+  value <- switch(row$expect$states$description, absent = UNSET, null = NULL, value = 'set')
+  client$update_clearable(UpdateClearableInput(description = value))
+}
+check(identical(lapply(captured$requests, function(request) rawToChar(request$body)),
+                lapply(rows, function(row) row$expect$json)), 'Clearable member request states')
+captured <- fake(function(...) response(204L, ''))
+client <- sdk(captured)
+for (value in list(UNSET, NULL, ClearablePayload(marker = 'set'))) {
+  client$update_clearable_payload(UpdateClearablePayloadInput(value = value))
+}
+client$update_optional_payload(UpdateOptionalPayloadInput(value = NULL))
+check(identical(lapply(captured$requests, function(request) if (is.null(request$body)) NULL else rawToChar(request$body)),
+                list(NULL, 'null', '{"marker":"set"}', NULL)), 'Clearable JSON payload request states')
+check(identical(captured$requests[[2L]]$headers[['content-type']], 'application/json'), 'Content type of a cleared payload')
+
 test <- fake(function(attempt, request) {
   check(is.null(request$headers$authorization), 'Public operation has no bearer header')
   response(204L, '')

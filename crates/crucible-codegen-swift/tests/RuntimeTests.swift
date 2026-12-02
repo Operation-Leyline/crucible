@@ -21,6 +21,36 @@ private actor Counter {
     func next() -> Int { value += 1; return value }
 }
 final class RuntimeTests: XCTestCase, @unchecked Sendable {
+    func testClearableRequests() async throws {
+        let fake = FakeTransport { _, _, _ in response(204, "") }
+        let client = try WeatherClient(ClientConfig(endpoint: "http://127.0.0.1", transport: fake))
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["CLEARABLE_CASES"])
+        let corpus = try JSONValue(data: Data(contentsOf: URL(fileURLWithPath: path)))
+        var expected: [String?] = []
+        for row in try XCTUnwrap(corpus["cases"]).array {
+            let expect = try XCTUnwrap(row["expect"])
+            var input = UpdateClearableInput()
+            switch try expect["states"]!["description"]!.string {
+            case "absent": break
+            case "null": input.clearDescription()
+            case "value": input.descriptionValue = "set"
+            default: XCTFail("Unexpected clearable test state")
+            }
+            _ = try await client.updateClearable(input)
+            expected.append(try expect["json"]!.string)
+        }
+        var clear = UpdateClearablePayloadInput()
+        clear.clearValue()
+        for input in [UpdateClearablePayloadInput(), clear, UpdateClearablePayloadInput(value: ClearablePayload(marker: "set"))] {
+            _ = try await client.updateClearablePayload(input)
+        }
+        _ = try await client.updateOptionalPayload(UpdateOptionalPayloadInput(valuePresence: .null))
+        expected.append(contentsOf: [nil, "null", #"{"marker":"set"}"#, nil])
+        let requests = await fake.requests
+        XCTAssertEqual(requests.map { $0.body.map { String(decoding: $0, as: UTF8.self) } }, expected)
+        XCTAssertEqual(requests[expected.count - 3].headers["content-type"], "application/json")
+    }
+
     func testPublicAuthAndDotLabels() async throws {
         let publicTransport = FakeTransport { _, request, _ in
             XCTAssertNil(request.headers["authorization"])

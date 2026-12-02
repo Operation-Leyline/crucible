@@ -136,7 +136,8 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
     body <- charToRaw(enc2utf8(json_encode(.crucible_document(object, op$input, TRUE)))); headers[['content-type']] <- 'application/json'
   }
   payload <- bindings$payload
-  if (!is.null(payload) && !is.null(values[[payload[[1L]]]])) {
+  if (!is.null(payload) && (!is.null(values[[payload[[1L]]]]) ||
+      (isTRUE(bindings$clearablePayload) && payload[[1L]] %in% names(values)))) {
     value <- values[[payload[[1L]]]]; kind <- bindings$payloadKind
     body <- if (identical(kind, 'string')) charToRaw(enc2utf8(.crucible_string(value))) else if (identical(kind, 'document')) charToRaw(enc2utf8(json_encode(.crucible_document(value, .crucible_shape(op$input)$members[[payload[[1L]]]]$target, TRUE)))) else openssl::base64_decode(value)
     if (!modelled_content_type) headers[['content-type']] <- payload[[2L]]
