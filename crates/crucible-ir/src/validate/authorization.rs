@@ -196,6 +196,9 @@ fn check(service: &Service, facts: Option<&PermissionFacts>) -> Vec<PermissionFi
     for operation in &service.operations {
         check.operation(operation);
     }
+    for channel in &service.channels {
+        check.channel(channel);
+    }
     check.findings
 }
 
@@ -269,6 +272,12 @@ impl<'a> Checker<'a> {
             .operations
             .iter()
             .flat_map(|op| op.requirements.clauses())
+            .chain(
+                self.service
+                    .channels
+                    .iter()
+                    .flat_map(|channel| channel.requirements.clauses()),
+            )
             .map(|clause| (&clause.resource, clause.permission.as_str()))
             .collect()
     }
@@ -669,8 +678,97 @@ impl<'a> Checker<'a> {
         self.other_instances(op);
     }
 
-    fn clause(&mut self, op: &'a Operation, index: usize, clause: &'a Requirement) {
-        let id = &op.id;
+    fn channel(&mut self, channel: &crate::ir::Channel) {
+        let id = &channel.id;
+        match &channel.requirements {
+            Requirements::Undeclared => {
+                if !channel.auth.is_empty() && !self.service.permissions.is_empty() {
+                    self.error("permissions.undeclared", id, None,
+                        "an authenticated channel declares its connect permissions with `requires`, or says `requires none`");
+                }
+                return;
+            }
+            _ if channel.auth.is_empty() => {
+                self.error(
+                    "permissions.anonymous",
+                    id,
+                    None,
+                    "a channel without authentication has no principal for connect permissions",
+                );
+                return;
+            }
+            Requirements::Pending { reason, .. } => {
+                if reason.trim().is_empty() {
+                    self.error(
+                        "permissions.reason",
+                        id,
+                        None,
+                        "`requires pending` needs a nonempty reason",
+                    );
+                } else {
+                    self.warning(
+                        "permissions.pending",
+                        id,
+                        None,
+                        format!(
+                            "`{}` has no declared connect permissions yet: {reason}",
+                            id.name()
+                        ),
+                    );
+                }
+            }
+            Requirements::List { clauses, .. } if clauses.is_empty() => {
+                self.error(
+                    "permissions.requires",
+                    id,
+                    None,
+                    "an empty permission list must be written as `requires none`",
+                );
+            }
+            _ => {}
+        }
+        let mut seen = BTreeSet::new();
+        for (index, clause) in channel.requirements.clauses().iter().enumerate() {
+            let Some(resource) = self.declared_permission(id, index, clause) else {
+                continue;
+            };
+            // A literal handshake path supplies no modeled input members.
+            // Only an unscoped root wildcard, or a handler obligation, can
+            // state a requirement independently of subsequent messages.
+            let available_at_connect = match clause.mode {
+                Mode::Check => resource.identifiers.len() == 1 && clause.bindings == [Binding::All],
+                Mode::Handler => clause.bindings.is_empty(),
+                Mode::Filter => false,
+            };
+            if !available_at_connect || clause.when.is_some() {
+                self.error("permissions.channel-binding", id, Some(index),
+                    "connect requirements cannot read message members or filter a listing; use `on Resource(*)` for a root resource, or `on Resource by handler`");
+            }
+            if !seen.insert((
+                &clause.resource,
+                &clause.permission,
+                clause.mode == Mode::Handler,
+            )) {
+                self.error(
+                    "permissions.duplicate-clause",
+                    id,
+                    Some(index),
+                    format!(
+                        "`{}` on `{}` is required twice",
+                        clause.permission,
+                        clause.resource.name()
+                    ),
+                );
+            }
+        }
+    }
+
+    fn declared_permission(
+        &mut self,
+        id: &ShapeId,
+        index: usize,
+        clause: &Requirement,
+    ) -> Option<&'a ResourcePermissions> {
         let at = Some(index);
         let Some(resource) = self.service.permissions.get(&clause.resource) else {
             let message = if !self.complete || self.facts.resources.contains_key(&clause.resource) {
@@ -698,7 +796,7 @@ impl<'a> Checker<'a> {
                 )
             };
             self.error("permissions.unknown", id, at, message);
-            return;
+            return None;
         };
         match resource.permission(&clause.permission) {
             None => {
@@ -753,6 +851,15 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        Some(resource)
+    }
+
+    fn clause(&mut self, op: &'a Operation, index: usize, clause: &'a Requirement) {
+        let id = &op.id;
+        let at = Some(index);
+        let Some(resource) = self.declared_permission(id, index, clause) else {
+            return;
+        };
         if clause.mode == Mode::Handler {
             if !clause.bindings.is_empty() || clause.when.is_some() {
                 self.error(

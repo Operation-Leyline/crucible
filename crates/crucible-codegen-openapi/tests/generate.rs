@@ -20,6 +20,31 @@ fn weather() -> crucible_ir::ir::Service {
 }
 
 #[test]
+fn channels_use_an_extension_with_message_schema_references() {
+    let service = crucible_ir::project(&load("channels"), crucible_ir::Audience::External).unwrap();
+    let output = generate(&service, &Options::default()).unwrap();
+    let document: Value = serde_json::from_str(&output).unwrap();
+    let channels = document["x-crucible-channels"].as_object().unwrap();
+    assert_eq!(channels.len(), 1);
+    let channel = &channels["example.channels#RunnerChannel"];
+    assert_eq!(channel["path"], "/runner/socket");
+    assert_eq!(channel["requirements"]["clauses"][0]["mode"], "check");
+    assert_eq!(channel["maxMessageBytes"], 131_072);
+    assert!(document["paths"].get("/runner/socket").is_none());
+    for field in ["clientMessageSchema", "serverMessageSchema"] {
+        let pointer = channel[field]["$ref"]
+            .as_str()
+            .unwrap()
+            .strip_prefix('#')
+            .unwrap();
+        assert!(document.pointer(pointer).is_some(), "{pointer}");
+    }
+    let unary: Value =
+        serde_json::from_str(&generate(&weather(), &Options::default()).unwrap()).unwrap();
+    assert!(unary.get("x-crucible-channels").is_none());
+}
+
+#[test]
 fn response_stream_documents_framing_and_item_schema() {
     let output = generate(&load("server-stream"), &Options::default()).unwrap();
     let path =

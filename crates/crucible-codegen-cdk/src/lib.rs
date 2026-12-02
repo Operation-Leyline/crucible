@@ -75,7 +75,7 @@ pub struct File {
 }
 
 pub fn emit(service: &Service, plan: &Plan, options: &Options) -> Result<Vec<File>, Diagnostics> {
-    let mut diagnostics = Diagnostics::default();
+    let mut diagnostics = crucible_codegen_infra::unsupported_channels(service);
     for (field, value) in [
         ("package_name", &options.package_name),
         ("package_version", &options.package_version),

@@ -20,6 +20,7 @@ use crate::lower_examples::Check;
 use crate::shape_id::ShapeId;
 
 mod authorization;
+mod channels;
 mod roles;
 
 pub use authorization::{
@@ -122,6 +123,7 @@ pub fn service(service: &Service, diagnostics: &mut Diagnostics) {
         self::operation(service, operation, diagnostics);
     }
     routes(&service.operations, diagnostics);
+    channels::validate(service, diagnostics);
     sender_lifecycle(service, diagnostics);
 }
 

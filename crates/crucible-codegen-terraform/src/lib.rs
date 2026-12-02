@@ -409,7 +409,7 @@ impl RequiredInputCheck<'_> {
 }
 
 pub fn emit(service: &Service, plan: &Plan, options: &Options) -> Result<Vec<File>, Diagnostics> {
-    let mut errors = Diagnostics::default();
+    let mut errors = crucible_codegen_infra::unsupported_channels(service);
     for id in service.shapes.keys().filter(|id| !id.is_prelude()) {
         if service
             .name_of(id)

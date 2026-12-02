@@ -34,6 +34,7 @@ use crate::diagnostic::{Diagnostic, deprecated_public};
 use crate::literal::resolve_enum_symbols;
 use crate::span::Span;
 
+mod channels;
 mod permissions;
 mod resources;
 mod roles;
@@ -424,6 +425,7 @@ fn decl_keyword(decl: &Decl) -> &'static str {
         Decl::Protocol(_) => "protocol",
         Decl::Resource(_) => "resource",
         Decl::Operation(_) => "operation",
+        Decl::Channel(_) => "channel",
         Decl::Template(_) => "template",
         Decl::Structure(_) => "structure",
         Decl::Union(_) => "union",
@@ -447,6 +449,7 @@ fn decl_name(decl: &Decl) -> Option<&Ident> {
         Decl::Service(block) | Decl::Protocol(block) => &block.name,
         Decl::Resource(r) => &r.name,
         Decl::Operation(o) => &o.name,
+        Decl::Channel(c) => &c.name,
         Decl::Structure(s) => &s.name,
         Decl::Union(u) => &u.name,
         Decl::Error(e) => &e.name,
@@ -5541,6 +5544,7 @@ impl<'a> Lowerer<'a> {
             .filter(|decl| matches!(decl.item.decl, Decl::Service(_)) && decl.ns == self.ns)
             .copied()
             .collect();
+        let single_service = services.len() == 1;
         let chosen = match (selected, services.as_slice()) {
             (Some(name), _) => {
                 let found = services
@@ -5601,6 +5605,7 @@ impl<'a> Lowerer<'a> {
         let mut not_found = None;
         let mut pagination = JsonMap::new();
         let mut operation_names: Vec<&Ident> = Vec::new();
+        let mut channel_names = None;
         let mut resource_names: Vec<&Ident> = Vec::new();
         let mut error_names: Vec<&Ident> = Vec::new();
         let mut role_clauses = roles::RoleClauses {
@@ -5624,6 +5629,7 @@ impl<'a> Lowerer<'a> {
                     | "roles"
                     | "scopes"
                     | "principals"
+                    | "channels"
             ) && !clauses.insert(name)
             {
                 self.error(
@@ -5661,6 +5667,15 @@ impl<'a> Lowerer<'a> {
                 }
                 ("protocol", ClauseValue::Value(Value::Ident(p))) => protocol = Some(p),
                 ("auth", ClauseValue::Value(Value::Ident(a))) => auth_scheme = Some(a),
+                ("channels", ClauseValue::Value(Value::List(values, _))) => {
+                    let names = channel_names.insert(Vec::new());
+                    for value in values {
+                        match value {
+                            Value::Ident(name) => names.push(name),
+                            other => self.error(file, other.span(), "expected a channel name"),
+                        }
+                    }
+                }
                 ("notFound", ClauseValue::Value(Value::Ident(e))) => not_found = Some(e),
                 ("principals", ClauseValue::Value(Value::Ident(e))) => {
                     role_clauses.principals = Some(e);
@@ -5907,6 +5922,13 @@ impl<'a> Lowerer<'a> {
         }
         lowered.sort_by(|a, b| a.id.name().cmp(b.id.name()));
         let (resources, resource_roots) = self.resources(&reached, &resource_names, &lowered);
+        let channels = self.channels(
+            file,
+            channel_names,
+            single_service,
+            &auth,
+            &mut auth_schemes,
+        );
 
         for root in &export_roots {
             self.named_types.insert(root.clone());
@@ -5931,6 +5953,7 @@ impl<'a> Lowerer<'a> {
             auth: auth.clone(),
             auth_schemes,
             operations: lowered,
+            channels,
             resources,
             resource_roots,
             export_roots,

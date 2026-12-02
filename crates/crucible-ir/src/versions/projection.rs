@@ -363,6 +363,7 @@ fn without_versions(service: &Service) -> Service {
         auth: service.auth.clone(),
         auth_schemes: service.auth_schemes.clone(),
         operations: service.operations.clone(),
+        channels: service.channels.clone(),
         resources: service.resources.clone(),
         resource_roots: service.resource_roots.clone(),
         export_roots: service.export_roots.clone(),
@@ -540,6 +541,13 @@ impl Undo<'_> {
             for slot in [&mut operation.input, &mut operation.output] {
                 if slot.as_ref() == Some(from) {
                     *slot = Some(to.clone());
+                }
+            }
+        }
+        for channel in &mut self.out.channels {
+            for root in [&mut channel.client_message, &mut channel.server_message] {
+                if root == from {
+                    *root = to.clone();
                 }
             }
         }
@@ -1362,7 +1370,10 @@ impl Undo<'_> {
         // A scheme the release's operations name is the release's; one
         // only operations added since name is the newer model's.
         let mut schemes = BTreeMap::new();
-        for scheme in &named {
+        for scheme in named
+            .iter()
+            .chain(self.out.channels.iter().flat_map(|channel| &channel.auth))
+        {
             let (first, second) = if released.contains(scheme) {
                 (&frozen.auth_schemes, &newer.auth_schemes)
             } else {
@@ -1595,6 +1606,12 @@ fn reached(service: &Service) -> BTreeSet<ShapeId> {
             .flat_map(|op| op.input.iter().chain(&op.output).chain(&op.errors))
             .chain(&service.errors)
             .chain(&service.export_roots)
+            .chain(
+                service
+                    .channels
+                    .iter()
+                    .flat_map(crate::ir::Channel::message_roots),
+            )
             .cloned(),
     )
 }

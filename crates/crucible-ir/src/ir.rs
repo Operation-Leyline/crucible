@@ -18,7 +18,9 @@ pub use serde_json::{Number, Value};
 
 use crate::shape_id::ShapeId;
 
+mod channel;
 pub mod permissions;
+pub use channel::Channel;
 pub use permissions::{
     Condition, Mode, Permission, PermissionTypes, Requirement, Requirements, ResourcePermissions,
     Tier,
@@ -60,6 +62,9 @@ pub struct Service {
     pub auth_schemes: BTreeMap<ShapeId, AuthScheme>,
     /// Sorted by name, so output does not depend on model file order.
     pub operations: Vec<Operation>,
+    /// WebSocket connections declared by this service, sorted by shape ID.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<Channel>,
     /// Resources bound to this service, including nested resources, with their
     /// design-time references and bindings.
     pub resources: BTreeMap<ShapeId, Resource>,
@@ -497,6 +502,11 @@ impl Service {
         capabilities: &crate::Capabilities,
     ) -> Result<(), crate::Diagnostics> {
         let mut requirements = self.requirements.clone();
+        requirements.extend(self.channels.iter().map(|channel| crate::FeatureUse {
+            feature: crate::Feature::Channels,
+            shape: channel.id.clone(),
+            source: ShapeId::prelude("channel"),
+        }));
         requirements.extend(self.shapes.iter().filter_map(|(id, shape)| {
             let Shape::Structure(shape) = shape else {
                 return None;

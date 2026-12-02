@@ -56,6 +56,12 @@ pub fn client_view(service: &Service) -> Service {
                 .chain(&service.errors)
                 .chain(&service.export_roots)
                 .chain(entries)
+                .chain(
+                    service
+                        .channels
+                        .iter()
+                        .flat_map(crate::ir::Channel::message_roots),
+                )
                 .cloned()
                 .chain(catalogue_roots(service, Audience::Internal)),
         )
@@ -110,6 +116,34 @@ pub fn client_view(service: &Service) -> Service {
     // A doc link to a removed operation is its text.
     result.retain_doc_links();
     result
+}
+
+/// Shapes reached exclusively through channels. They have a wire contract
+/// today, but no generated SDK source contract.
+pub fn channel_only_shapes(service: &Service) -> BTreeSet<ShapeId> {
+    if service.channels.is_empty() {
+        return BTreeSet::new();
+    }
+    let channel_shapes = reached(
+        &service.shapes,
+        service
+            .channels
+            .iter()
+            .flat_map(crate::ir::Channel::message_roots)
+            .cloned(),
+    );
+    let sdk_shapes = reached(
+        &service.shapes,
+        service
+            .operations
+            .iter()
+            .flat_map(|op| op.input.iter().chain(&op.output).chain(&op.errors))
+            .chain(&service.errors)
+            .chain(&service.export_roots)
+            .cloned()
+            .chain(catalogue_roots(service, Audience::Internal)),
+    );
+    channel_shapes.difference(&sdk_shapes).cloned().collect()
 }
 
 /// The enums a role catalogue names, which no operation need use: the
@@ -185,6 +219,9 @@ fn external(service: &Service, lenient: bool) -> Result<Service, Diagnostics> {
     result
         .operations
         .retain(|op| !service.internal && !op.internal);
+    result
+        .channels
+        .retain(|channel| !service.internal && !channel.internal);
     for op in &mut result.operations {
         op.errors
             .retain(|id| !service.shape(id).is_some_and(Shape::internal));
@@ -236,6 +273,12 @@ fn external(service: &Service, lenient: bool) -> Result<Service, Diagnostics> {
         .flat_map(|op| op.input.iter().chain(&op.output).chain(&op.errors))
         .chain(&result.errors)
         .chain(&result.export_roots)
+        .chain(
+            result
+                .channels
+                .iter()
+                .flat_map(crate::ir::Channel::message_roots),
+        )
         .cloned()
         .chain(catalogue_roots(service, Audience::External))
         .collect();
@@ -248,6 +291,11 @@ fn external(service: &Service, lenient: bool) -> Result<Service, Diagnostics> {
             check_target(service, &op.id, target, &mut diagnostics);
         }
         check_references(service, op, &mut diagnostics);
+    }
+    for channel in &result.channels {
+        for target in channel.message_roots() {
+            check_target(service, &channel.id, target, &mut diagnostics);
+        }
     }
     while let Some(id) = pending.pop() {
         if !reached.insert(id.clone()) {
@@ -465,6 +513,14 @@ fn drop_dangling(service: &mut Service) -> bool {
                 .all(|id| present.contains(id))
         });
         changed |= service.operations.len() != before;
+        let before = service.channels.len();
+        service.channels.retain(|channel| {
+            channel
+                .message_roots()
+                .iter()
+                .all(|id| present.contains(*id))
+        });
+        changed |= service.channels.len() != before;
         for op in &mut service.operations {
             let before = op.errors.len();
             op.errors.retain(|id| present.contains(id));
@@ -748,13 +804,23 @@ fn project_permissions(result: &mut Service) {
         });
     }
     let permissions = result.permissions.clone();
-    for op in &mut result.operations {
+    let requirements = result
+        .operations
+        .iter_mut()
+        .map(|op| &mut op.requirements)
+        .chain(
+            result
+                .channels
+                .iter_mut()
+                .map(|channel| &mut channel.requirements),
+        );
+    for requirements in requirements {
         // A pending reason is the server's migration note: the client
         // contract says nothing about the operation yet (§6.3).
-        if matches!(op.requirements, Requirements::Pending { .. }) {
-            op.requirements = Requirements::Undeclared;
+        if matches!(requirements, Requirements::Pending { .. }) {
+            *requirements = Requirements::Undeclared;
         }
-        if let Requirements::List { clauses, filtered } = &mut op.requirements {
+        if let Requirements::List { clauses, filtered } = requirements {
             let visible = |clause: &Requirement| {
                 permissions
                     .get(&clause.resource)
@@ -773,7 +839,7 @@ fn project_permissions(result: &mut Service) {
             // an empty list would read as a model that lists none, and a
             // shorter one as everything the caller must hold.
             if refusing {
-                op.requirements = if clauses.is_empty() {
+                *requirements = if clauses.is_empty() {
                     Requirements::Internal
                 } else {
                     Requirements::Partial {
@@ -787,7 +853,7 @@ fn project_permissions(result: &mut Service) {
                 // answers is narrowed, which the client is told without the
                 // permission being named. Not `Undeclared`, which the shared
                 // check refuses.
-                op.requirements = Requirements::None {
+                *requirements = Requirements::None {
                     docs: None,
                     filtered: true,
                 };

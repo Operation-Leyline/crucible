@@ -22,6 +22,7 @@ fn load(name: &str) -> Service {
 /// The packages written for the compiler to refuse: nothing to sample.
 const REFUSED: &[&str] = &[
     "body-name-collision-refusal",
+    "channel-refusals",
     "clearable-defaulted",
     "clearable-error",
     "clearable-header",

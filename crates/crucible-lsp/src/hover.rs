@@ -1038,6 +1038,7 @@ fn context(parsed: &Parsed, start: u32) -> Option<&'static str> {
         Decl::Resource(_) => "resource",
         Decl::Operation(operation) if in_example(&operation.entries) => "example",
         Decl::Operation(_) => "operation",
+        Decl::Channel(_) => "channel",
         Decl::Template(_) => "template",
         Decl::Structure(_) => "structure",
         Decl::Union(_) => "union",
@@ -1804,6 +1805,26 @@ fn render_item(item: &Item) -> String {
                 }
             }
             braces(&head, render_entries(&operation.entries))
+        }
+        Decl::Channel(channel) => {
+            use crucible_lang::ast::ChannelEntry;
+            braces(
+                &format!("channel {}", channel.name.name),
+                channel
+                    .entries
+                    .iter()
+                    .map(|entry| match entry {
+                        ChannelEntry::Path(path) => format!("path {}", quote(&path.value)),
+                        ChannelEntry::ClientMessage(name) => {
+                            format!("client message {}", name.name)
+                        }
+                        ChannelEntry::ServerMessage(name) => {
+                            format!("server message {}", name.name)
+                        }
+                        ChannelEntry::Requirement(requirement) => render_requirement(requirement),
+                    })
+                    .collect(),
+            )
         }
         Decl::Template(template) => braces(
             &format!("template {}", template.role.name),

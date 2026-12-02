@@ -58,6 +58,7 @@ const DECLARATIONS: &[&str] = &[
     "protocol",
     "resource",
     "operation",
+    "channel",
     "template",
     "structure",
     "union",
@@ -290,7 +291,7 @@ impl<'s> Parser<'s> {
         let next = self.kind(i + 2);
         let word_next = |word: &str| self.at_word_ahead(i + 2, word);
         match self.text(i) {
-            "service" | "protocol" | "union" | "error" | "template" => {
+            "service" | "protocol" | "union" | "error" | "template" | "channel" => {
                 named && next == Some(TokenKind::LBrace)
             }
             "resource" => named && (next == Some(TokenKind::LBrace) || word_next("in")),
@@ -865,6 +866,12 @@ impl<'s> Parser<'s> {
             }
             "resource" => Decl::Resource(self.resource()),
             "operation" => Decl::Operation(self.operation()),
+            "channel" => {
+                self.pos += 1;
+                let name = self.ident("a channel name");
+                let entries = self.braced(Self::channel_entry);
+                Decl::Channel(crate::ast::Channel { name, entries })
+            }
             "template" => {
                 self.pos += 1;
                 let role = self.ident("a role such as `lists` or `creates`");
@@ -1575,6 +1582,36 @@ impl<'s> Parser<'s> {
             attachment,
             entries,
         }
+    }
+
+    fn channel_entry(&mut self) -> Option<crate::ast::ChannelEntry> {
+        use crate::ast::ChannelEntry;
+
+        let start = self.here();
+        if self.eat_word("path") {
+            return Some(ChannelEntry::Path(self.string("a channel path in quotes")));
+        }
+        if self.at_word("client") || self.at_word("server") {
+            let client = self.eat_word("client");
+            if !client {
+                self.expect_word("server");
+            }
+            self.expect_word("message");
+            let name = self.ident("a message union name");
+            return Some(if client {
+                ChannelEntry::ClientMessage(name)
+            } else {
+                ChannelEntry::ServerMessage(name)
+            });
+        }
+        if self.at_word("requires") {
+            let doc = self.take_doc();
+            return Some(ChannelEntry::Requirement(Box::new(
+                self.requirement(doc, start),
+            )));
+        }
+        self.expected("`path`, `client message`, `server message` or `requires`");
+        None
     }
 
     fn op_entry(&mut self) -> Option<OpEntry> {

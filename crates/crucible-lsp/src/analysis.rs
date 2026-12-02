@@ -187,6 +187,7 @@ pub fn describe(decl: &Decl) -> Option<(String, Role, &Ident)> {
         Decl::Protocol(block) => ("protocol".into(), Role::Interface, &block.name),
         Decl::Resource(resource) => ("resource".into(), Role::Class, &resource.name),
         Decl::Operation(operation) => ("operation".into(), Role::Function, &operation.name),
+        Decl::Channel(channel) => ("channel".into(), Role::Interface, &channel.name),
         Decl::Structure(structure) => ("structure".into(), Role::Struct, &structure.name),
         Decl::Union(union) => ("union".into(), Role::Struct, &union.name),
         Decl::Error(error) => ("error".into(), Role::Class, &error.name),
@@ -522,6 +523,18 @@ impl Walker<'_> {
                 self.entries(&operation.entries);
             }
             Decl::Template(template) => self.entries(&template.entries),
+            Decl::Channel(channel) => {
+                use crucible_lang::ast::ChannelEntry;
+                for entry in &channel.entries {
+                    match entry {
+                        ChannelEntry::ClientMessage(name) | ChannelEntry::ServerMessage(name) => {
+                            self.reference_kind(name, Some(Role::Struct), UNION);
+                        }
+                        ChannelEntry::Requirement(requirement) => self.requirement(requirement),
+                        ChannelEntry::Path(_) => {}
+                    }
+                }
+            }
             Decl::Structure(structure) => {
                 for resource in structure.resource.iter().chain(&structure.also) {
                     self.reference_kind(resource, Some(Role::Class), RESOURCE);

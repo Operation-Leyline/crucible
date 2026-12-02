@@ -17,6 +17,9 @@ version's section when it is prepared.
 
 ### Added
 
+- Model WebSocket channels with typed client and server messages, connect
+  requirements, compatibility checks, and OpenAPI and reference metadata. (#499)
+
 - Ruby, PHP, Dart, Swift, C, C++, and R SDKs support `clearable` input members,
   including JSON payloads marked `clearable`. Omission keeps the value,
   explicit null clears it, and a supplied value replaces it. (#493)

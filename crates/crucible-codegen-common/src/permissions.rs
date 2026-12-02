@@ -558,13 +558,20 @@ pub fn registry(service: &Service, internal: bool) -> Value {
 /// `documentation`; `none` and `list` say `filtered` when internal filters
 /// narrow their answer. Each optional field is absent otherwise.
 pub fn requirements(service: &Service, op: &Operation) -> Option<Value> {
+    describe_requirements(service, &op.requirements)
+}
+
+pub(crate) fn describe_requirements(
+    service: &Service,
+    requirements: &Requirements,
+) -> Option<Value> {
     fn documented(mut value: Value, docs: Option<&String>) -> Value {
         if let Some(docs) = docs.map(|d| d.trim()).filter(|d| !d.is_empty()) {
             value["documentation"] = json!(docs);
         }
         value
     }
-    Some(match &op.requirements {
+    Some(match requirements {
         Requirements::Undeclared => return None,
         Requirements::None { docs, filtered } => {
             let mut value = json!({"kind": "none"});
@@ -620,7 +627,7 @@ pub fn requirements(service: &Service, op: &Operation) -> Option<Value> {
             }
             // Further clauses name internal permissions, which this
             // audience does not see: the list is not all the caller needs.
-            if matches!(op.requirements, Requirements::Partial { .. }) {
+            if matches!(requirements, Requirements::Partial { .. }) {
                 value["partial"] = json!(true);
             }
             value

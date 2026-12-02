@@ -94,6 +94,14 @@ impl Checker<'_> {
                 }
             }
         }
+        // Channel-only schemes do not affect HTTP operations.
+        let changed_scheme = if self.old.channels.is_empty() && self.new.channels.is_empty() {
+            self.old.auth_schemes != self.new.auth_schemes
+        } else {
+            self.old.auth.iter().chain(&self.new.auth).any(|scheme| {
+                self.old.auth_schemes.get(scheme) != self.new.auth_schemes.get(scheme)
+            })
+        };
         for old_op in &self.old.operations {
             let Some(new_op) = self.new.operations.iter().find(|op| op.id == old_op.id) else {
                 self.push(
@@ -120,7 +128,7 @@ impl Checker<'_> {
                     "response cardinality changed between unary and streaming",
                 );
             }
-            if old_op.auth != new_op.auth || self.old.auth_schemes != self.new.auth_schemes {
+            if old_op.auth != new_op.auth || changed_scheme {
                 self.push(
                     "compatibility.auth",
                     &old_op.id,
@@ -215,6 +223,118 @@ impl Checker<'_> {
                     self.shape(old_error, new_error, Direction::Output, None, None);
                 }
             }
+        }
+    }
+
+    pub(crate) fn channels_wire(&mut self) {
+        use crucible_ir::ir::Requirements;
+
+        for old in &self.old.channels {
+            let Some(new) = self
+                .new
+                .channels
+                .iter()
+                .find(|channel| channel.id == old.id)
+            else {
+                self.push(
+                    "compatibility.channel",
+                    &old.id,
+                    "channel was removed or renamed",
+                );
+                continue;
+            };
+            if old.path != new.path {
+                self.push("compatibility.channel", &old.id, "channel path changed");
+            }
+            if new.internal
+                && self.external_old.is_some_and(|service| {
+                    service.channels.iter().any(|channel| channel.id == old.id)
+                })
+            {
+                self.push("compatibility.channel", &old.id, "channel became internal");
+            }
+            let tightened_auth = !new.auth.is_empty()
+                && (old.auth.is_empty()
+                    || old.auth.iter().any(|scheme| {
+                        !new.auth.contains(scheme)
+                            || self.old.auth_schemes.get(scheme)
+                                != self.new.auth_schemes.get(scheme)
+                    }));
+            if tightened_auth {
+                self.push(
+                    "compatibility.auth",
+                    &old.id,
+                    "channel connect now requires different credentials",
+                );
+            }
+            let before = old.requirements.clauses();
+            let added = new.requirements.clauses().iter().any(|clause| {
+                !before
+                    .iter()
+                    .any(|previous| self.same_clause(previous, clause))
+            });
+            let hidden = |requirements: &Requirements| {
+                matches!(
+                    requirements,
+                    Requirements::Internal | Requirements::Partial { .. }
+                )
+            };
+            if added || hidden(&new.requirements) && !hidden(&old.requirements) {
+                self.push(
+                    "compatibility.authorization",
+                    &old.id,
+                    "channel connect gained a permission requirement",
+                );
+            }
+            self.shape(
+                &old.client_message,
+                &new.client_message,
+                Direction::Input,
+                None,
+                None,
+            );
+            self.server_messages(&old.id, &old.server_message, &new.server_message);
+        }
+    }
+
+    fn server_messages(&mut self, channel: &ShapeId, old_id: &ShapeId, new_id: &ShapeId) {
+        let (Some(Shape::Union(old)), Some(Shape::Union(new))) =
+            (self.old.shape(old_id), self.new.shape(new_id))
+        else {
+            self.push(
+                "compatibility.channel",
+                channel,
+                "channel server message union is missing",
+            );
+            return;
+        };
+        // This root is an extensible envelope. Its payloads still follow
+        // the usual output compatibility rules, except that a recursive
+        // reference to this union is covered by the same envelope check.
+        self.seen
+            .insert((old_id.clone(), new_id.clone(), Direction::Output, false));
+        for member in &old.members {
+            let id = old_id.with_member(&member.name);
+            let Some(after) = new
+                .member(&member.name)
+                .filter(|after| !after.internal || !self.was_public(old_id, &member.name))
+            else {
+                self.push(
+                    "compatibility.member",
+                    &id,
+                    "server message variant was removed",
+                );
+                continue;
+            };
+            if member.target != after.target || member.constraints != after.constraints {
+                self.push(
+                    "compatibility.channel",
+                    &id,
+                    "server message variant changed type or constraints",
+                );
+                continue;
+            }
+            self.member(&id, new_id, member, after, Direction::Output, None);
         }
     }
 
@@ -655,15 +775,23 @@ impl Checker<'_> {
                 );
             }
         }
+        let old_channel_only = crucible_ir::channel_only_shapes(self.old);
+        let new_channel_only = crucible_ir::channel_only_shapes(self.new);
         for (id, old) in &self.old.shapes {
-            if id.is_prelude() {
+            if id.is_prelude() || old_channel_only.contains(id) {
                 continue;
             }
-            let Some(new) = self.new.shape(id) else {
+            let Some(new) = self
+                .new
+                .shape(id)
+                .filter(|_| !new_channel_only.contains(id))
+            else {
                 self.push(
                     "compatibility.sdk",
                     id,
-                    if self.full_new.shape(id).is_some() {
+                    if new_channel_only.contains(id) {
+                        "type is now reached only through channels, which do not generate SDK models"
+                    } else if self.full_new.shape(id).is_some() {
                         "type is now reached only by sender-signed operations (`@sender`); client SDKs drop it"
                     } else {
                         "public type symbol was removed or renamed"
