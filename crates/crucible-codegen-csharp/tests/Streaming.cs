@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -15,9 +16,9 @@ static async Task<T> Throws<T>(Func<Task> action) where T : Exception
     try { await action(); } catch (T error) { return error; }
     throw new Exception("Expected " + typeof(T).Name);
 }
-static StreamsClient Client(string endpoint, int limit = 1048576, TimeSpan? timeout = null, HttpClient? http = null, TelemetryHook? telemetry = null) =>
+static StreamsClient Client(string endpoint, int limit = 1048576, TimeSpan? timeout = null, HttpClient? http = null, TelemetryHook? telemetry = null, int maxAttempts = 3) =>
     new(new ClientConfig { Endpoint = endpoint, MaxStreamEventBytes = limit, Timeout = timeout ?? TimeSpan.FromSeconds(5), HttpClient = http, Telemetry = telemetry,
-        BaseDelay = TimeSpan.Zero, Token = _ => ValueTask.FromResult<string?>("token"),
+        MaxAttempts = maxAttempts, BaseDelay = TimeSpan.Zero, Token = _ => ValueTask.FromResult<string?>("token"),
         Middleware = [(request, _) => { request.Headers.Add("X-Test", "middleware"); return ValueTask.CompletedTask; }] });
 static async Task<int> Drain(ResponseStream<Progress> stream)
 {
@@ -314,6 +315,57 @@ foreach (var (size, decoded) in new[] { (256, true), (257, false) })
     Check(telemetry.Bytes.SequenceEqual(new long?[] { size }), "opening error bytes " + size);
 }
 
+// A proxy can gzip an ordinary error even when a stream requests identity.
+{
+    const int limit = 256;
+    var document = "{\"__type\":\"WorkFailed\",\"message\":\"opening\",\"reason\":\"broken\"}"u8.ToArray();
+    var gzip = Gzip(document);
+    // Extra field, original filename, comment, and the CRC16 of the header.
+    var extendedHeader = Convert.FromHexString("1f8b081e0000000000ff02000bad666978747572652e6a736f6e00636f6d6d656e74005cd5");
+    var corrupt = (byte[])gzip.Clone();
+    corrupt[^8] ^= 1; // CRC mismatch after the full JSON output.
+    var gzipCases = new (string Name, byte[] Wire, int BytesRead, bool Decoded)[] {
+        ("single member", gzip, document.Length, true),
+        ("concatenated members", [.. Gzip(document[..20]), .. Gzip(document[20..])], document.Length, true),
+        ("trailing zeros", [.. gzip, 0, 0], document.Length, true),
+        ("optional header fields", [.. extendedHeader, .. gzip[10..]], document.Length, true),
+        ("compressed at limit", [.. gzip, .. new byte[limit - gzip.Length]], document.Length, true),
+        ("compressed past limit", [.. gzip, .. new byte[limit - gzip.Length + 32]], limit + 1, false),
+        ("decompressed at limit", Gzip(Padded(limit)), limit, true),
+        ("decompressed past limit", Gzip(Padded(limit + 32)), limit + 1, false),
+        ("combined output past limit", [.. Gzip(Padded(limit)), .. Gzip(" "u8.ToArray())], limit + 1, false),
+        ("bad checksum", corrupt, corrupt.Length, false),
+        ("truncated trailer", gzip[..^1], gzip.Length - 1, false),
+        ("truncated second member", [.. gzip, .. gzip[..^1]], gzip.Length * 2 - 1, false),
+        ("invalid header", [10, 20, 30], 3, false),
+        ("nonzero trailing bytes", [.. gzip, 0, 1], gzip.Length + 2, false),
+    };
+    foreach (var (name, wire, bytesRead, decoded) in gzipCases)
+    foreach (var unary in new[] { false, true })
+    {
+        await using var server = new RawServer(async (connection, _, _) => {
+            var identity = decoded ? "" : "X-Crucible-Error: WorkFailed\r\n";
+            await connection.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 503 Error\r\nContent-Type: application/json\r\nContent-Encoding: GZip\r\nX-Request-Id: gzip-fixture\r\n{identity}Connection: close\r\nContent-Length: {wire.Length}\r\n\r\n"));
+            await connection.WriteAsync(wire);
+        });
+        var telemetry = new TelemetryLog();
+        using var client = Client(server.Endpoint, limit, telemetry: telemetry, maxAttempts: 1);
+        var error = await Throws<ServiceError>(async () => {
+            if (unary) await client.ReadAsync();
+            else await using (await client.PublishAsync(new PublishInput { Topic = "send" })) { }
+        });
+        var label = (unary ? "unary " : "stream ") + name;
+        Check(error.StatusCode == 503 && error.RequestId == "gzip-fixture" && error.ErrorName == "WorkFailed", label + " metadata");
+        Check(decoded ? error is WorkFailed { MessageValue: "opening", Reason.Value: "broken" }
+                      : error.GetType() == typeof(StreamsException) && error.Message == "HTTP 503", label + " modeled error");
+        if (typeof(ServiceError).GetProperty("DocUrl") is { } docs)
+            Check((string?)docs.GetValue(error) == "https://docs.example.test/errors/WorkFailed" + (decoded ? "/reason-broken" : ""), label + " documentation");
+        Check(telemetry.Bytes.SequenceEqual(new long?[] { bytesRead }), label + " telemetry bytes");
+    }
+
+    byte[] Padded(int size) => [.. document, .. Enumerable.Repeat((byte)' ', size - document.Length)];
+}
+
 // Buffered calls keep the default drain policy: an unread body arriving after
 // the headers returns the SDK-owned connection to the pool.
 {
@@ -401,6 +453,14 @@ static async Task Reply(NetworkStream connection, string body, string media = Me
     var bytes = Encoding.UTF8.GetBytes(body);
     await connection.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status} Result\r\nContent-Type: {media}\r\nx-request-id: profile\r\nX-Reason: header-spoof\r\nConnection: close\r\nContent-Length: {bytes.Length}\r\n\r\n"));
     await connection.WriteAsync(bytes);
+}
+
+static byte[] Gzip(byte[] content)
+{
+    using var output = new MemoryStream();
+    using (var gzip = new GZipStream(output, CompressionMode.Compress, leaveOpen: true))
+        gzip.Write(content);
+    return output.ToArray();
 }
 
 sealed class TelemetryLog : TelemetryHook

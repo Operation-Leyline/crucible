@@ -471,20 +471,22 @@ internal sealed partial class ClientRuntime : IDisposable
                 status = (int)response.StatusCode;
                 headers = response.Headers.Concat(response.Content.Headers).GroupBy(h => h.Key, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(g => g.Key, g => string.Join(", ", g.SelectMany(h => h.Value)), StringComparer.OrdinalIgnoreCase);
-                var payload = op["response"]!["payload"] as JsonArray;
-                bool hasBody = op["response"]!["body"]!.AsArray().Count != 0 || payload is not null;
-                var bytes = response.IsSuccessStatusCode && !hasBody ? [] : await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-                size = bytes.Length;
-                // As in Go, cancellation and the deadline take precedence over a read body.
-                ct.ThrowIfCancellationRequested();
                 if (response.IsSuccessStatusCode)
                 {
+                    var payload = op["response"]!["payload"] as JsonArray;
+                    bool hasBody = op["response"]!["body"]!.AsArray().Count != 0 || payload is not null;
+                    var bytes = hasBody ? await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false) : [];
+                    size = bytes.Length;
+                    ct.ThrowIfCancellationRequested();
                     var output = Output<T>(op, payload, bytes, headers);
                     Succeeded(lastCost);
                     trace.AttemptFinished(status, null, size, RequestIdOf(null, headers));
                     return output;
                 }
-                failure = Error(op, (int)response.StatusCode, headers, bytes);
+                (var errorBody, size) = await ReadErrorBodyAsync(response.Content, streaming: false, ct).ConfigureAwait(false);
+                // Cancellation and the deadline take precedence over a modeled error.
+                ct.ThrowIfCancellationRequested();
+                failure = Error(op, (int)response.StatusCode, headers, errorBody);
             }
             catch (Exception e) when (e is HttpRequestException or IOException || TimedOut(e, ct))
             { failure = new NetworkError(e.Message, e); timedOut = TimedOut(e, ct); }
@@ -518,16 +520,16 @@ internal sealed partial class ClientRuntime : IDisposable
         ResponseBindings(target, op["response"]!, headers, body);
         return (T)Decode(target, body)!;
     }
-    private ServiceError Error(JsonObject op, int status, Dictionary<string, string> headers, byte[] bytes)
+    private ServiceError Error(JsonObject op, int status, Dictionary<string, string> headers, byte[]? bytes)
     {
         JsonObject body;
         // BEGIN ERROR DOCUMENTATION
-        var documentationBodyAbsent = bytes.All(value => value is 0x20 or 0x09 or 0x0d or 0x0a);
+        var documentationBodyAbsent = bytes?.All(value => value is 0x20 or 0x09 or 0x0d or 0x0a) == true;
         var documentationBodyValid = documentationBodyAbsent;
         // END ERROR DOCUMENTATION
         try
         {
-            var parsed = JsonNode.Parse(bytes) as JsonObject;
+            var parsed = bytes is null ? null : JsonNode.Parse(bytes) as JsonObject;
             // BEGIN ERROR DOCUMENTATION
             documentationBodyValid = documentationBodyAbsent || parsed is not null;
             // END ERROR DOCUMENTATION
@@ -546,7 +548,7 @@ internal sealed partial class ClientRuntime : IDisposable
         var documentation = metadata?["documentation"] as JsonObject;
         var documentationUrl = Text(documentation?["url"]);
         // END ERROR DOCUMENTATION
-        if (target is not null)
+        if (target is not null && bytes is not null)
         {
             try
             {
