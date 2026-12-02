@@ -51,6 +51,10 @@ public final class StreamingTest {
     config.maxStreamEventBytes = limit;
     config.timeout = timeout;
     config.middleware.add(request -> request.headers.put("x-case", name));
+    if (name.equals("stream-defaults")) {
+      config.headers.put("Accept", "application/json");
+      config.middleware.add(request -> request.headers.put("Accept-Encoding", "gzip"));
+    }
     return new StreamsClient(config);
   }
 
@@ -112,6 +116,9 @@ public final class StreamingTest {
         .errorName().equals("FutureError"), "opening header is authoritative");
     expect(StreamProtocolError.class, client(endpoint, "bad-profile")::watch);
     expect(StreamProtocolError.class, client(endpoint, "encoded-success")::watch);
+    try (var stream = client(endpoint, "stream-defaults").watch()) {
+      check(stream.next().ready().equals("first") && !stream.hasNext(), "stream protocol headers");
+    }
     try (var stream = client(endpoint, "bound-headers")
         .boundHeaders(b -> b.accepted("text/event-stream; q=1").encoding("identity;q=1"))) {
       check(stream.next().ready().equals("first") && !stream.hasNext(), "modeled stream request headers");

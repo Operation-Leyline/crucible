@@ -50,7 +50,12 @@ fun main(args: Array<String>) = runBlocking {
         fun client(name: String, limit: Int = 1024 * 1024, timeout: Duration = 6.seconds) = StreamsClient(
             ClientConfig(endpoint = args[0], httpClient = http, token = { "token" },
                 maxAttempts = if (name in setOf("bad-profile", "late", "retry-opening", "unsafe-opening")) 2 else 1,
-                maxStreamEventBytes = limit, timeout = timeout, middleware = listOf({ it.headers["x-case"] = name })))
+                maxStreamEventBytes = limit, timeout = timeout,
+                headers = if (name == "stream-defaults") mapOf("Accept" to "application/json") else emptyMap(),
+                middleware = listOf({
+                    it.headers["x-case"] = name
+                    if (name == "stream-defaults") it.headers["Accept-Encoding"] = "gzip"
+                })))
         val cases = Json.parseToJsonElement(File(args[1]).readText()).jsonObject.getValue("cases").jsonArray
         for (vector in cases) {
             val test = vector.jsonObject
@@ -85,6 +90,9 @@ fun main(args: Array<String>) = runBlocking {
         check(expect<StreamsException> { client("opening-unknown").watch() }.errorName == "FutureError")
         expect<StreamProtocolError> { client("bad-profile").watch() }
         expect<StreamProtocolError> { client("encoded-success").watch() }
+        client("stream-defaults").watch().use { stream ->
+            check((stream.items.toList().single() as Progress.Ready).value == "first")
+        }
         client("bound-headers").boundHeaders {
             accepted = "text/event-stream; q=1"
             encoding = "identity;q=1"

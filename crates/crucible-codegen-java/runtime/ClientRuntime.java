@@ -568,7 +568,8 @@ final class ClientRuntime {
   }
 
   private record Prepared(
-      String name, JsonObject operation, URI uri, Map<String, String> headers, byte[] body) {}
+      String name, JsonObject operation, URI uri, Map<String, String> headers, byte[] body,
+      boolean boundAccept, boolean boundAcceptEncoding) {}
 
   private Prepared prepare(String name, JsonObject originalValues) {
     JsonObject values=originalValues.deepCopy();
@@ -610,6 +611,7 @@ final class ClientRuntime {
     // A Content-Type bound to an input member outranks the payload's media
     // type, which outranks client header defaults.
     boolean modelledContentType = false;
+    boolean boundAccept = false, boundAcceptEncoding = false;
     for (JsonElement item : request.getAsJsonArray("headers")) {
       var binding = item.getAsJsonArray();
       JsonElement value = values.get(binding.get(0).getAsString());
@@ -618,6 +620,8 @@ final class ClientRuntime {
       // Replaces a default of the same name in any case, so only one is sent.
       headers.keySet().removeIf(key -> key.equalsIgnoreCase(wire));
       if (wire.equalsIgnoreCase("content-type")) modelledContentType = true;
+      if (wire.equalsIgnoreCase("accept")) boundAccept = true;
+      if (wire.equalsIgnoreCase("accept-encoding")) boundAcceptEncoding = true;
       headers.put(wire, headerText(shape(text(op,"input")).getAsJsonObject("members").getAsJsonObject(binding.get(0).getAsString()),headerEncoding(request, binding.get(0).getAsString(), value, true),text(formats,binding.get(0).getAsString())));
     }
     byte[] body = null;
@@ -652,7 +656,7 @@ final class ClientRuntime {
     // The release this client was generated for (docs/api-versions-clients.md).
     String apiVersion = text(schema, "apiVersion");
     if (apiVersion != null) headers.put(apiVersionHeader, apiVersion);
-    return new Prepared(name, op, URI.create(config.endpoint + uri), headers, body);
+    return new Prepared(name, op, URI.create(config.endpoint + uri), headers, body, boundAccept, boundAcceptEncoding);
   }
 
   <T> CompletableFuture<T> call(String name, Object input, Class<T> output) {
@@ -809,6 +813,12 @@ final class ClientRuntime {
     return config.timeout.toNanos() - (System.nanoTime() - start);
   }
 
+  private static void streamHeader(Map<String, String> headers, String name, String fallback, boolean bound) {
+    if (bound && headers.keySet().stream().anyMatch(key -> key.equalsIgnoreCase(name))) return;
+    headers.keySet().removeIf(key -> key.equalsIgnoreCase(name));
+    headers.put(name, fallback);
+  }
+
   private HttpRequest request(Prepared prepared, long start, boolean streaming) throws HttpTimeoutException {
     long remaining = remaining(start);
     if (remaining <= 0) throw new HttpTimeoutException("request deadline exceeded");
@@ -829,10 +839,8 @@ final class ClientRuntime {
       throw new IllegalArgumentException(
           "refusing credentials over plaintext HTTP outside loopback");
     if (streaming) {
-      if (headers.keySet().stream().noneMatch(key -> key.equalsIgnoreCase("accept")))
-        headers.put("accept", "text/event-stream");
-      if (headers.keySet().stream().noneMatch(key -> key.equalsIgnoreCase("accept-encoding")))
-        headers.put("accept-encoding", "identity");
+      streamHeader(headers, "accept", "text/event-stream", prepared.boundAccept());
+      streamHeader(headers, "accept-encoding", "identity", prepared.boundAcceptEncoding());
       remaining = remaining(start);
       if (remaining <= 0) throw new HttpTimeoutException("request deadline exceeded");
     }

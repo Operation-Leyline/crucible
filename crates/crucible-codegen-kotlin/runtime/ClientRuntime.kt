@@ -66,7 +66,8 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
     }
     override fun close() { if (ownsHttp) http.close() }
     private class Prepared(val operation: JsonObject, val uri: Url, val headers: Map<String, String>, val body: ByteArray?,
-        val endpoint: String, val displayPath: String, val sensitiveHeaders: Set<String>, val sensitiveQuery: Set<String>)
+        val endpoint: String, val displayPath: String, val sensitiveHeaders: Set<String>, val sensitiveQuery: Set<String>,
+        val boundAccept: Boolean, val boundAcceptEncoding: Boolean)
     private class AttemptState { var status: Int? = null; var headers: Map<String, List<String>> = emptyMap(); var bytes: Long? = null; var opened = false }
     private class RetryDecision(val reason: String, val delay: Duration, val cost: Int?)
     private class WireResponse(val status: Int, val headers: Map<String, List<String>>, val body: ByteArray, val discarded: Boolean = false) {
@@ -113,11 +114,22 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         // A Content-Type bound to an input member outranks the payload's media
         // type, which outranks client header defaults.
         var modelledContentType = false
+        var boundAccept = false
+        var boundAcceptEncoding = false
         binding.array("headers").forEach {
-            val pair = it.jsonArray; val value = values[pair[0].jsonPrimitive.content]
-            if (sensitive(pair[0].jsonPrimitive.content)) sensitiveHeaders.add(pair[1].jsonPrimitive.content.lowercase())
-            if (value != null && value != JsonNull && pair[1].jsonPrimitive.content.lowercase() == "content-type") modelledContentType = true
-            if (value != null && value != JsonNull) headers[pair[1].jsonPrimitive.content.lowercase()] = codec.headerText(codec.shape(op.text("input")!!).obj("members").obj(pair[0].jsonPrimitive.content),headerEncoding(binding, pair[0].jsonPrimitive.content, value, true),formats.text(pair[0].jsonPrimitive.content))
+            val pair = it.jsonArray; val member = pair[0].jsonPrimitive.content
+            val name = pair[1].jsonPrimitive.content.lowercase()
+            val value = values[member]
+            if (sensitive(member)) sensitiveHeaders.add(name)
+            if (value != null && value != JsonNull) {
+                when (name) {
+                    "content-type" -> modelledContentType = true
+                    "accept" -> boundAccept = true
+                    "accept-encoding" -> boundAcceptEncoding = true
+                }
+                headers[name] = codec.headerText(codec.shape(op.text("input")!!).obj("members").obj(member),
+                    headerEncoding(binding, member, value, true), formats.text(member))
+            }
         }
         var bytes: ByteArray? = null
         if (binding.array("body").isNotEmpty()) {
@@ -138,7 +150,8 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         }
         // The release this client was generated for (docs/api-versions-clients.md).
         schema.text("apiVersion")?.let { headers[apiVersionHeader] = it }
-        return Prepared(op, Url(endpoint + uri), headers, bytes, endpoint, display.substringBefore('?'), sensitiveHeaders, sensitiveQuery)
+        return Prepared(op, Url(endpoint + uri), headers, bytes, endpoint, display.substringBefore('?'),
+            sensitiveHeaders, sensitiveQuery, boundAccept, boundAcceptEncoding)
     }
     /** The retry reason for a failed attempt, or null when it is not retryable. */
     private fun classify(op: JsonObject, error: Exception): String? {
@@ -226,8 +239,8 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             val finalHeaders = request.headers.mapKeys { it.key.lowercase() }.toMutableMap()
             require(!(authenticated || finalHeaders.containsKey("authorization")) || secure(request.uri)) { "Credentials require HTTPS or loopback HTTP" }
             if (publish != null) {
-                finalHeaders.getOrPut("accept") { "text/event-stream" }
-                finalHeaders.getOrPut("accept-encoding") { "identity" }
+                if (!prepared.boundAccept || "accept" !in finalHeaders) finalHeaders["accept"] = "text/event-stream"
+                if (!prepared.boundAcceptEncoding || "accept-encoding" !in finalHeaders) finalHeaders["accept-encoding"] = "identity"
             }
             currentCoroutineContext().ensureActive()
             val query = request.uri.encodedQuery

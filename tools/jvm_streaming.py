@@ -54,7 +54,7 @@ def fixture(signals, language):
         "multi", "late", "bad-profile", "opening", "opening-unknown",
         "retry-opening", "unsafe-opening", "duplicate-key", "depth",
         "opening-depth", "late-malformed", "crlf-over-limit", "bare-cr-at-limit", "crlf-at-limit",
-        "encoded-success", "bound-headers",
+        "encoded-success", "bound-headers", "stream-defaults",
     } | set(compressed) | held
 
     class Handler(BaseHTTPRequestHandler):
@@ -104,7 +104,7 @@ def fixture(signals, language):
                     self.reply(200, COMPLETE, "text/event-stream; crucible-stream=2")
                 elif case == "encoded-success":
                     self.reply(200, gzip.compress(COMPLETE), MEDIA, encoding="gzip")
-                elif case == "bound-headers":
+                elif case in {"bound-headers", "stream-defaults"}:
                     self.reply(200, ITEM + COMPLETE, MEDIA)
                 elif case == "duplicate-key":
                     self.reply(200, b'data: {"future":{"name":1,"na\\u006de":2}}\n\n' + COMPLETE, MEDIA)
