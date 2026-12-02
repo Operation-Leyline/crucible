@@ -184,7 +184,7 @@ module CrucibleGenerated
           {payload[0] => payload_value(op.fetch('output'), bindings, response.body)}
         elsif bindings.fetch('body').empty? || response.body.empty?
           {}
-        else WireCodec.object(@codec.document(op.fetch('output'), ExactJson.decode(response.body), encode: false))
+        else WireCodec.object(ExactJson.decode(response.body))
         end
         op['output'] ? apply_headers(op['output'], bindings, response, body) : body
       end
@@ -205,13 +205,16 @@ module CrucibleGenerated
         formats = bindings.fetch('timestampFormats', {})
         bindings.fetch('headers').each do |member, wire|
           text = response.headers[wire.downcase]
-          next if text.nil?
+          if text.nil?
+            object.delete(member)
+            next
+          end
           object[member] = if formats[member]
             header_value(target, member, text, formats[member])
           else media(@codec.header(members.fetch(member), text), bindings, member, false)
           end
         end
-        object
+        bindings['payload'] ? object : @codec.document(target, object, encode: false)
       end
       def failure(op, response)
         # BEGIN ERROR DOCUMENTATION
@@ -250,7 +253,7 @@ module CrucibleGenerated
             raise ::ArgumentError, 'Invalid error object' unless payload || valid_error_object
             # END ERROR DOCUMENTATION
             body = if payload then {payload[0] => payload_value(target, traits, response.body)}
-            else @codec.document(target, body, encode: false)
+            else body
             end
             object = apply_headers(target, traits, response, body)
             return @codec.error(target, object, metadata)

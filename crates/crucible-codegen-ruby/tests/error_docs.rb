@@ -30,6 +30,13 @@ client = ErrorDocs::TroubleshootingClient.new(ErrorDocs::Runtime::ClientConfig.n
 last = nil
 begin
   cases.each do |test|
+    header = test.fetch('header')
+    expected_reason = header.nil? ? ErrorDocs::Runtime::UNSET : ErrorDocs::Reason.new(header)
+    if test.fetch('status') == 200
+      output = client.inspect_value
+      raise "#{test['name']}: output reason" unless output.detail == 'from body' && output.reason == expected_reason
+      next
+    end
     begin
       client.inspect_value
       raise 'Expected modeled service failure'
@@ -40,6 +47,9 @@ begin
         raise "#{test.fetch('name')}: URL=#{error.doc_url.inspect}, type=#{error.class}"
       end
       raise 'Static URL must be immutable' if error.doc_url && !error.doc_url.frozen?
+      if error.is_a?(ErrorDocs::HeaderError) && error.reason != expected_reason
+        raise "#{test['name']}: error reason"
+      end
       last = error
       if %w[document-empty document-whitespace document-null].include?(test['name'])
         absent = test['name'] != 'document-null'

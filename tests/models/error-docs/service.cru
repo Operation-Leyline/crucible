@@ -8,7 +8,13 @@ service Troubleshooting {
 
 readonly operation Inspect {
     http GET "/inspect"
-    output {}
+    output {
+        detail?: string
+        @header("X-Error-Reason")
+        reason?: Reason
+        @header("X-Labels")
+        labels?: Labels
+    }
 }
 
 error Denied {
@@ -24,7 +30,11 @@ error HeaderError {
     @errorReason
     @header("X-Error-Reason")
     reason?: Reason
+    @header("X-Labels")
+    labels?: Labels
 }
+
+list Labels: string {}
 
 error PayloadError {
     status 422

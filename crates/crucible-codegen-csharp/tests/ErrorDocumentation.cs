@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using Example.ErrorDocs;
+using Example.ErrorDocs.Models;
 
 // A separate NuGet consumer using actual HttpClient and loopback TCP responses.
 static class Program
@@ -53,6 +54,14 @@ static class Program
             });
             foreach (var test in cases.Select(item => item!))
             {
+                var header = test["header"]?.GetValue<string>();
+                if (test["status"]!.GetValue<int>() == 200)
+                {
+                    var output = await client.InspectAsync();
+                    if (output.Detail != "from body" || output.ReasonPresence.IsSet != (header is not null) || output.Reason?.Value != header)
+                        throw new Exception($"{test["name"]}: output {output}");
+                    continue;
+                }
                 ServiceError actual;
                 try { await client.InspectAsync(); throw new Exception("expected modeled response failure"); }
                 catch (ServiceError error) { actual = error; }
@@ -61,6 +70,8 @@ static class Program
                 if (actual.DocUrl != expected || typed != test["typed"]!.GetValue<bool>()
                     || actual.StatusCode != test["status"]!.GetValue<int>() || actual.RequestId != "documentation-consumer")
                     throw new Exception($"{test["name"]}: URL={actual.DocUrl}, type={actual.GetType()}, status={actual.StatusCode}");
+                if (actual is HeaderError modeled && (modeled.ReasonPresence.IsSet != (header is not null) || modeled.Reason?.Value != header))
+                    throw new Exception($"{test["name"]}: bound reason {modeled}");
             }
             await serving;
         }

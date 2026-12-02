@@ -971,6 +971,8 @@ final class ClientRuntime {
         var description=shape(target).getAsJsonObject("members").getAsJsonObject(member);
         String format=bindings.has("timestampFormats") ? text(bindings.getAsJsonObject("timestampFormats"),member) : null;
         values.add(member,boundaryTime(description,headerEncoding(bindings,member,header(description,String.join(", ",headers),format),false),format,false));
+      } else {
+        values.remove(member);
       }
     }
   }

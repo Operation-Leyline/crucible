@@ -1,9 +1,12 @@
 package example.error_docs;
 
 import com.sun.net.httpserver.HttpServer;
+import example.error_docs.model.HeaderError;
+import example.error_docs.model.Reason;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -28,6 +31,9 @@ public final class ErrorDocumentationTest {
   }
   public static void main(String[] args) throws Exception {
     var cases = List.of(
+        new Case(200, null, "{\"detail\":\"from body\",\"reason\":\"..\"}", null, null, false),
+        new Case(200, null, "{\"detail\":\"from body\",\"reason\":null}", null, null, false),
+        new Case(200, null, "{\"detail\":\"from body\",\"reason\":\"..\"}", "access/needed", null, false),
         new Case(419, "DefaultReason", "{\"message\":\"denied\"}", null, "DefaultReason/reason-access%2Fneeded", true),
         new Case(420, "DefaultEmptyReason", "{\"message\":\"denied\"}", null, "DefaultEmptyReason/reason-", true),
         new Case(419, "DefaultReason", "{\"message\":\"denied\",\"detail\":null}", null, "DefaultReason", false),
@@ -78,6 +84,8 @@ public final class ErrorDocumentationTest {
         new Case(409, "HeaderError", "{\"message\":\"denied\",\"reason\":\"future\"}", "access/needed",
             "HeaderError/reason-access%2Fneeded", true),
         new Case(409, "HeaderError", "{\"message\":\"denied\"}", null, "HeaderError", true),
+        new Case(409, "HeaderError", "{\"message\":\"denied\",\"reason\":\"..\"}", null, "HeaderError", true),
+        new Case(409, "HeaderError", "{\"message\":\"denied\",\"reason\":null}", null, "HeaderError", true),
         new Case(409, "HeaderError", "{\"message\":\"denied\"}", "", "HeaderError/reason-", true),
         new Case(422, "PayloadError", "access/needed", null, "PayloadError/reason-access%2Fneeded", true),
         new Case(422, "PayloadError", "", null, "PayloadError/reason-", true),
@@ -126,6 +134,12 @@ public final class ErrorDocumentationTest {
       var client = new TroubleshootingClient(config);
       for (var test : cases) for (boolean async : List.of(false, true)) {
         selected.set(test);
+        if (test.status == 200) {
+          var output = async ? client.inspectAsync().join() : client.inspect();
+          if (!"from body".equals(output.detail())) throw new AssertionError("missing output detail");
+          checkReason(test, output.reason);
+          continue;
+        }
         ServiceError actual;
         try {
           if (async) client.inspectAsync().join(); else client.inspect();
@@ -135,12 +149,13 @@ public final class ErrorDocumentationTest {
           actual = (ServiceError) error.getCause();
         } catch (ServiceError error) { actual = error; }
         var expected = test.page == null ? null : BASE + test.page;
-        if (!java.util.Objects.equals(actual.docUrl(), expected))
+        if (!Objects.equals(actual.docUrl(), expected))
           throw new AssertionError(test + " async=" + async + " URL=" + actual.docUrl());
         boolean typed = !actual.getClass().equals(TroubleshootingException.class);
         if (typed != test.typed || actual.status() != test.status
             || !"documentation-consumer".equals(actual.requestId()))
           throw new AssertionError(test + " type/metadata=" + actual.getClass());
+        if ("HeaderError".equals(test.identity)) checkReason(test, ((HeaderError) actual).reason);
         if (test.expectedName != null && (!test.expectedName.equals(actual.errorName())
             || !java.util.Objects.equals(test.identity, actual.headers().firstValue("x-crucible-error").orElse(null))
             || !test.body.equals(new String(actual.body(), StandardCharsets.UTF_8))))
@@ -149,5 +164,11 @@ public final class ErrorDocumentationTest {
       if (failure.get() != null) throw new AssertionError(failure.get());
     } finally { server.stop(0); }
     System.out.println("Java error documentation: " + cases.size() * 2 + " real HTTP cases passed");
+  }
+
+  private static void checkReason(Case test, OptionalValue<Reason> reason) {
+    if (reason.present() != (test.header != null)
+        || !Objects.equals(reason.value(), test.header == null ? null : new Reason(test.header)))
+      throw new AssertionError(test + " bound reason=" + reason);
   }
 }

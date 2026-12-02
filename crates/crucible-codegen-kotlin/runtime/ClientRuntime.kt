@@ -267,9 +267,12 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
     private fun applyHeaders(target: String, body: MutableMap<String, JsonElement>, bindings: JsonObject, response: WireResponse) {
         bindings.array("headers").forEach {
             val pair = it.jsonArray; val name = pair[0].jsonPrimitive.content
-            response.header(pair[1].jsonPrimitive.content)?.let { value ->
+            val value = response.header(pair[1].jsonPrimitive.content)
+            if (value != null) {
                 val member=codec.shape(target).obj("members").obj(name); val format=(bindings["timestampFormats"] as? JsonObject)?.text(name)
                 body[name] = codec.boundaryTime(member,headerEncoding(bindings, name, codec.header(member, value, format), false),format,false)
+            } else {
+                body.remove(name)
             }
         }
     }

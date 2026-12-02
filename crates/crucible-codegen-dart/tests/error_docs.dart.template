@@ -8,17 +8,28 @@ Future<void> main(List<String> args) async {
     final vector = cases[i] as Map<String, dynamic>;
     final client = TroubleshootingClient(ClientConfig(
       endpoint: args.single, maxAttempts: 1, headers: {'x-case': '$i'}));
+    final header = vector['header'] as String?;
     ServiceError? retained;
     try {
-      await client.inspect();
+      final output = await client.inspect();
+      if (vector['status'] == 200) {
+        if (output.detail != 'from body' || output.reasonPresence.isSet != (header != null) || output.reason?.value != header) {
+          throw StateError('${vector['name']}: output $output');
+        }
+        continue;
+      }
       throw StateError('Expected ${vector['name']} to fail');
     } on ServiceError catch (error) {
+      if (vector['status'] == 200) rethrow;
       retained = error;
       if (error.docUrl != vector['docUrl']) {
         throw StateError('${vector['name']}: ${error.docUrl} != ${vector['docUrl']}');
       }
       if (vector['typed'] != null && (error is! UnknownServiceError) != vector['typed']) {
         throw StateError('${vector['name']}: wrong error type $error');
+      }
+      if (error is HeaderError && (error.reasonPresence.isSet != (header != null) || error.reason?.value != header)) {
+        throw StateError('${vector['name']}: reason ${error.reason}');
       }
       if (['document-empty', 'document-whitespace', 'document-null'].contains(vector['name'])) {
         final payload = (error as DocumentPayloadError).dataPresence;

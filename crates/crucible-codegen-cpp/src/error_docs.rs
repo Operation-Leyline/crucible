@@ -20,8 +20,8 @@ pub(crate) fn runtime(service: &Service, name: &str, source: &str) -> String {
             "            auto modeled = payload ?",
             "            if (!payload && !valid_error_object) throw std::invalid_argument(\"Invalid error object\");\n            auto modeled = payload ?",
         ).replace(
-            "auto modeled = payload ? Json(Json::Object{{payload->array()[0].string(), payload_value(*schema_, matches[0], *traits, response.body)}}) : document(*schema_, matches[0], body, false);",
-            "const auto* payload_kind = traits->find(\"payloadKind\");\n            auto modeled = payload ? (payload_kind && payload_kind->string() == \"document\" && empty_error_body ? Json(Json::Object{}) : Json(Json::Object{{payload->array()[0].string(), payload_value(*schema_, matches[0], *traits, response.body)}})) : document(*schema_, matches[0], body, false);",
+            "auto modeled = payload ? Json(Json::Object{{payload->array()[0].string(), payload_value(*schema_, matches[0], *traits, response.body)}}) : body;",
+            "const auto* payload_kind = traits->find(\"payloadKind\");\n            auto modeled = payload ? (payload_kind && payload_kind->string() == \"document\" && empty_error_body ? Json(Json::Object{}) : Json(Json::Object{{payload->array()[0].string(), payload_value(*schema_, matches[0], *traits, response.body)}})) : body;",
         ).replace(
             "    if (shape) {\n        try {",
             "    const auto* documentation = traits ? traits->find(\"documentation\") : nullptr;\n    if (documentation) metadata.doc_url = documentation->at(\"url\").string();\n    if (shape) {\n        try {",

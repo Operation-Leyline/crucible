@@ -326,6 +326,10 @@ internal sealed partial class ClientRuntime : IDisposable
                 var decoded = Header(Shape(target)["members"]![name]!, value, Text(bindings["timestampFormats"]?[name]));
                 body[name] = Text(bindings["headerEncodings"]?[name]) == "base64" ? MediaValue(decoded, true) : decoded;
             }
+            else
+            {
+                body.Remove(name);
+            }
         }
     }
     private Prepared Prepare(string name, JsonObject values)

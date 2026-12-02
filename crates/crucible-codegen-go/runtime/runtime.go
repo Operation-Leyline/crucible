@@ -1255,6 +1255,8 @@ func (c *clientRuntime) responseBindings(target string, binding bindings, respon
 			if err != nil { return err }
 			if binding.HeaderEncodings[entry[0]] == "base64" { value, err = mediaValue(value, true); if err != nil { return err } }
 			values[entry[0]] = value
+		} else {
+			delete(values, entry[0])
 		}
 	}
 	return nil

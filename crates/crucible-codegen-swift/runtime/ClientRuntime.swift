@@ -173,11 +173,15 @@ internal final class ClientRuntime: Sendable {
     }
     private func success(_ op: JSONValue, _ response: HTTPResponse) throws -> JSONValue {
         let bindings = op["response"]!
+        let payload = try Self.payload(bindings)
         var body: [String: JSONValue]
-        if let payload = try Self.payload(bindings) { body = [payload.0: try payloadValue(op["output"]!.string, bindings: bindings, data: response.body)] }
+        if let payload { body = [payload.0: try payloadValue(op["output"]!.string, bindings: bindings, data: response.body)] }
         else if try bindings["body"]!.array.isEmpty { body = [:] }
-        else { body = response.body.isEmpty ? [:] : try codec.document(op["output"]!.string, JSONValue(data: response.body), encode: false).object }
-        if let target = op["output"]?.text { try applyHeaders(target, bindings: bindings, response: response, into: &body) }
+        else { body = response.body.isEmpty ? [:] : try JSONValue(data: response.body).object }
+        if let target = op["output"]?.text {
+            try applyHeaders(target, bindings: bindings, response: response, into: &body)
+            if payload == nil { return try codec.document(target, .object(body), encode: false) }
+        }
         return .object(body)
     }
     private func applyHeaders(_ target: String, bindings: JSONValue, response: HTTPResponse, into body: inout [String: JSONValue]) throws {
@@ -186,6 +190,8 @@ internal final class ClientRuntime: Sendable {
             if let value = try response.header(pair[1].string) {
                 let format = bindings["timestampFormats"]?[name]?.text
                 body[name] = try Self.media(codec.header(codec.member(target, name), value, format: format), bindings: bindings, member: name, encode: false)
+            } else {
+                body.removeValue(forKey: name)
             }
         }
     }
@@ -207,9 +213,10 @@ internal final class ClientRuntime: Sendable {
             retryable: traits?["retryable"]?.flag == true, throttling: traits?["throttling"]?.flag == true)
         if let target, let traits {
             do {
-                if let payload = try Self.payload(traits) { body = [payload.0: try payloadValue(target, bindings: traits, data: response.body)] }
-                else { body = try codec.document(target, .object(body), encode: false).object }
+                let payload = try Self.payload(traits)
+                if let payload { body = [payload.0: try payloadValue(target, bindings: traits, data: response.body)] }
                 try applyHeaders(target, bindings: traits, response: response, into: &body)
+                if payload == nil { body = try codec.document(target, .object(body), encode: false).object }
                 return try ModeledErrors.decode(target, value: .object(body), codec: codec, metadata: metadata)
             } catch { /* Preserve HTTP metadata when a modeled member is malformed. */ }
         }

@@ -3,6 +3,8 @@ import Docs
 
 struct Vector: Decodable {
     let name: String
+    let status: Int
+    let header: String?
     let docUrl: String?
     let typed: Bool?
 }
@@ -14,13 +16,23 @@ struct Vector: Decodable {
             let client = try TroubleshootingClient(ClientConfig(endpoint: CommandLine.arguments[1], maxAttempts: 1, headers: ["x-case": String(index)]))
             var retained: (any ServiceError)?
             do {
-                _ = try await client.inspect()
+                let output = try await client.inspect()
+                if vector.status == 200 {
+                    precondition(output.detail == "from body", "\(vector.name): body detail")
+                    precondition(output.reasonPresence.isSet == (vector.header != nil) && output.reason?.rawValue == vector.header, "\(vector.name): output reason")
+                    client.close()
+                    continue
+                }
                 preconditionFailure("Expected failure for \(vector.name)")
             } catch let error as any ServiceError {
+                if vector.status == 200 { throw error }
                 retained = error
                 precondition(error.docURL == vector.docUrl, "\(vector.name): \(error.docURL ?? "nil") != \(vector.docUrl ?? "nil")")
                 if let typed = vector.typed {
                     precondition(!(error is UnknownServiceError) == typed, "Wrong typed error for \(vector.name)")
+                }
+                if let modeled = error as? HeaderError {
+                    precondition(modeled.reasonPresence.isSet == (vector.header != nil) && modeled.reason?.rawValue == vector.header, "\(vector.name): error reason")
                 }
                 if ["document-empty", "document-whitespace", "document-null"].contains(vector.name) {
                     let payload = (error as! DocumentPayloadError).dataPresence

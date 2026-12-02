@@ -191,7 +191,7 @@ final class ClientRuntime
         $payload = $bindings->get('payload');
         if (is_array($payload)) $body = new JsonObject([$payload[0]=>$this->payloadValue($op->get('output'),$bindings,$response->body)]);
         elseif ($bindings->get('body') === [] || $response->body === '') $body = new JsonObject();
-        else $body = WireCodec::object($this->codec->document($op->get('output'), ExactJson::decode($response->body), false));
+        else $body = WireCodec::object(ExactJson::decode($response->body));
         return $op->get('output') === null ? $body : $this->applyHeaders($op->get('output'),$bindings,$response,$body);
     }
     private function applyHeaders(string $target,JsonObject $bindings,HttpResponse $response,JsonObject $body): JsonObject
@@ -200,13 +200,17 @@ final class ClientRuntime
         $members = WireCodec::object($this->codec->shape($target)->get('members'));
         $formats = $bindings->get('timestampFormats');
         foreach ($bindings->get('headers') as [$member,$name]) {
-            if (!isset($response->headers[strtolower($name)])) continue;
+            if (!isset($response->headers[strtolower($name)])) {
+                unset($values[$member]);
+                continue;
+            }
             $definition = WireCodec::object($members->get($member));
             $format = $formats instanceof JsonObject ? $formats->get($member) : null;
             $value = self::media($this->codec->header($definition,$response->headers[strtolower($name)],$format),$bindings,$member,false);
             $values[$member] = is_string($format) ? $this->retime($value,$definition,$format,false) : $value;
         }
-        return new JsonObject($values);
+        $object = new JsonObject($values);
+        return $bindings->get('payload') === null ? $this->codec->document($target, $object, false) : $object;
     }
     private function failure(JsonObject $op,HttpResponse $response): ServiceError
     {
@@ -241,7 +245,7 @@ final class ClientRuntime
                 // BEGIN ERROR DOCUMENTATION
                 if (!is_array($payload) && !$validErrorObject) throw new \UnexpectedValueException('Invalid error object');
                 // END ERROR DOCUMENTATION
-                $body = is_array($payload) ? new JsonObject([$payload[0]=>$this->payloadValue($target,$traits,$response->body)]) : $this->codec->document($target,$body,false);
+                if (is_array($payload)) $body = new JsonObject([$payload[0]=>$this->payloadValue($target,$traits,$response->body)]);
                 $body = $this->applyHeaders($target,$traits,$response,$body);
                 return ($this->errors)($target,$body,$this->codec->context($target),$metadata);
             } catch (\UnexpectedValueException|\TypeError) { /* Keep retry metadata when modeled members are malformed. */ }

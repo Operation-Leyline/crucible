@@ -314,10 +314,13 @@ final class ClientRuntime {
     } else if (wireArray(bindings['body']).isEmpty || response.body.isEmpty) {
       body = {};
     } else {
-      body = wireObject(codec.document(wireString(op['output']), exactJsonDecode(utf8.decode(response.body)), encode: false));
+      final parsed = exactJsonDecode(utf8.decode(response.body));
+      body = wireObject(parsed);
     }
-    if (op['output'] case final String target)
+    if (op['output'] case final String target) {
       _applyHeaders(target, bindings, response, body);
+      if (bindings['payload'] == null) return wireObject(codec.document(target, body, encode: false));
+    }
     return body;
   }
 
@@ -329,7 +332,10 @@ final class ClientRuntime {
       final pair = wireArray(binding);
       final name = wireString(pair[0]);
       final text = response.headers[wireString(pair[1]).toLowerCase()];
-      if (text == null) continue;
+      if (text == null) {
+        body.remove(name);
+        continue;
+      }
       body[name] = formats.containsKey(name)
           ? _rebind(target, bindings, name, text, encode: false)
           : _media(codec.header(members[name], text), bindings, name, false);
@@ -365,8 +371,8 @@ final class ClientRuntime {
     if (target != null) {
       try {
         if (traits!['payload'] case final List payload) { body = {wireString(payload[0]): _payloadValue(target, traits, response.body)}; }
-        else { body = wireObject(codec.document(target, body, encode: false)); }
         _applyHeaders(target, traits, response, body);
+        if (traits['payload'] == null) body = wireObject(codec.document(target, body, encode: false));
         return errors(target, body, codec.context(target), metadata);
       } on FormatException {
         /* Retain metadata if modeled members cannot decode. */

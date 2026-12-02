@@ -1,6 +1,7 @@
 package example.error_docs
 
 import com.sun.net.httpserver.HttpServer
+import example.error_docs.model.HeaderError
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.async
@@ -21,6 +22,9 @@ private suspend fun inspectFailure(client: TroubleshootingClient): ServiceError 
 fun main() = runBlocking {
     fun denied(reason: String, suffix: String) = Case(403, "Denied", "{\"message\":\"denied\",\"detail\":$reason}", null, "Denied$suffix")
     val cases = listOf(
+        Case(200, null, "{\"detail\":\"from body\",\"reason\":\"..\"}", null, null),
+        Case(200, null, "{\"detail\":\"from body\",\"reason\":null}", null, null),
+        Case(200, null, "{\"detail\":\"from body\",\"reason\":\"..\"}", "access/needed", null),
         Case(419, "DefaultReason", "{\"message\":\"denied\"}", null, "DefaultReason/reason-access%2Fneeded", true),
         Case(420, "DefaultEmptyReason", "{\"message\":\"denied\"}", null, "DefaultEmptyReason/reason-", true),
         Case(419, "DefaultReason", "{\"message\":\"denied\",\"detail\":null}", null, "DefaultReason", false),
@@ -69,6 +73,8 @@ fun main() = runBlocking {
         Case(418, "MappedReasonError", "{\"message\":\"denied\",\"failureReason\":\"access/needed\"}", null, "MappedReasonError/reason-access%2Fneeded"),
         Case(409, "HeaderError", "{\"message\":\"denied\",\"reason\":\"future\"}", "access/needed", "HeaderError/reason-access%2Fneeded"),
         Case(409, "HeaderError", "{\"message\":\"denied\"}", null, "HeaderError"),
+        Case(409, "HeaderError", "{\"message\":\"denied\",\"reason\":\"..\"}", null, "HeaderError"),
+        Case(409, "HeaderError", "{\"message\":\"denied\",\"reason\":null}", null, "HeaderError"),
         Case(409, "HeaderError", "{\"message\":\"denied\"}", "", "HeaderError/reason-"),
         Case(422, "PayloadError", "access/needed", null, "PayloadError/reason-access%2Fneeded"),
         Case(422, "PayloadError", "", null, "PayloadError/reason-"),
@@ -114,11 +120,20 @@ fun main() = runBlocking {
     try {
         for (case in cases) for (asynchronous in listOf(false, true)) {
             selected.set(case)
+            if (case.status == 200) {
+                val output = if (asynchronous) async { client.inspect() }.await() else client.inspect()
+                check(output.detail == "from body") { "$case output detail=${output.detail}" }
+                check(output.hasReason() == (case.header != null) && output.reason?.value == case.header) { "$case output reason=${output.reason}" }
+                continue
+            }
             val actual = if (asynchronous) async { inspectFailure(client) }.await() else inspectFailure(client)
             val expected = case.page?.let { "https://docs.example.test/errors/$it" }
             check(actual.docUrl == expected) { "$case async=$asynchronous URL=${actual.docUrl}" }
             check((actual::class != TroubleshootingException::class) == case.typed) { "$case type=${actual::class}" }
             check(actual.status == case.status && actual.requestId == "documentation-consumer")
+            if (actual is HeaderError) {
+                check(actual.hasReason() == (case.header != null) && actual.reason?.value == case.header) { "$case error reason=${actual.reason}" }
+            }
             if (case.expectedName != null) {
                 check(actual.errorName == case.expectedName && actual.headers["x-crucible-error"]?.singleOrNull() == case.identity) {
                     "$case async=$asynchronous identity/metadata=${actual.errorName}"
