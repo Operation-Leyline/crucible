@@ -7,9 +7,11 @@ import FoundationNetworking
 public final class URLSessionTransport: HTTPTransport, Sendable {
     private let session: URLSession
     private let delegate: SessionDelegate
-    private let streams = StreamRegistrations()
+    internal let streams = StreamRegistrations()
+    internal let timeout: TimeInterval
     /// `timeout` is the per-request and per-resource limit, in seconds.
     public init(timeout: TimeInterval = 30) {
+        self.timeout = timeout
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout
@@ -29,9 +31,6 @@ public final class URLSessionTransport: HTTPTransport, Sendable {
         session.invalidateAndCancel()
     }
     deinit { close() }
-    internal func trackStream(_ cancel: @escaping @Sendable () -> Void) throws -> @Sendable () -> Void {
-        try streams.register(cancel)
-    }
     public func send(_ request: HTTPRequest, readBody: Bool) async throws -> HTTPResponse {
         var native = URLRequest(url: request.url)
         native.httpMethod = request.method; native.httpBody = request.body
@@ -49,10 +48,16 @@ public final class URLSessionTransport: HTTPTransport, Sendable {
     }
 }
 
-private final class StreamRegistrations: @unchecked Sendable {
+internal final class StreamRegistrations: @unchecked Sendable {
     private let lock = NSLock()
     private var active: [UUID: @Sendable () -> Void] = [:]
     private var closed = false
+
+    func checkOpen() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !closed else { throw CancellationError() }
+    }
 
     func register(_ cancel: @escaping @Sendable () -> Void) throws -> @Sendable () -> Void {
         lock.lock()

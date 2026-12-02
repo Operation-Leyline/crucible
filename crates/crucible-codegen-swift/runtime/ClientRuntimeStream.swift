@@ -18,13 +18,14 @@ extension ClientRuntime {
             let safe = op["safe"]?.flag == true
             for attempt in 1...config.maxAttempts {
                 var request = try await request(for: prepared)
-                request.headers["accept"] = "text/event-stream"
+                if request.headers["accept"] == nil { request.headers["accept"] = "text/event-stream" }
                 request.headers["accept-encoding"] = "identity"
                 let body = StreamHTTPBody(limit: limit)
-                try body.track(in: transport)
                 let metadata: HTTPResponse
                 do {
-                    metadata = try await body.open(request, timeout: config.timeout)
+                    try body.track(in: streams)
+                    try body.track(in: transport.streams)
+                    metadata = try await body.open(request, timeout: transport.timeout)
                 } catch {
                     body.cancel()
                     try Task.checkCancellation()

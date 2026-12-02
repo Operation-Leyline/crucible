@@ -353,7 +353,6 @@ Wire-byte limits apply when the engine exposes the encoded body.
 Ktor's JavaScript Fetch engine supplies expanded opening error bodies, including
 for OPTIONS responses that still carry the original `Content-Encoding` header.
 
-<<<<<<< HEAD
 ## C and C++ clients
 
 In C, the operation opens a stream and fills a result with HTTP metadata or an
@@ -411,7 +410,7 @@ Malformed profiles, invalid values, and EOF without a terminal produce
 `prefix_stream_protocol` in C and `StreamProtocolError` in C++. A complete
 terminal followed by HTTP EOF ends iteration. Unknown application union variants
 use the SDK's ordinary unknown variant representation.
-=======
+
 ## R client
 
 A streaming method opens the HTTP response and returns a single-consumer R
@@ -426,7 +425,6 @@ reuse request middleware, authentication, and eligible opening retries.
 Pass a token created by `cancellation_token()` as `cancellation` when you open
 the stream. Call `token$cancel()` to cancel the live response.
 Successful opening ends the retry phase. See the [R client guide](clients/r.md#response-streams).
->>>>>>> ff44a38e (feat(r): support typed response streams)
 
 ## Wire contract
 
@@ -569,12 +567,8 @@ clients cancel promptly.
 ## Current support
 
 Rust servers, Rust clients, TypeScript web/Node clients, Python sync/async clients,
-<<<<<<< HEAD
-Go, C#, Ruby, PHP, Java, Kotlin, C, and C++ clients implement profile 1.
+Go, C#, Ruby, PHP, Java, Kotlin, Dart, Swift, C, C++, and R clients implement profile 1.
 Other clients diagnose `server-streaming`
-=======
-and Go, C#, Ruby, PHP, Java, Kotlin, and R clients implement profile 1. Other clients diagnose `server-streaming`
->>>>>>> ff44a38e (feat(r): support typed response streams)
 instead of emitting a unary API. OpenAPI includes
 SSE and `x-crucible-stream` item and control metadata. Static API references
 and the local Explorer support profile 1. MCP and direct invocation still
@@ -604,15 +598,13 @@ installed SDKs over loopback HTTP. They exercise the shared profile vectors,
 typed GET/POST streams, bounded compressed opening errors, opening retries,
 modeled terminal errors, deadlines, cancellation and connection release.
 
-<<<<<<< HEAD
 `python tools/test-c.py` and `python tools/test-cpp.py` build independent
 installed-package consumers against the shared profile vectors and Rust HTTP
 fixture. Both commands also compile generated GET and POST stream examples.
-=======
+
 `python tools/test-r.py` qualifies installed R packages against the shared
 profile vectors and native Rust HTTP fixture, including progressive delivery,
 cancellation, and producer release.
->>>>>>> ff44a38e (feat(r): support typed response streams)
 
 `bash tools/test-ts.sh` covers parser behavior and generated TypeScript-to-Rust
 HTTP calls. `python tools/test-consumers.py` covers stable service consumers.

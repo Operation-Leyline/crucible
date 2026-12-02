@@ -16,7 +16,7 @@ internal final class StreamHTTPBody: Foundation.NSObject, URLSessionDataDelegate
     private var pending = Data()
     private var outcome: Result<Void, any Error>?
     private var abortReason: (any Error)?
-    private var untrack: (@Sendable () -> Void)?
+    private var untrack: [@Sendable () -> Void] = []
     private var timer: Task<Void, Never>?
 
     init(limit: Int) {
@@ -43,11 +43,11 @@ internal final class StreamHTTPBody: Foundation.NSObject, URLSessionDataDelegate
         }
     }
 
-    func track(in transport: URLSessionTransport) throws {
-        let untrack = try transport.trackStream { [weak self] in self?.cancel() }
+    func track(in registrations: StreamRegistrations) throws {
+        let untrack = try registrations.register { [weak self] in self?.cancel() }
         lock.lock()
         if outcome == nil {
-            self.untrack = untrack
+            self.untrack.append(untrack)
             lock.unlock()
         } else {
             lock.unlock()
@@ -68,8 +68,8 @@ internal final class StreamHTTPBody: Foundation.NSObject, URLSessionDataDelegate
                 settings.httpShouldSetCookies = false
                 settings.urlCache = nil
                 settings.requestCachePolicy = .reloadIgnoringLocalCacheData
-                settings.timeoutIntervalForRequest = ceil(timeout) + 1
-                settings.timeoutIntervalForResource = ceil(timeout) + 1
+                settings.timeoutIntervalForRequest = timeout
+                settings.timeoutIntervalForResource = timeout
                 let queue = Foundation.OperationQueue()
                 queue.maxConcurrentOperationCount = 1
                 let session = URLSession(configuration: settings, delegate: self, delegateQueue: queue)
@@ -133,10 +133,10 @@ internal final class StreamHTTPBody: Foundation.NSObject, URLSessionDataDelegate
         reader = nil
         self.session = nil
         self.task = nil
-        self.untrack = nil
+        self.untrack.removeAll()
         self.timer = nil
         lock.unlock()
-        untrack?()
+        untrack.forEach { $0() }
         timer?.cancel()
         if abort { task?.cancel(); session?.invalidateAndCancel() }
         else { session?.finishTasksAndInvalidate() }

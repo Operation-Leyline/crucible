@@ -33,7 +33,8 @@ def fixture(language):
     gated_cases = {"paused-timeout", "paused-live"} if language == "dart" else set()
     release_paused_items = {scenario: Event() for scenario in gated_cases}
     sent_paused_items = set()
-    held_cases = HOLDS | (gated_cases - {"paused-live"})
+    close_cases = {"sdk-close-1", "sdk-close-2"} if language == "dart" else {"transport-close", "sdk-close"}
+    held_cases = HOLDS | close_cases | (gated_cases - {"paused-live"})
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -67,7 +68,8 @@ def fixture(language):
             try:
                 assert self.path == "/events"
                 assert self.headers.get("authorization") == "Bearer streaming-test"
-                assert self.headers.get("accept") == "text/event-stream"
+                accept = "text/event-stream; crucible-stream=1" if scenario == "multi" else "text/event-stream"
+                assert self.headers.get("accept") == accept
                 if scenario in {"multi", "unsafe-opening"}:
                     assert self.command == "POST"
                     body = self.rfile.read(int(self.headers["content-length"]))
@@ -103,7 +105,7 @@ def fixture(language):
                     self.respond(200, ITEM + b'event: crucible.error\ndata: {"type":"HeaderFailure","status":409,"error":{"message":"late","reason":"broken"}}\n\n')
                 elif scenario == "malformed-late":
                     self.respond(200, b'event: crucible.error\ndata: {"type":"ValidationError","status":400,"error":{"message":false}}\n\n')
-                elif scenario == "trailing-profile":
+                elif scenario in {"trailing-profile", "shared-transport"}:
                     self.respond(200, COMPLETE, PROFILE + ";")
                 elif scenario == "opening-io" and requests[scenario] > 1:
                     self.respond(200, COMPLETE)
@@ -192,7 +194,7 @@ def fixture(language):
         "gzip", "deflate", "corrupt-gzip", "large-error", "retry", "multi", "late",
         "unsupported-profile", "invalid-utf8", "large-frame", "malformed-late",
         "trailing-profile", "opening-io", "body-io", "unsafe-opening",
-    }, requests
+    } | ({"shared-transport"} if language == "swift" else set()), requests
 
 
 def qualify(language, output):
@@ -201,8 +203,19 @@ def qualify(language, output):
     consumer.mkdir()
     package = "streams_client" if language == "dart" else "Streams"
     options = ("--module-name", package) if language == "swift" else ()
+    model = output / "stream-model"
+    shutil.copytree(MODEL, model)
+    source = next(path for path in model.glob("*.cru") if "operation Publish" in path.read_text())
+    original = source.read_text()
+    declaration = "input { topic: string { length 1..64 } }"
+    assert declaration in original
+    source.write_text(original.replace(declaration, """input {
+        topic: string { length 1..64 }
+        @header("Accept")
+        accept?: string
+    }"""))
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--",
-        "generate", language, str(MODEL), "--out", str(sdk), "--package-name", package, *options)
+        "generate", language, str(model), "--out", str(sdk), "--package-name", package, *options)
     if language == "dart":
         native = os.environ.get("DART", "dart")
         (consumer / "pubspec.yaml").write_text(json.dumps({

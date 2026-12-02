@@ -47,11 +47,11 @@ struct Vectors: Decodable {
                 if (response as? HTTPURLResponse)?.statusCode == 200 { return }
                 try await Task.sleep(nanoseconds: 20_000_000)
             }
-            throw CheckFailed("The socket stayed open until client close")
+            throw CheckFailed("\(scenario) did not release the socket within two seconds")
         }
         func test(_ scenario: String, timeout: TimeInterval = 4, limit: Int = 256,
-                  _ body: (StreamsClient) async throws -> Void) async throws {
-            let sdk = try StreamsClient(ClientConfig(endpoint: endpoint, token: { "streaming-test" },
+                  transport: URLSessionTransport? = nil, _ body: (StreamsClient) async throws -> Void) async throws {
+            let sdk = try StreamsClient(ClientConfig(endpoint: endpoint, transport: transport, token: { "streaming-test" },
                 timeout: timeout, baseDelay: 0, maxDelay: 0, middleware: [{ request in
                     var request = request
                     request.headers["x-scenario"] = scenario
@@ -91,7 +91,7 @@ struct Vectors: Decodable {
             }
         }
         try await test("multi") { sdk in
-            let stream = try await sdk.publish(PublishInput(topic: "news"))
+            let stream = try await sdk.publish(PublishInput(topic: "news", accept: "text/event-stream; crucible-stream=1"))
             var items: [Streams.Progress] = []
             for try await item in stream { items.append(item) }
             guard items.count == 2, case .ready("first") = items[0],
@@ -154,6 +154,34 @@ struct Vectors: Decodable {
             try await test(scenario) { sdk in
                 for try await _ in try await sdk.watch() { throw CheckFailed(scenario) }
             }
+        }
+        let defaultConfig = ClientConfig.init(endpoint:transport:token:maxAttempts:timeout:baseDelay:maxDelay:headers:middleware:)
+        try check(defaultConfig(nil, nil, nil, 3, 30, 0.1, 20, [:], []).maxStreamEventBytes == 1024 * 1024,
+                  "original configuration initializer")
+        let shared = URLSessionTransport()
+        defer { shared.close() }
+        try await test("sdk-close", timeout: 12, transport: shared) { sdk in
+            let stream = try await sdk.watch()
+            sdk.close()
+            try await fails(CancellationError.self, {
+                _ = try await sdk.publish(PublishInput(topic: "news"))
+            })
+            try await waitForDisconnect("sdk-close")
+            var iterator = stream.makeAsyncIterator()
+            try await fails(CancellationError.self, { _ = try await iterator.next() })
+        }
+        try await test("shared-transport", transport: shared) { sdk in
+            let stream = try await sdk.watch()
+            var iterator = stream.makeAsyncIterator()
+            let end = try await iterator.next()
+            try check(end == nil, "closing an SDK must leave its shared transport open")
+        }
+        try await test("transport-close", timeout: 12, transport: shared) { sdk in
+            let stream = try await sdk.watch()
+            shared.close()
+            try await waitForDisconnect("transport-close")
+            var iterator = stream.makeAsyncIterator()
+            try await fails(CancellationError.self, { _ = try await iterator.next() })
         }
         try await test("close-unread") { sdk in
             let stream = try await sdk.watch()

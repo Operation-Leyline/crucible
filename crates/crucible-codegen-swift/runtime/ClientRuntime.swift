@@ -6,6 +6,7 @@ internal final class ClientRuntime: Sendable {
     private let apiVersionHeader: String
     let transport: any HTTPTransport
     private let owned: URLSessionTransport?
+    let streams = StreamRegistrations()
     let codec: WireCodec
     init(_ config: ClientConfig, endpoint: String) throws {
         self.config = config
@@ -35,8 +36,12 @@ internal final class ClientRuntime: Sendable {
             transport = native; owned = native
         }
     }
-    func close() { owned?.close() }
+    func close() {
+        streams.close()
+        owned?.close()
+    }
     func operation(_ name: String) throws -> JSONValue {
+        try streams.checkOpen()
         guard let operation = codec.schema["operations"]?[name] else { throw WireError("Unknown operation: \(name)") }
         return operation
     }

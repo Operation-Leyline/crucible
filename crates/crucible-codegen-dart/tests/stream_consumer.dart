@@ -50,6 +50,7 @@ Future<void> main(List<String> args) async {
       '/__closed/$scenario',
       '$scenario did not release the socket before client close');
 
+  var closeAttempt = 0;
   StreamsClient client(String scenario,
           {required Duration timeout, required int limit}) =>
       StreamsClient(ClientConfig(
@@ -60,8 +61,12 @@ Future<void> main(List<String> args) async {
         baseDelay: Duration.zero,
         maxDelay: Duration.zero,
         middleware: [
-          (request) => request
-              .copyWith(headers: {...request.headers, 'X-Scenario': scenario})
+          (request) => request.copyWith(headers: {
+                ...request.headers,
+                'X-Scenario': scenario == 'sdk-close'
+                    ? 'sdk-close-${++closeAttempt}'
+                    : scenario,
+              })
         ],
       ));
   Future<void> test(String scenario, Future<void> Function(StreamsClient) body,
@@ -104,7 +109,8 @@ Future<void> main(List<String> args) async {
   }
 
   await test('multi', (sdk) async {
-    final stream = await sdk.publish(const PublishInput(topic: 'news'));
+    final stream = await sdk.publish(const PublishInput(
+        topic: 'news', accept: 'text/event-stream; crucible-stream=1'));
     final items = await stream.toList();
     check(
         items.length == 2 &&
@@ -172,6 +178,18 @@ Future<void> main(List<String> args) async {
       check((await (await sdk.watch()).toList()).isEmpty, scenario);
     });
   }
+  await test('sdk-close', (sdk) async {
+    final first = await sdk.watch();
+    final second = await sdk.watch();
+    sdk.close();
+    await waitForDisconnect('sdk-close-1');
+    await waitForDisconnect('sdk-close-2');
+    for (final stream in [first, second]) {
+      await fails<CancelledException>(() async {
+        await stream.drain<void>();
+      }, (_) {});
+    }
+  }, timeout: const Duration(seconds: 12));
   await test('close-unread', (sdk) async {
     (await sdk.watch()).close();
     await waitForDisconnect('close-unread');
