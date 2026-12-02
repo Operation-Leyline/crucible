@@ -20,6 +20,7 @@ import kotlin.io.encoding.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.network.sockets.SocketTimeoutException
@@ -74,6 +75,16 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         val endpoint: String, val displayPath: String, val sensitiveHeaders: Set<String>, val sensitiveQuery: Set<String>,
         val boundAccept: Boolean, val boundAcceptEncoding: Boolean)
     private class RawStream(val headers: Headers, val body: ByteReadChannel)
+    private class StreamOpening(private val timeout: Duration, private val started: TimeMark,
+        val publish: (ResponseStream<Any>) -> Unit) {
+        fun remaining(): Duration = timeout - started.elapsedNow()
+
+        suspend fun checkDeadline() {
+            // Synchronous hooks and decoding can delay delivery of the scheduled timeout.
+            currentCoroutineContext().ensureActive()
+            if (!remaining().isPositive()) withTimeout(Duration.ZERO) { }
+        }
+    }
     private class AttemptState {
         var status: Int? = null
         var headers: Map<String, List<String>> = emptyMap()
@@ -203,20 +214,19 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         val started = TimeSource.Monotonic.markNow()
         val opened = CompletableDeferred<ResponseStream<T>>()
         val worker = CoroutineScope(caller).launch {
-            val trace = CallTrace(config.telemetry, clock, service, name)
+            var trace: CallTrace? = null
             var stream: ResponseStream<Any>? = null
             var failure: Throwable? = null
+            val opening = StreamOpening(config.timeout, started) {
+                stream = it
+                opened.complete(it as ResponseStream<T>)
+            }
             try {
-                withTimeout(config.timeout - started.elapsedNow()) {
+                withTimeout(opening.remaining()) {
+                    val activeTrace = CallTrace(config.telemetry, clock, service, name).also { trace = it }
                     val target = operation(name).text("input")
                     val prepared = prepare(name, codec.inputValues(target, input))
-                    attempts(prepared, trace) {
-                        // A synchronous telemetry hook can delay delivery of the timeout.
-                        currentCoroutineContext().ensureActive()
-                        if (started.elapsedNow() >= config.timeout) withTimeout(Duration.ZERO) { }
-                        stream = it
-                        opened.complete(it as ResponseStream<T>)
-                    }
+                    attempts(prepared, activeTrace, opening)
                 }
             } catch (error: Throwable) {
                 failure = if (stream != null && error is Exception && error !is ServiceError &&
@@ -224,7 +234,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                 opened.completeExceptionally(error)
             } finally {
                 stream?.finish(failure)
-                trace.finished(failure)
+                trace?.finished(failure)
             }
         }
         return try { opened.await() }
@@ -239,7 +249,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                 throw error
             }
         }
-    private suspend fun attempts(prepared: Prepared, trace: CallTrace, publish: (suspend (ResponseStream<Any>) -> Unit)? = null): Any {
+    private suspend fun attempts(prepared: Prepared, trace: CallTrace, opening: StreamOpening? = null): Any {
         val op = prepared.operation
         var lastCost: Int? = null
         for (attempt in 1..config.maxAttempts) {
@@ -247,7 +257,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             val wait = retry.sendDelay()
             if (wait.isPositive()) try { clock.sleep(wait) } catch (error: CancellationException) { retry.cancelSend(); throw error }
             val headers = prepared.headers.toMutableMap()
-            if (publish != null) {
+            if (opening != null) {
                 if (!prepared.boundAccept || "accept" !in headers) headers["accept"] = "text/event-stream"
                 if (!prepared.boundAcceptEncoding || "accept-encoding" !in headers) headers["accept-encoding"] = "identity"
             }
@@ -270,10 +280,10 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             try {
                 try {
                     val bindings = op.obj("response")
-                    val consume: (suspend (HttpResponse, WireResponse, ByteReadChannel) -> Unit)? = publish?.let { publishStream ->
+                    val consume: (suspend (HttpResponse, WireResponse, ByteReadChannel) -> Unit)? = opening?.let {
                         { raw, wire, channel ->
                             ResponseStream.requireProfile(wire.headers)
-                            val stream = ResponseStream<Any>(ResponseStream.Metadata(wire.status, wire.headers)) {
+                            val stream = ResponseStream<Any>(ResponseStream.Metadata(wire.status, wire.headers), opening::checkDeadline) {
                                 channel.cancel(null)
                                 raw.coroutineContext.cancel()
                             }
@@ -281,7 +291,8 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                             retry.afterAttempt(false)
                             retry.succeeded(lastCost)
                             trace.attemptFinished(wire.status, null, requestId(wire.headers), null)
-                            publishStream(stream)
+                            opening.checkDeadline()
+                            opening.publish(stream)
                             stream.consume(channel, streamLimit, codec::parse,
                                 { requireNotNull(codec.decode(op.text("output"), it)) },
                                 { name, status, fields -> decodeError(op, wire, name, status, fields) })
@@ -293,7 +304,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                     throw error
                 } catch (error: IllegalArgumentException) { throw error
                 } catch (error: Exception) {
-                    if (state.opened || error is StreamProtocolError || publish != null && state.status?.let { it in 200..299 } == true) throw error
+                    if (state.opened || error is StreamProtocolError || opening != null && state.status?.let { it in 200..299 } == true) throw error
                     failure = error
                 }
                 if (state.opened) return Unit
@@ -306,7 +317,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                         trace.attemptFinished(wire.status, null, requestId(wire.headers), state.bytes)
                         return output
                     }
-                    failure = decodeError(op, wire, bounded = publish != null)
+                    failure = decodeError(op, wire, bounded = opening != null)
                 }
             } catch (error: Throwable) {
                 // An attempt ended by an error that is never retried still measured any response it received.
@@ -318,7 +329,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             }
             val error = failure!!
             // Opening-body I/O can fail after an HTTP status and Retry-After arrived.
-            val retryResponse = response ?: state.status?.takeIf { publish != null }?.let {
+            val retryResponse = response ?: state.status?.takeIf { opening != null }?.let {
                 WireResponse(it, state.headers, byteArrayOf())
             }
             val decision = afterFailure(prepared, error, retryResponse, attempt)
@@ -370,7 +381,12 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                     }
                     return@execute wire
                 }
-                val body = try { ResponseStream.openingBody(channel, responseHeaders, streamLimit) }
+                // Ktor's Fetch engine strips compression headers after Fetch expands the body,
+                // except for OPTIONS. Preserve the metadata, but do not decode those bytes twice.
+                val expanded = request.method == "OPTIONS" && http.engine.config::class.simpleName == "JsClientEngineConfig"
+                val body = try {
+                    ResponseStream.openingBody(channel, if (expanded) null else responseHeaders["content-encoding"], streamLimit)
+                }
                     finally {
                         channel.cancel(null)
                         response.coroutineContext.cancel()

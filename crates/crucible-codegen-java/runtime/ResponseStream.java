@@ -112,9 +112,8 @@ public final class ResponseStream<T> implements Iterator<T>, AutoCloseable {
     for (int i = 1; i < parts.size(); i++) {
       String[] parameter = parts.get(i).split("=", 2);
       if (parameter.length != 2) throw protocol("invalid stream media parameter");
-      String key = parameter[0].strip(), value = parameter[1].strip();
-      if (value.startsWith("\"") && value.endsWith("\"") && value.length() >= 2)
-        value = value.substring(1, value.length() - 1);
+      String key = parameter[0].strip();
+      String value = mediaParameter(parameter[1].strip());
       if (key.equalsIgnoreCase("crucible-stream")) {
         if (profile || !value.equals("1")) throw protocol("invalid Crucible stream profile");
         profile = true;
@@ -147,6 +146,20 @@ public final class ResponseStream<T> implements Iterator<T>, AutoCloseable {
     if (quoted) throw protocol("unterminated stream media parameter");
     parts.add(value.substring(start));
     return parts;
+  }
+
+  private static String mediaParameter(String value) {
+    if (!value.startsWith("\"")) return value;
+    if (value.length() < 2 || !value.endsWith("\"")) throw protocol("invalid quoted stream media parameter");
+    var unquoted = new StringBuilder();
+    int end = value.length() - 1;
+    for (int i = 1; i < end; i++) {
+      char c = value.charAt(i);
+      if (c == '\\' && i + 1 < end) c = value.charAt(++i);
+      else if (c == '"') throw protocol("invalid quoted stream media parameter");
+      unquoted.append(c);
+    }
+    return unquoted.toString();
   }
 
   /** Discards malformed or oversized contents while leaving classification to HTTP metadata. */

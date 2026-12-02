@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonPrimitive
 /** An opened response with one consumer. Close it even when it has never been collected. */
 class ResponseStream<T : Any> internal constructor(
     val metadata: Metadata,
+    private val checkDeadline: suspend () -> Unit,
     private val stopTransport: () -> Unit,
 ) : AutoCloseable {
     /** The opening HTTP status and headers. */
@@ -39,7 +40,7 @@ class ResponseStream<T : Any> internal constructor(
                 val result = response.receiveCatching()
                 result.exceptionOrNull()?.let { throw it }
                 val value = result.getOrNull() ?: break
-                currentCoroutineContext().ensureActive()
+                checkDeadline()
                 emit(value)
             }
         } finally { close() }
@@ -63,9 +64,10 @@ class ResponseStream<T : Any> internal constructor(
 
     internal suspend fun consume(input: ByteReadChannel, limit: Int, parse: (String) -> JsonElement,
         decode: (JsonObject) -> T, decodeError: (String, Int, JsonObject) -> ServiceError) {
-        val reader = Reader(input, limit, parse, decode, decodeError)
+        val reader = Reader(input, limit, checkDeadline, parse, decode, decodeError)
         for (ignored in demand) {
-            val item = reader.next() ?: return
+            val item = try { reader.next() } finally { checkDeadline() }
+            if (item == null) return
             response.send(item)
         }
     }
@@ -73,6 +75,7 @@ class ResponseStream<T : Any> internal constructor(
     private class Reader<T : Any>(
         private val input: ByteReadChannel,
         private val limit: Int,
+        private val checkDeadline: suspend () -> Unit,
         private val parse: (String) -> JsonElement,
         private val decode: (JsonObject) -> T,
         private val decodeError: (String, Int, JsonObject) -> ServiceError,
@@ -94,7 +97,7 @@ class ResponseStream<T : Any> internal constructor(
         private suspend fun read(): Int {
             if (available < 0) return -1
             while (offset == available) {
-                currentCoroutineContext().ensureActive()
+                checkDeadline()
                 available = input.readAvailable(buffer, 0, buffer.size)
                 input.closedCause?.let { throw it }
                 if (available < 0) return -1
@@ -216,7 +219,7 @@ class ResponseStream<T : Any> internal constructor(
             }
         }
 
-        suspend fun openingBody(input: ByteReadChannel, headers: Map<String, List<String>>, limit: Int): ByteArray? {
+        suspend fun openingBody(input: ByteReadChannel, encodings: List<String>?, limit: Int): ByteArray? {
             var buffer = ByteArray(minOf(4096, limit))
             var size = 0
             val extra = ByteArray(1)
@@ -231,7 +234,7 @@ class ResponseStream<T : Any> internal constructor(
                     buffer = buffer.copyOf(minOf(buffer.size * 2L, limit.toLong()).toInt())
             }
             currentCoroutineContext().ensureActive()
-            val encoding = headers["content-encoding"]?.let { it.singleOrNull() ?: return null } ?: "identity"
+            val encoding = encodings?.let { it.singleOrNull() ?: return null } ?: "identity"
             return StreamCompression.decode(buffer.copyOf(size), encoding.trim().lowercase(), limit)
         }
     }

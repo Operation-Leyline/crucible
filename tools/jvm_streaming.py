@@ -42,6 +42,7 @@ def fixture(signals, language):
     deflate_body = zlib.compress(OPEN_ERROR)
     compressed = {
         "gzip": (gzip_body, "GZip"),
+        "options-gzip": (gzip_body, "gzip"),
         "gzip-concat": (gzip.compress(OPEN_ERROR[:30]) + gzip.compress(OPEN_ERROR[30:]) + b"\x00\x00", "gzip"),
         "gzip-expanded-limit": (gzip.compress(OPEN_ERROR.ljust(257)), "gzip"),
         "gzip-wire-limit": (gzip_body.ljust(257, b"\x00"), "gzip"),
@@ -58,9 +59,10 @@ def fixture(signals, language):
         "retry-opening", "retry-opening-io", "unsafe-opening", "duplicate-key", "depth",
         "opening-depth", "late-malformed", "crlf-over-limit", "bare-cr-at-limit", "crlf-at-limit",
         "encoded-success", "bound-headers", "stream-defaults", "quoted-profile", "transport-failure",
+        "heartbeat-crlf-over-limit",
     } | set(compressed) | held
     if language == "java":
-        extras.update({"retry-blocked-token", "retry-after-overflow"})
+        extras.update({"retry-blocked-token", "retry-after-overflow", "escaped-profile", "unterminated-profile"})
     else:
         compressed["plugin-gzip"] = compressed["gzip"]
         compressed["plugin-wire-limit"] = compressed["gzip-wire-limit"]
@@ -75,6 +77,9 @@ def fixture(signals, language):
         def do_GET(self):
             self.serve_stream()
 
+        def do_OPTIONS(self):
+            self.serve_stream()
+
         def log_message(self, *_args):
             pass
 
@@ -83,7 +88,8 @@ def fixture(signals, language):
             try:
                 assert case in vectors or case in extras, case
                 observed[case] += 1
-                assert self.path == ("/header-events" if case == "bound-headers" else "/events"), self.path
+                path = {"bound-headers": "/header-events", "options-gzip": "/options-events"}.get(case, "/events")
+                assert self.path == path, self.path
                 assert self.headers.get("Authorization") == "Bearer token"
                 assert self.headers.get("Accept") == (ACCEPT if case == "bound-headers" else "text/event-stream")
                 assert self.headers.get("Accept-Encoding") == (ENCODING if case == "bound-headers" else "identity")
@@ -92,6 +98,8 @@ def fixture(signals, language):
                 if case in {"multi", "unsafe-opening"}:
                     assert self.command == "POST"
                     assert json.loads(self.rfile.read(int(self.headers["Content-Length"]))) == {"topic": "consumer"}
+                elif case == "options-gzip":
+                    assert self.command == "OPTIONS"
                 else:
                     assert self.command == "GET"
                 if case in released:
@@ -122,6 +130,10 @@ def fixture(signals, language):
                     self.reply(200, ITEM + COMPLETE, MEDIA)
                 elif case == "quoted-profile":
                     self.reply(200, ITEM + COMPLETE, 'text/event-stream; note="a;b"; charset="UTF-8"; crucible-stream="1"')
+                elif case == "escaped-profile":
+                    self.reply(200, ITEM + COMPLETE, r'text/event-stream; charset="UT\F-8"; crucible-stream="1"')
+                elif case == "unterminated-profile":
+                    self.reply(200, COMPLETE, 'text/event-stream; crucible-stream=1; note="unterminated')
                 elif case == "duplicate-key":
                     self.reply(200, b'data: {"future":{"name":1,"na\\u006de":2}}\n\n' + COMPLETE, MEDIA)
                 elif case == "depth":
@@ -161,6 +173,8 @@ def fixture(signals, language):
                     self.reply(200, ITEM + LATE_MALFORMED, MEDIA)
                 elif case == "crlf-over-limit":
                     self.reply(200, BOUNDARY + b"\n" + COMPLETE, MEDIA)
+                elif case == "heartbeat-crlf-over-limit":
+                    self.reply(200, b":" + b"x" * 253 + b"\n\r\n" + COMPLETE, MEDIA)
                 elif case == "bare-cr-at-limit":
                     self.reply(200, BOUNDARY + COMPLETE, MEDIA)
                 elif case == "crlf-at-limit":
@@ -255,7 +269,8 @@ def qualify_streaming(language, output):
     shutil.copytree(ROOT / "tests/consumers/rust-stream-client/model", model)
     source_model = model / "model.cru"
     source = source_model.read_text(encoding="utf-8")
-    source = source.replace("operations [Watch, Publish, Read]", "operations [Watch, Publish, Read, BoundHeaders, TokenPublish]")
+    source = source.replace("operations [Watch, Publish, Read]",
+                            "operations [Watch, Publish, Read, BoundHeaders, TokenPublish, OptionsWatch]")
     source = source.replace("DefaultEmptyReason]", "DefaultEmptyReason, DocumentFailure]")
     source_model.write_text(source + """
 readonly operation BoundHeaders {
@@ -273,6 +288,11 @@ operation TokenPublish {
         @token
         token?: string
     }
+    output stream Progress
+}
+
+readonly operation OptionsWatch {
+    http OPTIONS "/options-events"
     output stream Progress
 }
 

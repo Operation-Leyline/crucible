@@ -669,6 +669,7 @@ final class ClientRuntime {
   }
 
   private static final class Call<T> extends CompletableFuture<T> {
+    private static final ThreadLocal<Call<?>> OPENING_WORKER = new ThreadLocal<>();
     private final AtomicBoolean stopping;
     final AtomicReference<Future<?>> active = new AtomicReference<>();
     final AtomicReference<InputStream> body = new AtomicReference<>();
@@ -712,7 +713,11 @@ final class ClientRuntime {
         WORKERS.execute(action);
         return;
       }
-      var task = new java.util.concurrent.FutureTask<Void>(action, null);
+      var task = new java.util.concurrent.FutureTask<Void>(() -> {
+        OPENING_WORKER.set(this);
+        try { action.run(); }
+        finally { OPENING_WORKER.remove(); }
+      }, null);
       track(task);
       WORKERS.execute(task);
     }
@@ -734,7 +739,7 @@ final class ClientRuntime {
     synchronized void stop() {
       if (retry != null) retry.cancel(false);
       Future<?> task = active.get();
-      if (task != null) task.cancel(true);
+      if (task != null) task.cancel(OPENING_WORKER.get() != this);
       ResponseStream.closeBody(body.getAndSet(null));
     }
   }

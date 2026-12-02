@@ -68,7 +68,11 @@ public final class StreamingTest {
   }
 
   private static void waitFor(Path signals, String signal) throws InterruptedException {
-    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+    waitFor(signals, signal, 4);
+  }
+
+  private static void waitFor(Path signals, String signal, int seconds) throws InterruptedException {
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
     Path path = signals.resolve(signal);
     while (!Files.exists(path) && System.nanoTime() < end) Thread.sleep(10);
     check(Files.exists(path), "fixture did not signal " + signal);
@@ -112,6 +116,8 @@ public final class StreamingTest {
           && error.reason().value().equals("broken") && error.docUrl().endsWith("/WorkFailed/reason-broken"),
           name + " modeled opening error");
     }
+    check(expect(WorkFailed.class, client(endpoint, "options-gzip")::optionsWatch).reason().value().equals("broken"),
+        "compressed OPTIONS opening error");
     for (String name : List.of("gzip-expanded-limit", "gzip-wire-limit", "gzip-truncated",
         "gzip-truncated-member", "gzip-corrupt", "deflate-corrupt")) {
       var error = expect(StreamsException.class, client(endpoint, name, 256, Duration.ofSeconds(6))::watch);
@@ -127,7 +133,8 @@ public final class StreamingTest {
         .errorName().equals("FutureError"), "opening header is authoritative");
     expect(StreamProtocolError.class, client(endpoint, "bad-profile")::watch);
     expect(StreamProtocolError.class, client(endpoint, "encoded-success")::watch);
-    for (String name : List.of("stream-defaults", "quoted-profile")) {
+    expect(StreamProtocolError.class, client(endpoint, "unterminated-profile")::watch);
+    for (String name : List.of("stream-defaults", "quoted-profile", "escaped-profile")) {
       try (var stream = client(endpoint, name).watch()) {
         check(stream.next().ready().equals("first") && !stream.hasNext(), name);
       }
@@ -146,8 +153,10 @@ public final class StreamingTest {
         check(stream.next().ready().equals("first") && !stream.hasNext(), name);
       }
     }
-    try (var stream = client(endpoint, "crlf-over-limit", 256, Duration.ofSeconds(6)).watch()) {
-      expect(StreamProtocolError.class, stream::next);
+    for (String name : List.of("crlf-over-limit", "heartbeat-crlf-over-limit")) {
+      try (var stream = client(endpoint, name, 256, Duration.ofSeconds(6)).watch()) {
+        expect(StreamProtocolError.class, stream::next);
+      }
     }
     for (String name : List.of("bare-cr-at-limit", "crlf-at-limit")) {
       try (var stream = client(endpoint, name, 256, Duration.ofSeconds(6)).watch()) {
@@ -192,8 +201,8 @@ public final class StreamingTest {
     expect(IllegalStateException.class, blocked::next);
     blocked.close();
     reader.get(3, TimeUnit.SECONDS);
-    try (var stream = client(endpoint, "deadline", 1024 * 1024, Duration.ofSeconds(1)).watch()) {
-      waitFor(signals, "deadline-closed");
+    try (var stream = client(endpoint, "deadline", 1024 * 1024, Duration.ofSeconds(5)).watch()) {
+      waitFor(signals, "deadline-closed", 8);
       var error = expect(NetworkError.class, stream::hasNext);
       check(error.getCause() instanceof HttpTimeoutException, "deadline takes precedence over waiting item");
     }
@@ -226,6 +235,7 @@ public final class StreamingTest {
     }
     preparationDeadline(endpoint);
     cancellingRetryInterruptsCredentials(endpoint);
+    failedOpeningLeavesCallbackUninterrupted(endpoint);
     System.out.println("Java response streaming qualification passed");
   }
 
@@ -262,22 +272,60 @@ public final class StreamingTest {
 
   private static void openingCallbackCleanup(String endpoint, Path signals, String name, boolean cancel)
       throws Exception {
-    var opening = client(endpoint, name, 1024 * 1024, Duration.ofSeconds(cancel ? 6 : 2)).watchAsync();
+    var opening = client(endpoint, name, 1024 * 1024, Duration.ofSeconds(cancel ? 20 : 5)).watchAsync();
     var callback = new CountDownLatch(1);
     var unblock = new CountDownLatch(1);
-    var downstream = opening.whenComplete((stream, failure) -> {
+    var outcome = new AtomicReference<Throwable>();
+    var downstream = opening.handle((stream, failure) -> {
+      outcome.set(failure);
       callback.countDown();
       try { unblock.await(); }
       catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+      return null;
     });
+    CompletableFuture<Boolean> cancellation = null;
     try {
       waitFor(signals, name + "-started");
-      if (cancel) CompletableFuture.runAsync(() -> opening.cancel(true));
-      check(callback.await(4, TimeUnit.SECONDS), "completion callback started");
+      if (cancel) cancellation = CompletableFuture.supplyAsync(() -> opening.cancel(true));
+      check(callback.await(8, TimeUnit.SECONDS), "completion callback started");
+      Throwable failure = outcome.get();
+      if (cancel) check(failure instanceof CancellationException && opening.isCancelled(), "opening was cancelled");
+      else check(failure instanceof NetworkError && failure.getCause() instanceof HttpTimeoutException,
+          "opening exceeded its deadline");
       waitFor(signals, name + "-closed");
       check(!downstream.isDone(), "the callback was still blocked when HTTP closed");
     } finally {
       unblock.countDown();
+    }
+    downstream.get(4, TimeUnit.SECONDS);
+    if (cancellation != null) check(cancellation.get(4, TimeUnit.SECONDS), "cancellation won");
+  }
+
+  private static void failedOpeningLeavesCallbackUninterrupted(String endpoint) throws Exception {
+    var entered = new CountDownLatch(1);
+    var fail = new CountDownLatch(1);
+    var expected = new IllegalStateException("failed opening middleware");
+    var config = new ClientConfig();
+    config.endpoint = endpoint;
+    config.timeout = Duration.ofSeconds(20);
+    config.middleware.add(request -> {
+      entered.countDown();
+      try { fail.await(); }
+      catch (InterruptedException error) { throw new AssertionError(error); }
+      throw expected;
+    });
+    var opening = new StreamsClient(config).watchAsync();
+    try {
+      check(entered.await(4, TimeUnit.SECONDS), "opening middleware started");
+      var callback = opening.handle((stream, failure) -> {
+        check(failure == expected, "middleware error is preserved");
+        check(!Thread.currentThread().isInterrupted(), "opening failure kept its callback uninterrupted");
+        return null;
+      });
+      fail.countDown();
+      callback.get(4, TimeUnit.SECONDS);
+    } finally {
+      fail.countDown();
     }
   }
 

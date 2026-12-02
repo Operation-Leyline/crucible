@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
@@ -94,6 +95,7 @@ fun main(args: Array<String>) = runBlocking {
             check(error.status == 503 && error.requestId == "fixture" && error.messageValue == "opening" &&
                 error.reason?.value == "broken" && error.docUrl?.endsWith("/WorkFailed/reason-broken") == true) { name }
         }
+        check(expect<WorkFailed> { client("options-gzip").optionsWatch() }.reason?.value == "broken")
         for (name in listOf("gzip-expanded-limit", "gzip-wire-limit", "gzip-truncated", "gzip-truncated-member",
             "gzip-corrupt", "deflate-corrupt")) {
             val error = expect<StreamsException> { client(name, 256).watch() }
@@ -138,7 +140,7 @@ fun main(args: Array<String>) = runBlocking {
             check((stream.items.toList().single() as Progress.Ready).value == "first")
         }
         check(retryDelays == listOf(2.seconds)) { "Retry-After on an incomplete opening body" }
-        client("crlf-over-limit", 256).watch().use { stream ->
+        for (name in listOf("crlf-over-limit", "heartbeat-crlf-over-limit")) client(name, 256).watch().use { stream ->
             expect<StreamProtocolError> { stream.items.take(1).toList() }
         }
         for (name in listOf("bare-cr-at-limit", "crlf-at-limit")) client(name, 256).watch().use { stream ->
@@ -229,19 +231,43 @@ fun main(args: Array<String>) = runBlocking {
         awaitSignal("opening-error-cancel-started")
         errorOpening.cancelAndJoin()
         awaitSignal("opening-error-cancel-closed")
-        var hookRan = false
+        supervisorScope {
+            val clockError = IllegalStateException("telemetry clock failed")
+            val brokenClock = object : RuntimeClock by RuntimeClock.System {
+                override fun now(): Duration = throw clockError
+            }
+            val error = expect<IllegalStateException> {
+                withTimeout(4.seconds) {
+                    client("trace-clock-failed", clock = brokenClock, telemetry = object : TelemetryHook {}).watch()
+                }
+            }
+            check(error === clockError)
+        }
+        val hookEntered = CompletableDeferred<Unit>()
+        val releaseHook = CountDownLatch(1)
+        val timeout = 8.seconds
         val slowTelemetry = object : TelemetryHook {
             override fun attemptFinished(event: AttemptFinished) {
                 if (event.status == 200) {
-                    hookRan = true
-                    Thread.sleep(4200)
+                    hookEntered.complete(Unit)
+                    check(releaseHook.await(16, TimeUnit.SECONDS))
                 }
             }
         }
-        expect<TimeoutCancellationException> {
-            client("slow-opening-telemetry", timeout = 4.seconds, telemetry = slowTelemetry).watch().close()
+        val release = launch(Dispatchers.Default) {
+            hookEntered.await()
+            delay(timeout + 100.milliseconds)
+            releaseHook.countDown()
         }
-        check(hookRan) { "successful headers reached the telemetry hook before the deadline" }
+        try {
+            expect<TimeoutCancellationException> {
+                client("slow-opening-telemetry", timeout = timeout, telemetry = slowTelemetry).watch().close()
+            }
+            check(hookEntered.isCompleted)
+        } finally {
+            releaseHook.countDown()
+            release.cancelAndJoin()
+        }
     }
     println("Kotlin response streaming qualification passed")
 }

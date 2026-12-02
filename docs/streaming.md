@@ -347,6 +347,8 @@ generated exception types.
 Kotlin bounds the bytes exposed by its HTTP engine. Engines that expand an
 HTTP response before exposing it deliver the expanded bytes to the SDK.
 Wire-byte limits apply when the engine exposes the encoded body.
+Ktor's JavaScript Fetch engine supplies expanded opening error bodies, including
+for OPTIONS responses that still carry the original `Content-Encoding` header.
 
 ## Wire contract
 
