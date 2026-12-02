@@ -4,9 +4,9 @@ Crucible uses Apache-2.0 with the existing Crucible Contributors attribution
 and generated-code clarification in [LICENSE](../LICENSE). Leyline and Pigeon
 references are retained.
 
-Crucible is not published to crates.io. Consumers depend on a release tag by
-git, and the release itself is a GitHub tag and release; see
-[Releasing Crucible](releases.md).
+Starting with 0.10.0, Crucible publishes 36 library crates to crates.io.
+Consumers can also depend on a Git release tag. See
+[Releasing Crucible](releases.md) for the library and binary release steps.
 
 ## Library packages
 
@@ -34,7 +34,7 @@ MSRV CI job checks the complete workspace with all features and targets on
 
 Built from a source checkout, `crucible-build` pins a generated Rust SDK's runtime to its Git
 revision and points a generated CLI at the checkout's runtime crates. Built
-from a packaged crate, which Crucible does not distribute, both would depend on the
+from a packaged crate, both depend on the
 runtime crates by registry at exactly the generator's version (`=X.Y.Z`); see
 [Build outputs](build-outputs.md). A Git dependency always carries a revision.
 `tools/test-consumers.py` generates both from the packaged sources.
@@ -50,8 +50,8 @@ Unrelated registry versions, checksums and example package versions stay put.
 
 ## CLI binaries
 
-The executable is `crucible`; the unrelated crates.io package named
-`crucible-cli` is not an installation source for this project.
+GitHub Releases distribute the `crucible` CLI and `crucible-lsp` binaries.
+The crates.io packages named `crucible` and `crucible-cli` belong to other projects.
 
 [cargo-dist 0.33.1](https://github.com/axodotdev/cargo-dist/releases/tag/v0.33.1)
 plans and builds the binaries declared in [dist-workspace.toml](../dist-workspace.toml).

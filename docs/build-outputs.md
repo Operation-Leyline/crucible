@@ -69,9 +69,9 @@ an application workspace.
 
 Use the same pinned Crucible revision for the CLI, build helpers, framework,
 and Rust runtime. The generated Cargo manifest pins its runtime automatically to
-the generator's Crucible revision. Only a generator built from a packaged crate,
-which Crucible does not distribute, has no revision; it pins the runtime at
-exactly its own version. The [service example](https://github.com/Operation-Leyline/crucible-service-example)
+the generator's Crucible revision for Git and workspace builds. A generator
+built from the crates.io package pins the runtime to its own exact registry
+version. The [service example](https://github.com/Operation-Leyline/crucible-service-example)
 demonstrates a model producer, complete Rust and Java SDK packages, and server
 bindings generated directly inside the service crate.
 
@@ -495,9 +495,8 @@ inheritance. Both retain a registry version for publishing the generated SDK.
 The default uses the generator's matching Crucible revision automatically.
 A generator built from a packaged crate carries no Git revision; its default
 depends on `crucible-client-runtime-rust` by registry at exactly the generator's
-version (`=X.Y.Z`). Crucible publishes no such crate, so a Git or workspace build
-never takes this path. A source checkout whose Git revision cannot be read has
-neither and requires `.runtime_git(...)` or `.runtime_path(...)`.
+version (`=X.Y.Z`). A source checkout whose Git revision cannot be read requires
+`.runtime_git(...)` or `.runtime_path(...)`.
 
 Generate server bindings directly inside the server crate. Its manifest depends
 normally on `weather-model` and `crucible-server-runtime-rust`, with `crucible-build` as a build

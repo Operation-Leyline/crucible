@@ -137,13 +137,13 @@ with consumer apps, see the
 **Start smaller with the CLI.** Install a prebuilt CLI for macOS or Linux:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Operation-Leyline/crucible/releases/download/v0.9.0/crucible-cli-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Operation-Leyline/crucible/releases/download/v0.10.0/crucible-cli-installer.sh | sh
 ```
 
 On Windows, run in PowerShell:
 
 ```powershell
-Invoke-RestMethod https://github.com/Operation-Leyline/crucible/releases/download/v0.9.0/crucible-cli-installer.ps1 | Invoke-Expression
+Invoke-RestMethod https://github.com/Operation-Leyline/crucible/releases/download/v0.10.0/crucible-cli-installer.ps1 | Invoke-Expression
 ```
 
 Then create and run a service:
@@ -275,8 +275,8 @@ with a [migration](docs/migrating.md) entry and, for most changes, a
 [stability policy](docs/releases.md#stability-policy-for-0x). Pin the runtime
 and `crucible-build` to the same release and upgrade them together.
 
-Crucible's crates are not on crates.io; services depend on this repository by git,
-which `crucible new` sets up for you.
+Starting with 0.10.0, the library crates publish to crates.io. Services can also
+depend on a Git release tag. The `crucible new` starter sets up the Git pins.
 
 ## Contributing
 

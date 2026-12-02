@@ -9,11 +9,11 @@ unshimmable changes (see the
 [stability policy](releases.md#stability-policy-for-0x)). Patch releases never
 require migration. Upgrade one minor at a time, newest section last in your
 path, and pin the runtime, `crucible-build` and any client runtime to the same
-tag.
+release.
 
 | From | To | CHANGELOG | Section |
 |---|---|---|---|
-| 0.9.x | 0.10.0 (unreleased) | [Unreleased](../CHANGELOG.md#unreleased) | [0.9.0 to 0.10.0](#090-to-0100) |
+| 0.9.x | 0.10.0 | [0.10.0](../CHANGELOG.md#0100---2026-12-02) | [0.9.0 to 0.10.0](#090-to-0100) |
 | 0.8.x | 0.9.0 | [0.9.0](../CHANGELOG.md#090---2026-11-04) | [0.8.0 to 0.9.0](#080-to-090) |
 | 0.7.x | 0.8.0 | [0.8.0](../CHANGELOG.md#080---2026-10-18) | [0.7.0 to 0.8.0](#070-to-080) |
 | 0.6.x | 0.7.0 | [0.7.0](../CHANGELOG.md#070---2026-10-12) | [0.6.0 to 0.7.0](#060-to-070) |
@@ -25,13 +25,10 @@ tag.
 
 ## 0.9.0 to 0.10.0
 
-Not yet released; this section collects what upgrading will need.
-
 Rust servers, Rust SDKs and generated service CLIs now honour `versionHeader`
 and `unversioned required`. Regenerate server and client bindings together
 when adopting either clause. Update hand-written requests and CORS allow/expose
-lists for a renamed header; the previous name is not an alias. TypeScript and
-the twelve other SDK targets still refuse these non-default settings.
+lists for a renamed header. All generated clients support these settings.
 
 A `required` model rejects an explicit `Builder::api_version` override of
 `Oldest` or `Resolve` with `BuildError::UnversionedRequired`. Remove the
@@ -100,6 +97,25 @@ the obligation before writing:
 ```rust
 roles::assign(PutRoleBinding::ASSIGNMENT, roles::replaced(&held, &[input.role.as_str()]), ScopeRef::new(scope, &ids)).await?;
 ```
+
+A custom `Authorizer` that handles an assignment operation implements
+`Authorizer::may_assign`.
+
+For operations with an idempotency-token member, the TypeScript SDK generates
+a token when the caller omits it and leaves the input unchanged. Retries reuse
+the invocation's token. If your code replays a request by calling the SDK
+again, generate the token before the first call and pass it on each replay.
+
+The TypeScript runtime removed `formatTimestamp` and `parseTimestamp`. Use
+`PreciseDate.fromRfc3339`, `PreciseDate.fromEpochMicros` or
+`PreciseDate.fromEpochNanos` to construct an instant and `toISOString()` to
+format it. Python timestamp decoding now requires RFC 3339, so send a full
+date and time with seconds and use a colon in numeric offsets.
+
+C# timestamp members use `Timestamp`. A `DateTimeOffset` still converts
+implicitly on assignment. When reading into a `DateTimeOffset`, call
+`ToDateTimeOffset()` or cast explicitly. Both drop precision finer than 100 ns
+and throw outside years 1 through 9999.
 
 ## 0.8.0 to 0.9.0
 
