@@ -931,6 +931,10 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
     });
     for (name, body) in [
         ("ClientRuntime", include_str!("../runtime/ClientRuntime.cs")),
+        (
+            "ClientRuntime.ErrorBody",
+            include_str!("../runtime/ClientRuntime.ErrorBody.cs"),
+        ),
         ("ClientConfig", include_str!("../runtime/ClientConfig.cs")),
         (
             "ClientRuntime.Stream",
