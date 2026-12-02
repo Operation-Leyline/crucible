@@ -205,9 +205,10 @@ The opening retry policy covers eligible failures, including recognized
 network interruptions. Reading a successful response never replays the
 operation. Streaming calls use `URLSessionTransport`.
 
-If unread response data fills the receive buffer, the SDK closes the
-connection with `StreamProtocolError`. The buffer holds at most 4 MiB or
-`maxStreamEventBytes`, whichever is larger.
+After a successful opening, the receive buffer holds at most 4 MiB or
+`maxStreamEventBytes`, whichever is larger. An opening error uses
+`maxStreamEventBytes` alone. A response that exceeds either buffer limit
+closes with `StreamProtocolError`.
 
 See the [response stream profile](../streaming.md).
 
