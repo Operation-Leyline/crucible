@@ -204,7 +204,10 @@
 }
 
 .crucible_stream_decode <- function(expr, message) {
-  tryCatch(expr, error = function(e) .crucible_stream_protocol(message))
+  tryCatch(expr, error = function(e) {
+    if (inherits(e, c('crucible_deadline', 'crucible_cancelled'))) stop(e)
+    .crucible_stream_protocol(message)
+  })
 }
 
 .crucible_stream_error <- function(op, fields, headers) {
@@ -263,7 +266,7 @@
         if (!is.null(late)) stop(late)
         return(NULL)
       }
-      data <- .crucible_stream_decode(json_parse(value$data), 'Malformed JSON in response stream')
+      data <- .crucible_stream_decode(.crucible_json_parse(value$data, scope$check), 'Malformed JSON in response stream')
       if (value$event %in% c('', 'message')) {
         if (is.null(data)) .crucible_stream_protocol('Null response stream item')
         item <- .crucible_stream_decode(.crucible_codec(data, op$output), 'Invalid response stream item')

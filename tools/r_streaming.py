@@ -1,6 +1,7 @@
 """Qualify an installed R SDK against profile vectors and the Rust HTTP host."""
 from collections import Counter
 from contextlib import contextmanager
+import gzip
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -43,6 +44,8 @@ def profile_fixture():
         "retryable-late": ITEM + b'event: crucible.error\ndata: {"type":"WorkFailed","status":503,"error":{"message":"late"}}\n\n',
         "held-terminal": COMPLETE,
         "bulk": b"".join(f'data: {{"ready":"{i}"}}\n\n'.encode() for i in range(3000)) + COMPLETE,
+        "control-without-data": b"event: crucible.complete\n\n" + COMPLETE,
+        "large-utf8": ('data: {"ready":"' + "café" * 1000 + '"}\n\n').encode() + COMPLETE,
     })
     attempts = Counter()
     cut_times = []
@@ -92,6 +95,10 @@ def profile_fixture():
             elif name == "error-limit":
                 status, media, error = 400, "application/json", "ValidationError"
                 body = b'{"message":"' + b"a" * 512 + b'"}'
+            elif name in {"discarded-throttle", "named-throttle"} and attempt == 1:
+                status, media = 429, "application/json"
+                error = "TooManyRequests" if name == "named-throttle" else None
+                body = b'{"__type":"OtherError","message":"' + b"a" * 512 + b'"}'
             elif name == "invalid-profile":
                 media = "text/event-stream; crucible-stream=1; CRUCIBLE-STREAM=1"
             elif name == "quoted-profile":
@@ -106,6 +113,12 @@ def profile_fixture():
             self.send_header("X-Request-Id", "profile-fixture")
             if error:
                 self.send_header("X-Crucible-Error", error)
+            if name == "headers-limit":
+                for index in range(70):
+                    self.send_header(f"X-Padding-{index}", "a" * 1000)
+            if name == "encoded-open":
+                self.send_header("Content-Encoding", "gzip")
+                body = gzip.compress(body)
             cut_error = name == "retry-cut" and attempt == 1
             if cut_error:
                 self.send_header("Retry-After", "1")
@@ -113,8 +126,8 @@ def profile_fixture():
                 self.send_header("Transfer-Encoding", "chunked")
             else:
                 self.send_header("Content-Length", str(len(body) + (cut_error or name in {"raw-cut", "held-terminal"})))
-            self.end_headers()
             try:
+                self.end_headers()
                 if name == "multiline-cr":
                     self.wfile.write(b"".join(b"1\r\n" + bytes([byte]) + b"\r\n" for byte in body) + b"0\r\n\r\n")
                 else:
@@ -123,7 +136,7 @@ def profile_fixture():
                 return  # The consumer can reject headers or the byte limit before EOF.
             if name == "held-terminal":
                 try:
-                    self.connection.settimeout(3)
+                    self.connection.settimeout(5)
                     if self.connection.recv(1) != b"":
                         errors.append("client sent bytes after opening the held terminal")
                 except ConnectionResetError:
@@ -148,6 +161,7 @@ def profile_fixture():
         raise RuntimeError("; ".join(errors))
     expected = Counter(dict.fromkeys(wire, 1))
     expected.update({"opening": 1, "retry": 2, "retry-cut": 2, "post": 1, "error-limit": 1,
+                     "discarded-throttle": 1, "named-throttle": 2, "headers-limit": 1, "encoded-open": 1,
                      "invalid-profile": 1, "quoted-profile": 1, "interim": 1})
     if attempts != expected:
         raise RuntimeError(f"R stream request counts differ: {attempts - expected=} {expected - attempts=}")
@@ -201,12 +215,20 @@ def qualify_streaming(output, generate, r, rscript):
         @header("Accept")
         streamAccept?: string
     }""")
+        replace_once(model, "    errors [ValidationError,", "    errors [TooManyRequests, ValidationError,")
+        path = model / "model.cru"
+        source = path.read_text(encoding="utf-8") + """
+error TooManyRequests {
+    status 429
+    retryable throttling
+    message: string
+}
+"""
         if not docs:
-            path = model / "model.cru"
-            source, count = re.subn(r'(?m)^    errorDocs [^\n]*\n', '', path.read_text(encoding="utf-8"))
+            source, count = re.subn(r'(?m)^    errorDocs [^\n]*\n', '', source)
             if count != 1:
                 raise RuntimeError("expected one errorDocs line in the stream fixture")
-            path.write_text(source, encoding="utf-8", newline="\n")
+        path.write_text(source, encoding="utf-8", newline="\n")
         sdk = variant / "sdk"
         generate(model, sdk, "streams.client")
         run(r, "CMD", "build", "--no-manual", "--no-build-vignettes", str(sdk), cwd=variant)

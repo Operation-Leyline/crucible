@@ -539,7 +539,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
     if crate::stream::supported(service) {
         guide.install.insert(
             0,
-            "# Source installation requires libcurl development headers (7.54 or later).".into(),
+            "# Streaming requires libcurl 7.54 or later with asynchronous DNS. Source installation requires its development files and GNU make.".into(),
         );
         guide
             .retries

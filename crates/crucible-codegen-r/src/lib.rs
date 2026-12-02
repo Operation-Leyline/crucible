@@ -677,7 +677,7 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
                 .collect::<String>(),
     });
     let requirements = if streaming {
-        "SystemRequirements: libcurl (>= 7.54.0), GNU make\n"
+        "SystemRequirements: libcurl (>= 7.54.0) with asynchronous DNS, GNU make\n"
     } else {
         ""
     };

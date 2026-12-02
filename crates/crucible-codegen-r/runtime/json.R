@@ -20,11 +20,19 @@ json_object <- function(...) {
 }
 .crucible_is_object <- function(value) inherits(value, 'crucible_object') || (is.list(value) && !is.null(names(value)))
 #' Parses a UTF-8 JSON string, preserving exact numeric tokens.
-json_parse <- function(text) {
+json_parse <- function(text) .crucible_json_parse(text)
+.crucible_json_parse <- function(text, check = NULL) {
   if (is.raw(text)) text <- rawToChar(text)
   text <- .crucible_string(text)
   i <- 1L; size <- nchar(text, type = 'chars')
-  peek <- function() if (i > size) '' else substr(text, i, i)
+  next_check <- 1L
+  peek <- function() {
+    if (!is.null(check) && i >= next_check) {
+      check()
+      next_check <<- i + 256L
+    }
+    if (i > size) '' else substr(text, i, i)
+  }
   whitespace <- function() { while (i <= size && peek() %in% c(' ', '\t', '\r', '\n')) i <<- i + 1L }
   fail <- function() stop('Invalid JSON at character ', i, call. = FALSE)
   string <- function() {

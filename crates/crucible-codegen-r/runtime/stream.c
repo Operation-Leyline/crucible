@@ -90,6 +90,12 @@ SEXP crucible_stream_open(SEXP url, SEXP method, SEXP headers, SEXP body, SEXP t
     s->easy = curl_easy_init();
     s->multi = curl_multi_init();
     if (!s->easy || !s->multi) goto failed;
+    /* A synchronous resolver can block the R thread inside curl_multi_perform
+     * and cannot honor its timeout with CURLOPT_NOSIGNAL enabled. */
+    if (!(curl_version_info(CURLVERSION_NOW)->features & CURL_VERSION_ASYNCHDNS)) {
+        release(pointer);
+        Rf_error("Response streams require libcurl with asynchronous DNS support");
+    }
     for (R_xlen_t i = 0; i < XLENGTH(headers); ++i) {
         struct curl_slist *next = curl_slist_append(s->request_headers, CHAR(STRING_ELT(headers, i)));
         if (!next) goto failed;

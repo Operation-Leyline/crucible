@@ -197,17 +197,23 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
   error <- .crucible_condition(c(if (!is.null(model)) shape$name, 'ServiceException', 'crucible_service_error'), message, metadata = metadata, model = model)
   error
 }
-.crucible_failure <- function(op, response) {
-  body <- tryCatch(json_parse(response$body), error = function(e) json_object())
+.crucible_failure <- function(op, response, check = NULL) {
+  body <- tryCatch(.crucible_json_parse(response$body, check), error = function(e) {
+    if (inherits(e, c('crucible_deadline', 'crucible_cancelled'))) stop(e)
+    json_object()
+  })
   if (!.crucible_is_object(body)) body <- json_object()
   headers <- response$headers
   name <- headers[['x-crucible-error']]
   if (is.null(name)) name <- .crucible_error_text(body[['__type']])
-  target <- .crucible_error_target(op, name, response$status)
+  discarded <- isTRUE(response[['body_discarded']])
+  # Discarding a body also loses its discriminator. Status alone cannot
+  # identify an error model whose throttling trait could authorize a retry.
+  target <- if (!discarded || !is.null(name)) .crucible_error_target(op, name, response$status)
   traits <- if (!is.null(target)) .crucible_shape(target)$error else NULL
   request_id <- headers[['x-request-id']]
   if (is.null(request_id)) request_id <- .crucible_error_text(body[['requestId']])
-  model <- if (is.null(target) || isTRUE(response[['body_discarded']])) NULL else tryCatch({
+  model <- if (is.null(target) || discarded) NULL else tryCatch({
     object <- if (is.null(traits$payload)) body else { value <- json_object(); value[traits$payload[[1L]]] <- list(.crucible_payload(target, traits, response$body)); value }
     .crucible_codec(.crucible_apply_headers(target, traits, response, object), target)
   }, error = function(e) NULL)
@@ -268,13 +274,16 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
   if (is.null(version_header)) version_header <- 'crucible-version'
   version_header <- tolower(version_header)
   prepare <- function(op, values) .crucible_prepare(op, values, config, endpoint, version_header)
+  check_open <- function() { if (closed) stop('Client is closed', call. = FALSE) }
   send <- function(op, prepared, scope, cancellation = NULL) {
-    if (closed) stop('Client is closed', call. = FALSE)
+    check_open()
     stream <- !is.null(streaming) && isTRUE(op[['serverStream']])
     if (stream && !is.null(config$transport)) stop('Response streams require the default transport', call. = FALSE)
     read_body <- length(op$response$body) > 0L || !is.null(op$response$payload)
     for (attempt in seq_len(config$max_attempts)) {
-      scope$check(); request <- prepared$request
+      scope$check()
+      check_open()
+      request <- prepared$request
       # The token is resolved on every attempt so a refreshed token applies.
       # Middleware runs first so a header it presets also bypasses the provider.
       for (middleware in config$middleware) { scope$check(); request <- .crucible_request(middleware(request)) }
@@ -289,15 +298,18 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
       authority <- tolower(.crucible_url(request$url)); hostname <- sub(':[0-9]+$', '', authority)
       credentialed <- preset || !is.null(token) || !is.null(request$headers[['authorization']])
       if (credentialed && !startsWith(tolower(request$url), 'https://') && !hostname %in% c('localhost','127.0.0.1','[::1]')) stop('Credentials require HTTPS or loopback HTTP', call. = FALSE)
+      check_open()
       response <- tryCatch({
-        if (stream) streaming$open(request, scope, config$max_stream_event_bytes)
-        else transport(request, read_body, scope)
+        if (stream) {
+          opening_scope <- list(remaining = scope$remaining, check = function() { scope$check(); check_open() })
+          streaming$open(request, opening_scope, config$max_stream_event_bytes)
+        } else transport(request, read_body, scope)
       }, crucible_network = function(e) e)
       if (stream && !is.null(response$lease)) {
         claimed <- FALSE
         on.exit(if (!claimed) response$lease$close(), add = TRUE)
         scope$check()
-        if (closed) stop('Client is closed', call. = FALSE)
+        check_open()
         result <- streaming$iterator(op, response, scope, config$max_stream_event_bytes, cancellation, streams$add)
         claimed <- TRUE
         return(result)
@@ -312,7 +324,8 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
       if (response$status >= 200 && response$status < 300) {
         return(.crucible_success(op, response))
       }
-      error <- .crucible_failure(op, response)
+      error <- .crucible_failure(op, response, if (stream) scope$check)
+      if (stream) scope$check()
       retry <- error$metadata$throttling || (isTRUE(op$safe) && (error$metadata$retryable || response$status %in% c(500,502,503,504)))
       if (!retry || attempt >= config$max_attempts) stop(error)
       scope$wait(.crucible_retry_delay(config, attempt, response$headers[['retry-after']]))

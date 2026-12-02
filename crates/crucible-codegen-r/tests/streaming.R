@@ -2,12 +2,13 @@ args <- commandArgs(TRUE)
 library(streams.client, lib.loc = args[1L])
 docs <- args[2L] == 'docs'
 
-read_error <- function(expr, type) {
+read_error <- function(expr, type, expected_message = NULL) {
   result <- tryCatch(expr, error = identity)
   if (!inherits(result, type)) {
     details <- if (inherits(result, 'error')) conditionMessage(result) else capture.output(print(result))
     stop('Expected ', type, ', got ', paste(class(result), collapse = '/'), ' ', paste(details, collapse = ' '))
   }
+  if (!is.null(expected_message)) stopifnot(identical(conditionMessage(result), expected_message))
   result
 }
 
@@ -62,7 +63,40 @@ with_profile('error-limit', function(client) {
   error <- read_error(client$watch(), 'crucible_service_error')
   stopifnot(is.null(error$model), identical(error$metadata$status, 400L), identical(error$metadata$name, 'ValidationError'))
 }, 256L)
+with_profile('discarded-throttle', function(client) {
+  error <- read_error(client$publish(PublishInput(topic = 'fixture')), 'crucible_service_error')
+  stopifnot(identical(error$metadata$status, 429L), identical(error$metadata$name, 'UnknownError'),
+    identical(error$metadata$throttling, FALSE))
+}, 256L)
+with_profile('named-throttle', function(client) {
+  stream <- client$publish(PublishInput(topic = 'fixture'))
+  stopifnot(identical(stream$next_item()$value, 'first'), is.null(stream$next_item()))
+}, 256L)
 with_profile('invalid-profile', function(client) read_error(client$watch(), 'crucible_stream_protocol'))
+with_profile('headers-limit', function(client) {
+  read_error(client$watch(), 'crucible_stream_protocol', 'Opening headers exceed the byte limit')
+})
+with_profile('encoded-open', function(client) {
+  read_error(client$watch(), 'crucible_stream_protocol', 'Unsupported response stream content encoding')
+})
+with_profile('control-without-data', function(client) {
+  stream <- client$watch()
+  read_error(stream$next_item(), 'crucible_stream_protocol', 'Response stream control without data')
+})
+with_profile('large-utf8', function(client) {
+  parser_checks <- 0L
+  cancel <- cancellation_token(function() {
+    if (!any(vapply(sys.calls(), function(call) identical(call[[1L]], quote(.crucible_json_parse)), TRUE))) return(FALSE)
+    parser_checks <<- parser_checks + 1L
+    parser_checks == 3L
+  })
+  stream <- client$watch(cancellation = cancel)
+  read_error(stream$next_item(), 'crucible_cancelled')
+  stopifnot(identical(parser_checks, 3L), is.null(stream$next_item()))
+})
+closing <- StreamsClient(client_config(endpoint = paste0(raw_url, '/closed-middleware'),
+  middleware = list(function(request) { closing$close(); request })))
+read_error(closing$publish(PublishInput(topic = 'fixture')), 'error', 'Client is closed')
 for (name in c('quoted-profile', 'interim', 'retry', 'retry-cut', 'post')) with_profile(name, function(client) {
   stream <- if (name == 'post') client$publish(PublishInput(topic = 'fixture', stream_accept = 'text/event-stream; q=1')) else client$watch()
   stopifnot(identical(stream$next_item()$value, 'first'), is.null(stream$next_item()))
@@ -78,7 +112,7 @@ with_profile('retryable-late', function(client) {
   error <- read_error(stream$next_item(), 'WorkFailed')
   stopifnot(identical(error$metadata$status, 503L), identical(error$model$message, 'late'))
 })
-held <- StreamsClient(config(paste0(raw_url, '/held-terminal'), timeout = .7))
+held <- StreamsClient(config(paste0(raw_url, '/held-terminal'), timeout = 2))
 stream <- held$watch()
 read_error(stream$next_item(), 'crucible_deadline')
 held$close()
@@ -194,20 +228,34 @@ stopifnot(is.null(stream$next_item()))
 drops <- drops + 1L
 await_drop()
 
-short <- StreamsClient(config(endpoint, timeout = .7))
-stream <- short$watch()
-stopifnot(identical(stream$next_item()$value, 'first'))
-read_error(stream$next_item(), 'crucible_deadline')
-drops <- drops + 1L
-await_drop()
-stream <- short$watch()
-Sys.sleep(.75)
-read_error(stream$next_item(), 'crucible_deadline')
-drops <- drops + 1L
-await_drop()
-short$close()
+with_clock <- function(test) {
+  namespace <- asNamespace('streams.client')
+  name <- '.crucible_now'
+  original <- get(name, namespace)
+  now <- 0
+  replace <- function(clock) {
+    unlockBinding(name, namespace)
+    assign(name, clock, namespace)
+    lockBinding(name, namespace)
+  }
+  on.exit(replace(original))
+  replace(function() now)
+  test(function() now <<- now + 30)
+}
+with_clock(function(expire) {
+  short <- StreamsClient(config(endpoint, timeout = 30))
+  on.exit(short$close())
+  for (consume_first in c(TRUE, FALSE)) {
+    stream <- short$watch()
+    if (consume_first) stopifnot(identical(stream$next_item()$value, 'first'))
+    expire()
+    read_error(stream$next_item(), 'crucible_deadline')
+    drops <<- drops + 1L
+    await_drop()
+  }
+})
 
-read_error(client_config(max_stream_event_bytes = 255), 'error')
+read_error(client_config(max_stream_event_bytes = 255), 'error', 'Invalid response stream byte limit')
 custom <- StreamsClient(client_config(endpoint = endpoint, transport = function(...) stop('unexpected transport use')))
 stopifnot(identical(conditionMessage(read_error(custom$watch(), 'error')), 'Response streams require the default transport'))
 custom$close()

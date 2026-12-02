@@ -13,8 +13,12 @@ Use R 4.1 or later with the `curl`, `jsonlite`, and `openssl` packages installed
 Source installation also needs R's C package build tools, including Rtools on
 Windows. A registered C routine supplies a monotonic clock for deadlines.
 The generated package declares its dependencies in `DESCRIPTION`.
-Packages with response-stream operations also need the libcurl development
-headers and libraries (7.54.0 or later) for source installation.
+Response streams require libcurl 7.54.0 or later with asynchronous DNS.
+Source installation also requires the libcurl development files and GNU make.
+For a static libcurl build, pass all link dependencies through `CURL_LIBS`.
+Use the output of `pkg-config --static --libs libcurl` if the installation
+provides a pkg-config file. Set `CURL_CFLAGS` if its headers need a custom
+include path.
 
 Use your service's `.cru` package directory as described in [preparing a model](../clients.md#preparing-a-model).
 
