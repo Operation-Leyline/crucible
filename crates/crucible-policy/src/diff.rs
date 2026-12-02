@@ -35,6 +35,7 @@ pub fn diff_migrated(
     // while leaving it on the server and in internal SDKs. Use the baseline
     // audience to identify published members, even if the new model can no
     // longer be projected (for example, it hides a required member).
+    // If the baseline projection is refused, it has no external contract.
     let external_old = crucible_ir::project(old, Audience::External).ok();
     let mut checker = Checker {
         old,

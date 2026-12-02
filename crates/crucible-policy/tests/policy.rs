@@ -371,6 +371,14 @@ fn inserting_an_internal_member_does_not_change_public_construction() {
 }
 
 #[test]
+fn removing_an_internal_member_does_not_change_public_sdk_symbols() {
+    let old = with("name?: Name", "internal name?: Name");
+    let new = with("        name?: Name\n", "");
+    assert!(sdk_findings(&old, &new).is_empty());
+    assert_eq!(rules(&old, &new), ["compatibility.member"]);
+}
+
+#[test]
 fn hiding_a_member_reached_only_by_an_internal_operation_passes() {
     let internal_operation = ("operation GetItem", "internal operation GetItem");
     let old = contract(&[internal_operation], "");

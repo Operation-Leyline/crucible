@@ -676,7 +676,7 @@ impl Checker<'_> {
             }
             match (old, new) {
                 (Shape::Structure(a), Shape::Structure(b)) | (Shape::Union(a), Shape::Union(b)) => {
-                    for member in &a.members {
+                    for member in a.members.iter().filter(|member| !member.internal) {
                         match b.member(&member.name) {
                             Some(new)
                                 if member.target == new.target
@@ -709,10 +709,9 @@ impl Checker<'_> {
                     // and a union arm breaks exhaustive matches. An error
                     // structure is excluded: C++ and PHP put its metadata
                     // parameter after the members, so any new member shifts it.
-                    let last_old = b
-                        .members
-                        .iter()
-                        .rposition(|member| a.member(&member.name).is_some());
+                    let last_old = b.members.iter().rposition(|member| {
+                        !member.internal && a.member(&member.name).is_some_and(|old| !old.internal)
+                    });
                     let structure = matches!(new, Shape::Structure(s) if s.error.is_none());
                     for (index, member) in b.members.iter().enumerate() {
                         if member.internal || a.member(&member.name).is_some() {
