@@ -321,7 +321,7 @@ struct Fake: VoidSDK.HTTPTransport {
 def error_documentation_fixture():
     """Use the shared oracle and strict GET /inspect server for native consumers."""
     with tempfile.TemporaryDirectory(prefix="crucible-error-docs-") as directory:
-        with error_docs_fixture(Path(directory), required_document=True) as (endpoint, oracle):
+        with error_docs_fixture(Path(directory), root=ROOT, required_document=True) as (endpoint, oracle):
             cases = json.loads(oracle.read_text(encoding="utf-8"))["cases"]
             yield cases, endpoint
 
