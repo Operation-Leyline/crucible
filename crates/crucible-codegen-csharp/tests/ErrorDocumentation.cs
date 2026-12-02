@@ -39,6 +39,7 @@ static class Program
                     if (test["name"]!.GetValue<string>() != "undesignated") headers += "x-request-id: documentation-consumer\r\n";
                     if (test["identity"] is JsonNode identity) headers += $"x-crucible-error: {identity.GetValue<string>()}\r\n";
                     if (test["header"] is JsonNode reason) headers += $"X-Error-Reason: {reason.GetValue<string>()}\r\n";
+                    if (test["labelsHeader"] is JsonNode labels) headers += $"X-Labels: {labels.GetValue<string>()}\r\n";
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(headers + "\r\n"), stop.Token);
                     await stream.WriteAsync(body, stop.Token);
                 }
@@ -59,7 +60,10 @@ static class Program
                 if (test["status"]!.GetValue<int>() == 200)
                 {
                     var output = await client.InspectAsync();
-                    if (output.Detail != "from body" || output.ReasonPresence.IsSet != (header is not null) || output.Reason?.Value != header)
+                    var labels = test["labelsHeader"]?.GetValue<string>().Split(", ");
+                    if (output.Detail != "from body" || output.ReasonPresence.IsSet != (header is not null) || output.Reason?.Value != header
+                        || output.LabelsPresence.IsSet != (labels is not null)
+                        || (labels is not null && output.Labels?.SequenceEqual(labels) != true))
                         throw new Exception($"{test["name"]}: output {output}");
                     continue;
                 }
