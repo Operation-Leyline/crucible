@@ -189,9 +189,11 @@ class _Lifetime:
             self.interrupted = None
             interrupted.uncancel()
         if task is not None and task.cancelling() > self.baseline:
-            # HTTPX can translate the delivered cancellation into a timeout.
-            # An outstanding caller request still wins over the lifetime.
-            return error if isinstance(error, asyncio.CancelledError) else asyncio.CancelledError()
+            if isinstance(error, asyncio.CancelledError):
+                return error
+            if isinstance(error, httpx.TimeoutException):
+                # A coincident HTTPX timeout can mask the delivered cancellation.
+                return asyncio.CancelledError()
         if self.error is not None:
             return self.error
         if not isinstance(error, Exception):
@@ -237,10 +239,18 @@ class _Lifetime:
         except asyncio.CancelledError:
             pass
 
-    async def close(self) -> None:
+    async def close(self, error: BaseException | None) -> None:
         if self.closed:
             return
         self.closed = True
+        try:
+            await self._cleanup()
+        except asyncio.CancelledError as cancelled:
+            self.finish(cancelled)
+            raise
+        self.finish(error)
+
+    async def _cleanup(self) -> None:
         self.monitor.cancel()
         # The monitor may be cancelled before it starts. Collect that result
         # separately and prevent caller cancellation from reaching the monitor.
@@ -467,8 +477,7 @@ class AsyncResponseStream(Generic[T], AsyncIterator[T]):
         if self._closed:
             return
         self._closed = True
-        await self._lifetime.close()
-        self._lifetime.finish(error)
+        await self._lifetime.close(error)
 
     async def aclose(self) -> None:
         """Release only this response; safe before iteration and idempotent."""
@@ -502,8 +511,7 @@ async def open_async_stream(client: AsyncClientBase, name: str, input: Any, *, t
     except BaseException as error:
         error = lifetime.outcome(error)
         lifetime.active = None
-        await lifetime.close()
-        lifetime.finish(error)
+        await lifetime.close(error)
         raise error
     finally:
         lifetime.active = None

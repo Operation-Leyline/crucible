@@ -722,6 +722,11 @@ class AsyncStreams(unittest.IsolatedAsyncioTestCase):
             with self.subTest(failed_read=failed_read):
                 loop = asyncio.get_running_loop()
                 closed = []
+                finished = []
+
+                class Hook(TelemetryHook):
+                    def operation_finished(self, event):
+                        finished.append(event.error)
 
                 class Body(httpx.AsyncByteStream):
                     async def __aiter__(self):
@@ -736,7 +741,7 @@ class AsyncStreams(unittest.IsolatedAsyncioTestCase):
                     return httpx.Response(200, headers={"content-type": MIME}, stream=Body())
 
                 async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as http:
-                    async with AsyncStreamsClient("https://example.test", http=http) as client:
+                    async with AsyncStreamsClient("https://example.test", http=http, telemetry=Hook()) as client:
                         stream = await client.watch()
 
                         async def consume_or_close():
@@ -755,6 +760,7 @@ class AsyncStreams(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(task.cancelling(), 1)
                         self.assertEqual(closed, [True])
                         await stream.aclose()
+                        self.assertEqual(finished, ["CancelledError"])
                         self.assertFalse(http.is_closed)
 
     async def test_task_cancel_during_stream_open_timeout(self):
@@ -779,12 +785,14 @@ class AsyncStreams(unittest.IsolatedAsyncioTestCase):
         async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as http:
             async with AsyncStreamsClient("https://example.test", http=http, timeout=1) as client:
                 with (patch.object(stream_module._Lifetime, "interrupt", cancel_at_watchdog_deadline),
-                      patch.object(client, "_after_failure", wraps=client._after_failure) as after_failure):
+                      patch.object(client, "_after_failure", wraps=client._after_failure) as after_failure,
+                      patch.object(client._retry, "after_attempt", wraps=client._retry.after_attempt) as account):
                     task = asyncio.create_task(client.watch())
                     with self.assertRaises(asyncio.CancelledError):
                         await task
                     self.assertEqual(task.cancelling(), 1)
                     after_failure.assert_not_called()
+                    account.assert_called_once_with(False)
                 self.assertFalse(http.is_closed)
 
     async def test_async_post_and_late_error(self):

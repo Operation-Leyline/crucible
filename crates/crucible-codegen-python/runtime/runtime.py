@@ -1121,6 +1121,9 @@ class AsyncClientBase(_Base):
                     if lifetime is not None:
                         outcome = lifetime.outcome(error)
                         if outcome is not error:
+                            # _interrupted records attempts that got a response.
+                            if response is None:
+                                self._retry.after_attempt(False)
                             raise outcome from error
                     failure = error
                 else:

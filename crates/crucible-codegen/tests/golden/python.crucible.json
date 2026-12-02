@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "generator": "crucible",
   "generatorVersion": "0.10.1",
-  "generatorChanges": 32,
+  "generatorChanges": 33,
   "language": "python",
   "package": "weather-client",
   "packageVersion": "1.2.3",
@@ -10,7 +10,7 @@
   "service": "example.weather#Weather",
   "serviceVersion": "2026-10-01",
   "schemaSha256": "6d506a25de4e9c3af9b17009affa51c3276c279f661dab02af48cd85ed34f4fb",
-  "contentDigest": "crucible-content-2:sha256:ef5d31d2b99985bc869df4eff4fff4ce9cfab2ca0265bdd0def28a1e40a42601",
+  "contentDigest": "crucible-content-2:sha256:44b006f06de692f8cd56a997bb407aa4580d971a7cc745d5f7b0abfe833b66be",
   "source": {
     "repository": "https://example.com/weather",
     "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
