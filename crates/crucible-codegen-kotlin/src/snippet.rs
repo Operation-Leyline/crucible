@@ -12,7 +12,7 @@ use crucible_codegen_common::surface::Middleware;
 use crucible_ir::ShapeId;
 use crucible_ir::ir::{Service, Shape, SimpleKind};
 
-use crate::models::{recursive_collection, variant};
+use crate::models::{optional_helper_stems, recursive_collection, variant};
 use crate::surface::{escape, model_names};
 use crate::{Options, client_name, field, literal, method_name, pages_method_name};
 
@@ -174,13 +174,21 @@ impl Literal<'_> {
                     return format!("{class}()");
                 }
                 let mut out = format!("{class} {{\n");
+                let mut helper_stems = None;
                 for (member, value) in members {
-                    let native = field(&member.name);
                     if member.clearable && matches!(value.kind, Kind::Null) {
-                        out.push_str(&format!("{inner}clear{}()\n", variant(&native)));
+                        let stems = helper_stems.get_or_insert_with(|| {
+                            let Some(Shape::Structure(shape)) = self.service.shape(node.target)
+                            else {
+                                unreachable!("structure example target")
+                            };
+                            optional_helper_stems(shape)
+                        });
+                        let stem = &stems[member.name.as_str()];
+                        out.push_str(&format!("{inner}clear{stem}()\n"));
                         continue;
                     }
-                    let name = escape(&native);
+                    let name = escape(&field(&member.name));
                     // A local variable shadows the builder's property of
                     // the same name: `client` is the snippet's.
                     let target = if name == "client" {

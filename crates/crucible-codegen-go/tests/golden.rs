@@ -236,6 +236,42 @@ fn clearable_inputs_match_golden() {
 }
 
 #[test]
+fn clearing_one_member_preserves_a_value_for_another_clearable_member() {
+    let mut package = crucible_lang::load_package(&model_dir("clearable-snippets")).unwrap();
+    for source in &mut package.files {
+        source.text = source
+            .text
+            .replace("other?: string", "clearable label?: string")
+            .replace("other: \"keep\"", "label: \"keep\"");
+    }
+    let compiled = crucible_lang::compile(&package, None);
+    let service = compiled
+        .service
+        .as_ref()
+        .unwrap_or_else(|| panic!("{}", compiled.render()));
+    let options = Options {
+        metadata: Default::default(),
+        module_path: "example.com/clearable".into(),
+        package_name: "clearable".into(),
+        endpoint: None,
+    };
+    let surface = crucible_codegen_go::surface(service, &options);
+    let snippet = &surface.operations["example.clearable#Clear"].snippet;
+    assert_eq!(
+        snippet
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("input.Clear"))
+            .collect::<Vec<_>>(),
+        ["input.ClearDescription()"]
+    );
+    assert!(
+        snippet.contains("Label: clearable.Some(\"keep\")"),
+        "{snippet}"
+    );
+}
+
+#[test]
 fn paginated_snippet_clears_the_input_before_opening_the_paginator() {
     let mut package = crucible_lang::load_package(&model_dir("clearable-snippets")).unwrap();
     for source in &mut package.files {

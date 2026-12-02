@@ -148,6 +148,8 @@ supplied values retain normal Java reference semantics.
 If an optional input member is marked `clearable`, call `builder.clearDescription()`
 to send JSON null for `description`. A fresh builder omits the member, and
 `builder.description("New description")` sends a replacement value.
+When clear method names collide, the generator adds a numeric suffix. The
+generated builder documentation identifies the method for each member.
 
 A builder setter accepts the native type; not calling it omits an optional
 member, while passing `null` sends explicit null. Accessors return the value or

@@ -84,6 +84,43 @@ fn clearable_inputs_match_goldens() {
 }
 
 #[test]
+fn optional_helper_names_match_between_models_and_clearable_snippets() {
+    let service = load_with("clearable-snippets", |source| {
+        source
+            .replace(
+                "clearable description?: string\n        other?: string",
+                "clearable isReady?: boolean\n        clearable IsReady?: boolean\n        isReady2?: boolean",
+            )
+            .replace(
+                "description: null, other: \"keep\"",
+                "isReady: true, IsReady: null, isReady2: true",
+            )
+    });
+    let files = emit(&service, &options()).unwrap();
+    let input = &files
+        .iter()
+        .find(|file| file.path.ends_with("/ClearInput.kt"))
+        .unwrap()
+        .contents;
+    for stem in ["IsReady", "IsReady2", "IsReady3"] {
+        for prefix in ["has", "unset"] {
+            let helper = format!("fun {prefix}{stem}()");
+            assert_eq!(input.matches(&helper).count(), 1, "{helper}");
+        }
+    }
+    assert_eq!(input.matches("fun clearIsReady()").count(), 1);
+    assert!(input.contains("fun clearIsReady3() { __crucibleField1 ="));
+    assert!(!input.contains("fun clearIsReady2()"));
+
+    let surface = crucible_codegen_kotlin::surface(&service, &options());
+    let snippet = &surface.operations["example.clearable#Clear"].snippet;
+    assert!(snippet.contains("isReady = true"));
+    assert!(snippet.contains("isReady2 = true"));
+    assert!(snippet.contains("clearIsReady3()"));
+    assert!(!snippet.contains("clearIsReady()"));
+}
+
+#[test]
 fn weather_matches_goldens() {
     let service = weather();
     for file in emit(&service, &options()).unwrap() {
