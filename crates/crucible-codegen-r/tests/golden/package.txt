@@ -637,7 +637,7 @@ client$close()
 === inst/crucible.json ===
 {
   "generator": "crucible-codegen-r",
-  "generatorVersion": "0.10.0",
+  "generatorVersion": "0.10.1",
   "packageVersion": "0.0.0",
   "service": "example.weather#Weather",
   "serviceVersion": "2026-10-01",

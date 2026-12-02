@@ -348,7 +348,7 @@ dependencies = [
 
 [[package]]
 name = "crucible-api"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "crucible-auth",
  "crucible-client-runtime-rust",
@@ -357,7 +357,7 @@ dependencies = [
 
 [[package]]
 name = "crucible-auth"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -375,7 +375,7 @@ dependencies = [
 
 [[package]]
 name = "crucible-client-runtime-rust"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "bytes",
  "chrono",
@@ -394,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "crucible-server-runtime-rust"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -420,7 +420,7 @@ dependencies = [
 
 [[package]]
 name = "crucible-wire"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "base64 0.22.1",
  "bigdecimal",

@@ -137,13 +137,13 @@ with consumer apps, see the
 **Start smaller with the CLI.** Install a prebuilt CLI for macOS or Linux:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Operation-Leyline/crucible/releases/download/v0.10.0/crucible-cli-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Operation-Leyline/crucible/releases/download/v0.10.1/crucible-cli-installer.sh | sh
 ```
 
 On Windows, run in PowerShell:
 
 ```powershell
-Invoke-RestMethod https://github.com/Operation-Leyline/crucible/releases/download/v0.10.0/crucible-cli-installer.ps1 | Invoke-Expression
+Invoke-RestMethod https://github.com/Operation-Leyline/crucible/releases/download/v0.10.1/crucible-cli-installer.ps1 | Invoke-Expression
 ```
 
 Then create and run a service:
