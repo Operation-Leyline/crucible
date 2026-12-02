@@ -30,8 +30,10 @@ def fixture(language):
     closed = set()
     failures = []
     opening_attempts = []
-    release_paused_item = Event()
-    held_cases = HOLDS | ({"paused-timeout"} if language == "dart" else set())
+    gated_cases = {"paused-timeout", "paused-live"} if language == "dart" else set()
+    release_paused_items = {scenario: Event() for scenario in gated_cases}
+    sent_paused_items = set()
+    held_cases = HOLDS | (gated_cases - {"paused-live"})
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -44,9 +46,13 @@ def fixture(language):
                 scenario = self.path.removeprefix("/__closed/")
                 self.respond(200 if scenario in closed else 202, b"")
                 return
-            if self.path == "/__emit/paused-timeout":
-                release_paused_item.set()
+            if self.path.startswith("/__emit/"):
+                release_paused_items[self.path.removeprefix("/__emit/")].set()
                 self.respond(200, b"")
+                return
+            if self.path.startswith("/__sent/"):
+                scenario = self.path.removeprefix("/__sent/")
+                self.respond(200 if scenario in sent_paused_items else 202, b"")
                 return
             self.handle_call()
 
@@ -115,7 +121,7 @@ def fixture(language):
                     self.respond(200, COMPLETE, "text/event-stream")
                 elif scenario == "large-frame":
                     self.respond(200, b": " + b"x" * 300 + b"\n\n" + COMPLETE)
-                elif scenario in held_cases:
+                elif scenario in held_cases | gated_cases:
                     self.send_response(200)
                     self.send_header("Content-Type", PROFILE)
                     self.send_header("Transfer-Encoding", "chunked")
@@ -127,10 +133,15 @@ def fixture(language):
                     first = ITEM if scenario == "close-item" else b": heartbeat\n\n"
                     self.wfile.write(f"{len(first):x}\r\n".encode() + first + b"\r\n")
                     self.wfile.flush()
-                    if scenario == "paused-timeout":
-                        assert release_paused_item.wait(4), "the consumer never paused"
+                    if scenario in gated_cases:
+                        assert release_paused_items[scenario].wait(4), "the consumer never paused"
                         self.wfile.write(f"{len(ITEM):x}\r\n".encode() + ITEM + b"\r\n")
                         self.wfile.flush()
+                        sent_paused_items.add(scenario)
+                    if scenario == "paused-live":
+                        self.wfile.write(f"{len(COMPLETE):x}\r\n".encode() + COMPLETE + b"\r\n0\r\n\r\n")
+                        self.close_connection = True
+                        return
                     self.connection.settimeout(6)
                     try:
                         assert self.connection.recv(1) == b""
@@ -177,7 +188,7 @@ def fixture(language):
     assert all(count == (2 if case in {"retry", "opening-io"} else 1)
                for case, count in requests.items()), requests
     assert len(opening_attempts) == 2 and opening_attempts[1] - opening_attempts[0] >= 0.9, opening_attempts
-    assert requests.keys() == cases.keys() | held_cases | {
+    assert requests.keys() == cases.keys() | held_cases | gated_cases | {
         "gzip", "deflate", "corrupt-gzip", "large-error", "retry", "multi", "late",
         "unsupported-profile", "invalid-utf8", "large-frame", "malformed-late",
         "trailing-profile", "opening-io", "body-io", "unsafe-opening",

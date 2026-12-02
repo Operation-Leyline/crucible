@@ -68,7 +68,16 @@ struct Vectors: Decodable {
                 try check(stream.metadata.status == 200, vector.name)
                 var values: [Streams.Progress] = []
                 func consume() async throws {
-                    for try await value in stream { values.append(value) }
+                    if vector.name == "item" {
+                        var iterator = stream.makeAsyncIterator()
+                        var duplicate = stream.makeAsyncIterator()
+                        try await fails(StreamProtocolError.self, { _ = try await duplicate.next() }) { error in
+                            try check(error.message == "A response stream has one consumer", vector.name)
+                        }
+                        while let value = try await iterator.next() { values.append(value) }
+                    } else {
+                        for try await value in stream { values.append(value) }
+                    }
                 }
                 if vector.valid { try await consume() }
                 else { try await fails(StreamProtocolError.self, consume) }

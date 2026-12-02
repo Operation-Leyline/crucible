@@ -37,15 +37,18 @@ Future<void> main(List<String> args) async {
     }
   }
 
-  Future<void> waitForDisconnect(String scenario) async {
+  Future<void> waitForControl(String path, String failure) async {
     final watch = Stopwatch()..start();
     while (watch.elapsed < const Duration(seconds: 2)) {
-      if (await control('/__closed/$scenario') == 200) return;
+      if (await control(path) == 200) return;
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
-    throw StateError(
-        '$scenario did not release the socket before client close');
+    throw StateError(failure);
   }
+
+  Future<void> waitForDisconnect(String scenario) => waitForControl(
+      '/__closed/$scenario',
+      '$scenario did not release the socket before client close');
 
   StreamsClient client(String scenario,
           {required Duration timeout, required int limit}) =>
@@ -221,6 +224,22 @@ Future<void> main(List<String> args) async {
     await failure;
     check(items.isEmpty, 'deadline took precedence over the withheld item');
   }, timeout: const Duration(seconds: 1));
+  await test('paused-live', (sdk) async {
+    final stream = await sdk.watch();
+    final items = <Progress>[];
+    final done = Completer<void>();
+    final subscription = stream.listen(items.add,
+        onError: done.completeError, onDone: done.complete);
+    await Future<void>.delayed(Duration.zero);
+    subscription.pause();
+    check(await control('/__emit/paused-live') == 200, 'release paused item');
+    await waitForControl(
+        '/__sent/paused-live', 'fixture did not send paused item');
+    subscription.resume();
+    await done.future;
+    check(items.length == 1 && (items.single as ProgressReady).value == 'first',
+        'resume delivered the withheld item once');
+  });
   print(
       'Dart stream profile, modeled errors, socket release and deadline passed');
 }
