@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Streams
 
 struct CheckFailed: Error, CustomStringConvertible {
@@ -36,6 +39,16 @@ struct Vectors: Decodable {
         })
         let vectors = try JSONDecoder().decode(Vectors.self,
             from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])))
+        func waitForDisconnect(_ scenario: String) async throws {
+            let control = URL(string: endpoint + "/__closed/" + scenario)!
+            let end = ProcessInfo.processInfo.systemUptime + 2
+            while ProcessInfo.processInfo.systemUptime < end {
+                let (_, response) = try await URLSession.shared.data(from: control)
+                if (response as? HTTPURLResponse)?.statusCode == 200 { return }
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            throw CheckFailed("The socket stayed open until client close")
+        }
         func test(_ scenario: String, timeout: TimeInterval = 4, limit: Int = 256,
                   _ body: (StreamsClient) async throws -> Void) async throws {
             let sdk = try StreamsClient(ClientConfig(endpoint: endpoint, token: { "streaming-test" },
@@ -74,6 +87,12 @@ struct Vectors: Decodable {
             for try await item in stream { items.append(item) }
             guard items.count == 2, case .ready("first") = items[0],
                   case .update(let item) = items[1], item?.text == "done" else { throw CheckFailed("typed POST") }
+        }
+        try await test("unsafe-opening") { sdk in
+            try await fails(WorkFailed.self, { _ = try await sdk.publish(PublishInput(topic: "news")) }) { error in
+                try check(error.metadata.status == 503 && error.message == "cannot publish",
+                    "non-idempotent POST failure")
+            }
         }
         for encoding in ["gzip", "deflate"] {
             try await test(encoding) { sdk in
@@ -130,12 +149,14 @@ struct Vectors: Decodable {
         try await test("close-unread") { sdk in
             let stream = try await sdk.watch()
             stream.cancel()
+            try await waitForDisconnect("close-unread")
         }
         try await test("close-item") { sdk in
             let stream = try await sdk.watch()
-            defer { stream.cancel() }
             for try await item in stream {
                 guard case .ready("first") = item else { throw CheckFailed("first item before EOF") }
+                stream.cancel()
+                try await waitForDisconnect("close-item")
                 return
             }
             throw CheckFailed("Missing first item")

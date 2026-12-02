@@ -19,4 +19,14 @@ final class StreamFrameTests: XCTestCase {
         XCTAssertTrue(openingBodyFailure(URLError(.networkConnectionLost), encoded: true) is NetworkError)
         XCTAssertTrue(openingBodyFailure(URLError(.cannotDecodeContentData), encoded: true) is StreamProtocolError)
     }
+
+    func testUnreadIngressIsBoundedWithoutBlockingTheDelegate() throws {
+        let body = StreamHTTPBody(limit: 256)
+        body.receive(Data(count: 4 * 1024 * 1024))
+        try body.checkCancellation()
+        body.receive(Data([1]))
+        XCTAssertThrowsError(try body.checkCancellation()) {
+            XCTAssertTrue($0 is StreamProtocolError)
+        }
+    }
 }

@@ -5,17 +5,26 @@ import FoundationNetworking
 
 /// A single-use SSE response is opened with a dedicated session so it can
 /// cancel its own I/O without invalidating a caller's pooled unary transport.
-internal final class StreamHTTPBody: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    private let condition = NSCondition()
+internal final class StreamHTTPBody: Foundation.NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = Foundation.NSLock()
+    private let limit: Int
+    private var readAheadLimit: Int
     private var session: URLSession?
     private var task: URLSessionDataTask?
     private var opening: CheckedContinuation<HTTPResponse, any Error>?
     private var reader: CheckedContinuation<Data?, any Error>?
-    private var pending: Data?
+    private var pending = Data()
     private var outcome: Result<Void, any Error>?
     private var abortReason: (any Error)?
     private var untrack: (@Sendable () -> Void)?
     private var timer: Task<Void, Never>?
+
+    init(limit: Int) {
+        self.limit = limit
+        // URLSession enqueues callbacks independently of consumer demand.
+        // Stop the transfer if an idle consumer falls this far behind.
+        readAheadLimit = Swift.max(limit, 4 * 1024 * 1024)
+    }
 
     func armDeadline(_ deadline: TimeInterval) {
         let timer = Task { [weak self] in
@@ -24,24 +33,24 @@ internal final class StreamHTTPBody: NSObject, URLSessionDataDelegate, @unchecke
                 self?.cancel(TimeoutError())
             } catch {}
         }
-        condition.lock()
+        lock.lock()
         if outcome == nil {
             self.timer = timer
-            condition.unlock()
+            lock.unlock()
         } else {
-            condition.unlock()
+            lock.unlock()
             timer.cancel()
         }
     }
 
     func track(in transport: URLSessionTransport) throws {
         let untrack = try transport.trackStream { [weak self] in self?.cancel() }
-        condition.lock()
+        lock.lock()
         if outcome == nil {
             self.untrack = untrack
-            condition.unlock()
+            lock.unlock()
         } else {
-            condition.unlock()
+            lock.unlock()
             untrack()
         }
     }
@@ -49,8 +58,8 @@ internal final class StreamHTTPBody: NSObject, URLSessionDataDelegate, @unchecke
     func open(_ request: HTTPRequest, timeout: TimeInterval) async throws -> HTTPResponse {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                condition.lock()
-                defer { condition.unlock() }
+                lock.lock()
+                defer { lock.unlock() }
                 if let outcome {
                     continuation.resume(throwing: outcome.failure ?? CancellationError())
                     return
@@ -61,7 +70,7 @@ internal final class StreamHTTPBody: NSObject, URLSessionDataDelegate, @unchecke
                 settings.requestCachePolicy = .reloadIgnoringLocalCacheData
                 settings.timeoutIntervalForRequest = ceil(timeout) + 1
                 settings.timeoutIntervalForResource = ceil(timeout) + 1
-                let queue = OperationQueue()
+                let queue = Foundation.OperationQueue()
                 queue.maxConcurrentOperationCount = 1
                 let session = URLSession(configuration: settings, delegate: self, delegateQueue: queue)
                 var native = URLRequest(url: request.url)
@@ -80,11 +89,11 @@ internal final class StreamHTTPBody: NSObject, URLSessionDataDelegate, @unchecke
     func next() async throws -> Data? {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                condition.lock()
-                defer { condition.unlock() }
-                if let pending {
-                    self.pending = nil
-                    condition.signal()
+                lock.lock()
+                defer { lock.unlock() }
+                if !pending.isEmpty {
+                    let pending = pending
+                    self.pending = Data()
                     continuation.resume(returning: pending)
                 } else if let outcome {
                     continuation.resume(with: outcome.map { nil })
@@ -101,18 +110,18 @@ internal final class StreamHTTPBody: NSObject, URLSessionDataDelegate, @unchecke
     }
 
     func checkCancellation() throws {
-        condition.lock()
-        defer { condition.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
         if let abortReason { throw abortReason }
     }
 
     private func finish(_ result: Result<Void, any Error>, abort: Bool) {
-        condition.lock()
+        lock.lock()
         if abort {
-            pending = nil
+            pending = Data()
             if abortReason == nil { abortReason = result.failure }
         }
-        guard outcome == nil else { condition.unlock(); return }
+        guard outcome == nil else { lock.unlock(); return }
         outcome = result
         let open = opening
         let read = reader
@@ -126,8 +135,7 @@ internal final class StreamHTTPBody: NSObject, URLSessionDataDelegate, @unchecke
         self.task = nil
         self.untrack = nil
         self.timer = nil
-        condition.broadcast()
-        condition.unlock()
+        lock.unlock()
         untrack?()
         timer?.cancel()
         if abort { task?.cancel(); session?.invalidateAndCancel() }
@@ -144,25 +152,36 @@ internal final class StreamHTTPBody: NSObject, URLSessionDataDelegate, @unchecke
         for (name, value) in response.allHeaderFields {
             headers[String(describing: name).lowercased()] = [String(describing: value)]
         }
-        condition.lock()
+        lock.lock()
+        if !(200..<300).contains(response.statusCode) { readAheadLimit = limit }
         let continuation = opening
         opening = nil
         continuation?.resume(returning: HTTPResponse(status: response.statusCode, headers: headers))
-        condition.unlock()
+        lock.unlock()
         completionHandler(continuation == nil ? .cancel : .allow)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        // Hold at most one queued chunk. The per-response delegate queue is
-        // woken by consumer demand, cancellation, or the independent deadline.
-        condition.lock()
-        while pending != nil && outcome == nil { condition.wait() }
-        guard outcome == nil else { condition.unlock(); return }
+        receive(data)
+    }
+
+    func receive(_ data: Data) {
+        lock.lock()
+        guard outcome == nil else { lock.unlock(); return }
+        guard data.count <= readAheadLimit - pending.count else {
+            lock.unlock()
+            cancel(StreamProtocolError("Unread response data exceeds buffer limit"))
+            return
+        }
         let continuation = reader
         reader = nil
-        if continuation == nil { pending = data }
-        condition.unlock()
-        continuation?.resume(returning: data)
+        if let continuation {
+            lock.unlock()
+            continuation.resume(returning: data)
+        } else {
+            pending.append(data)
+            lock.unlock()
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {

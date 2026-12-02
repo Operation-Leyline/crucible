@@ -9,7 +9,7 @@ from pathlib import Path
 import shutil
 import socket
 import tempfile
-from threading import Thread
+from threading import Event, Thread
 import time
 import zlib
 
@@ -24,12 +24,14 @@ HOLDS = {"close-unread", "close-item", "cancel", "deadline"}
 
 
 @contextmanager
-def fixture():
+def fixture(language):
     cases = {case["name"]: case for case in json.loads(VECTORS.read_text())["cases"]}
     requests = Counter()
     closed = set()
     failures = []
     opening_attempts = []
+    release_paused_item = Event()
+    held_cases = HOLDS | ({"paused-timeout"} if language == "dart" else set())
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -38,6 +40,14 @@ def fixture():
             self.handle_call()
 
         def do_GET(self):
+            if self.path.startswith("/__closed/"):
+                scenario = self.path.removeprefix("/__closed/")
+                self.respond(200 if scenario in closed else 202, b"")
+                return
+            if self.path == "/__emit/paused-timeout":
+                release_paused_item.set()
+                self.respond(200, b"")
+                return
             self.handle_call()
 
         def log_message(self, *_):
@@ -52,7 +62,7 @@ def fixture():
                 assert self.path == "/events"
                 assert self.headers.get("authorization") == "Bearer streaming-test"
                 assert self.headers.get("accept") == "text/event-stream"
-                if scenario == "multi":
+                if scenario in {"multi", "unsafe-opening"}:
                     assert self.command == "POST"
                     body = self.rfile.read(int(self.headers["content-length"]))
                     assert json.loads(body) == {"topic": "news"}
@@ -80,6 +90,9 @@ def fixture():
                                   "X-Crucible-Error": "WorkFailed" if status == 503 else "ValidationError"})
                 elif scenario == "multi":
                     self.respond(200, ITEM + b'data: {"update":{"text":"done"}}\n\n' + COMPLETE)
+                elif scenario == "unsafe-opening":
+                    self.respond(503, b'{"message":"cannot publish"}', "application/json",
+                                 {"X-Crucible-Error": "WorkFailed"})
                 elif scenario == "late":
                     self.respond(200, ITEM + b'event: crucible.error\ndata: {"type":"HeaderFailure","status":409,"error":{"message":"late","reason":"broken"}}\n\n')
                 elif scenario == "malformed-late":
@@ -102,7 +115,7 @@ def fixture():
                     self.respond(200, COMPLETE, "text/event-stream")
                 elif scenario == "large-frame":
                     self.respond(200, b": " + b"x" * 300 + b"\n\n" + COMPLETE)
-                elif scenario in HOLDS:
+                elif scenario in held_cases:
                     self.send_response(200)
                     self.send_header("Content-Type", PROFILE)
                     self.send_header("Transfer-Encoding", "chunked")
@@ -114,6 +127,10 @@ def fixture():
                     first = ITEM if scenario == "close-item" else b": heartbeat\n\n"
                     self.wfile.write(f"{len(first):x}\r\n".encode() + first + b"\r\n")
                     self.wfile.flush()
+                    if scenario == "paused-timeout":
+                        assert release_paused_item.wait(4), "the consumer never paused"
+                        self.wfile.write(f"{len(ITEM):x}\r\n".encode() + ITEM + b"\r\n")
+                        self.wfile.flush()
                     self.connection.settimeout(6)
                     try:
                         assert self.connection.recv(1) == b""
@@ -156,14 +173,14 @@ def fixture():
             server.shutdown()
             thread.join()
     assert not failures, failures
-    assert closed == HOLDS, closed
+    assert closed == held_cases, closed
     assert all(count == (2 if case in {"retry", "opening-io"} else 1)
                for case, count in requests.items()), requests
     assert len(opening_attempts) == 2 and opening_attempts[1] - opening_attempts[0] >= 0.9, opening_attempts
-    assert requests.keys() == cases.keys() | HOLDS | {
+    assert requests.keys() == cases.keys() | held_cases | {
         "gzip", "deflate", "corrupt-gzip", "large-error", "retry", "multi", "late",
         "unsupported-profile", "invalid-utf8", "large-frame", "malformed-late",
-        "trailing-profile", "opening-io", "body-io",
+        "trailing-profile", "opening-io", "body-io", "unsafe-opening",
     }, requests
 
 
@@ -235,7 +252,7 @@ let package = Package(name: "StreamConsumer", platforms: [.macOS(.v12)],
         shutil.copyfile(ROOT / "crates/crucible-codegen-swift/tests/StreamConsumer.swift",
                         source / "Main.swift")
         command = (native, "run", "--jobs", "2", "StreamConsumer")
-    with fixture() as endpoint:
+    with fixture(language) as endpoint:
         run(*command, endpoint, str(VECTORS), cwd=consumer)
 
 

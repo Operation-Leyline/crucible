@@ -38,7 +38,7 @@ public final class ResponseStream<Element: Sendable>: AsyncSequence, Sendable {
 }
 
 private final class StreamClaim: @unchecked Sendable {
-    private let lock = NSLock()
+    private let lock = Foundation.NSLock()
     private var claimed = false
     func claim() -> Bool {
         lock.lock()

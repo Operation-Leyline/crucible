@@ -25,6 +25,28 @@ Future<void> main(List<String> args) async {
     ClientConfig(maxStreamEventBytes: 255);
   }, (_) {});
   final vectors = jsonDecode(File(args[1]).readAsStringSync())['cases'] as List;
+  Future<int> control(String path) async {
+    final client = HttpClient();
+    try {
+      final response =
+          await (await client.getUrl(Uri.parse(args[0] + path))).close();
+      await response.drain<void>();
+      return response.statusCode;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> waitForDisconnect(String scenario) async {
+    final watch = Stopwatch()..start();
+    while (watch.elapsed < const Duration(seconds: 2)) {
+      if (await control('/__closed/$scenario') == 200) return;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    throw StateError(
+        '$scenario did not release the socket before client close');
+  }
+
   StreamsClient client(String scenario,
           {required Duration timeout, required int limit}) =>
       StreamsClient(ClientConfig(
@@ -87,6 +109,16 @@ Future<void> main(List<String> args) async {
             (items[1] as ProgressUpdate).value?.text == 'done',
         'typed POST');
   });
+  await test(
+      'unsafe-opening',
+      (sdk) => fails<WorkFailed>(() async {
+            await sdk.publish(const PublishInput(topic: 'news'));
+          }, (error) {
+            check(
+                error.metadata.status == 503 &&
+                    error.message == 'cannot publish',
+                'non-idempotent POST failure');
+          }));
   for (final encoding in ['gzip', 'deflate']) {
     await test(
         encoding,
@@ -139,6 +171,7 @@ Future<void> main(List<String> args) async {
   }
   await test('close-unread', (sdk) async {
     (await sdk.watch()).close();
+    await waitForDisconnect('close-unread');
   });
   await test('close-item', (sdk) async {
     final stream = await sdk.watch();
@@ -147,6 +180,7 @@ Future<void> main(List<String> args) async {
           'first item before EOF');
       break; // Cancels the subscription and releases the body.
     }
+    await waitForDisconnect('close-item');
   });
   await test('cancel', (sdk) async {
     final token = CancellationToken();
@@ -167,6 +201,26 @@ Future<void> main(List<String> args) async {
       await stream.drain<void>();
     }, (_) {});
   }, timeout: const Duration(milliseconds: 500));
+  await test('paused-timeout', (sdk) async {
+    final stream = await sdk.watch();
+    final items = <Progress>[];
+    final done = Completer<void>();
+    final subscription =
+        stream.listen(items.add, onError: done.completeError, onDone: () {
+      if (!done.isCompleted) done.complete();
+    });
+    // The producer starts a read before we pause it. The server sends the
+    // item once the subscription is paused, then holds the connection open.
+    await Future<void>.delayed(Duration.zero);
+    subscription.pause();
+    check(
+        await control('/__emit/paused-timeout') == 200, 'release paused item');
+    await waitForDisconnect('paused-timeout');
+    final failure = fails<TimeoutException>(() => done.future, (_) {});
+    subscription.resume();
+    await failure;
+    check(items.isEmpty, 'deadline took precedence over the withheld item');
+  }, timeout: const Duration(seconds: 1));
   print(
       'Dart stream profile, modeled errors, socket release and deadline passed');
 }

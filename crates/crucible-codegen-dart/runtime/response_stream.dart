@@ -65,12 +65,18 @@ final class ResponseStream<T> extends Stream<T> {
       try {
         if (_closed) return;
         final reader = _reader = StreamIterator(_items());
+        var hasItem = false;
         while (!_closed) {
-          if (controller.isPaused) await (paused ??= Completer<void>()).future;
-          if (_closed) return;
-          if (!await _scope.run(reader.moveNext) || _closed) return;
           _scope.check();
-          controller.add(reader.current);
+          if (controller.isPaused) {
+            await (paused ??= Completer<void>()).future;
+          } else if (hasItem) {
+            hasItem = false;
+            controller.add(reader.current);
+          } else {
+            if (!await _scope.run(reader.moveNext)) return;
+            hasItem = true;
+          }
         }
       } catch (error, stack) {
         if (!cancelled && !_closed) controller.addError(error, stack);

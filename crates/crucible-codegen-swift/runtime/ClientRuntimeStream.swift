@@ -20,7 +20,7 @@ extension ClientRuntime {
                 var request = try await request(for: prepared)
                 request.headers["accept"] = "text/event-stream"
                 request.headers["accept-encoding"] = "identity"
-                let body = StreamHTTPBody()
+                let body = StreamHTTPBody(limit: limit)
                 try body.track(in: transport)
                 let metadata: HTTPResponse
                 do {
