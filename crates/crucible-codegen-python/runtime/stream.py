@@ -188,10 +188,10 @@ class _Lifetime:
             # asyncio.timeout() scopes.
             self.interrupted = None
             interrupted.uncancel()
-        if isinstance(error, asyncio.CancelledError) and task is not None and task.cancelling() > self.baseline:
-            # The caller cancelled too: as with asyncio.timeout(), its own
-            # cancellation wins over the lifetime's error.
-            return error
+        if task is not None and task.cancelling() > self.baseline:
+            # HTTPX can translate the delivered cancellation into a timeout.
+            # An outstanding caller request still wins over the lifetime.
+            return error if isinstance(error, asyncio.CancelledError) else asyncio.CancelledError()
         if self.error is not None:
             return self.error
         if not isinstance(error, Exception):
@@ -242,10 +242,19 @@ class _Lifetime:
             return
         self.closed = True
         self.monitor.cancel()
+        # The monitor may be cancelled before it starts. Collect that result
+        # separately and prevent caller cancellation from reaching the monitor.
+        stopped = asyncio.gather(self.monitor, return_exceptions=True)
         try:
-            await self.monitor
+            await asyncio.shield(stopped)
         except asyncio.CancelledError:
-            pass
+            # Release the body without replacing the caller's cancellation
+            # if the transport itself fails during shutdown.
+            if self.response is not None:
+                await asyncio.gather(self._close_response(), return_exceptions=True)
+            raise
+        if not self.monitor.cancelled():
+            self.monitor.result()
         if self.response is not None:
             await self._close_response()
 
@@ -406,9 +415,8 @@ class AsyncResponseStream(Generic[T], AsyncIterator[T]):
             raise
         except BaseException as error:
             error = self._lifetime.outcome(error)
-            # From here this read is only cleaning up; no aclose() from another
-            # task or watchdog may interrupt it, since nothing would withdraw
-            # that cancel request (Lifetime.close swallows it at the monitor).
+            # This read is only cleaning up. A lifetime interrupt here would
+            # leave a cancellation request that outcome() cannot withdraw.
             self._lifetime.active = None
             if isinstance(error, httpx.TransportError):
                 error = NetworkError(str(error))

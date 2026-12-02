@@ -1118,6 +1118,10 @@ class AsyncClientBase(_Base):
                         if not transferred:
                             await response.aclose()
                 except httpx.TransportError as error:
+                    if lifetime is not None:
+                        outcome = lifetime.outcome(error)
+                        if outcome is not error:
+                            raise outcome from error
                     failure = error
                 else:
                     try:

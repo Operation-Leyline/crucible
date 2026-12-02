@@ -15,6 +15,10 @@ version's section when it is prepared.
 
 ## [Unreleased]
 
+### Fixed
+
+- Preserve Python task cancellation during response stream opening and cleanup. (#438)
+
 ## [0.10.1] - 2026-12-02
 
 ### Fixed

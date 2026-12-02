@@ -17,6 +17,7 @@ import time
 import unittest
 import zlib
 from urllib.request import urlopen
+from unittest.mock import patch
 
 import httpx
 from streams_client import StreamsClient, AsyncStreamsClient, PublishInput, WorkFailed, HeaderFailure, PayloadFailure, DefaultReason, DefaultEmptyReason, NetworkError, TelemetryHook
@@ -715,6 +716,76 @@ class AsyncStreams(unittest.IsolatedAsyncioTestCase):
                     finally:
                         while task.cancelling(): task.uncancel()
                     self.assertTrue(await asyncio.to_thread(disconnected.wait,1))
+
+    async def test_task_cancel_during_stream_close(self):
+        for failed_read in (False, True):
+            with self.subTest(failed_read=failed_read):
+                loop = asyncio.get_running_loop()
+                closed = []
+
+                class Body(httpx.AsyncByteStream):
+                    async def __aiter__(self):
+                        # The malformed frame sends the reader straight to cleanup.
+                        loop.call_soon(asyncio.current_task().cancel, "caller")
+                        yield b"data: {bad\n\n"
+
+                    async def aclose(self):
+                        closed.append(True)
+
+                async def send(request):
+                    return httpx.Response(200, headers={"content-type": MIME}, stream=Body())
+
+                async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as http:
+                    async with AsyncStreamsClient("https://example.test", http=http) as client:
+                        stream = await client.watch()
+
+                        async def consume_or_close():
+                            if failed_read:
+                                await anext(stream)
+                            else:
+                                loop.call_soon(asyncio.current_task().cancel, "caller")
+                                await stream.aclose()
+
+                        # Both paths reach the first cleanup await before the
+                        # scheduled cancel runs. The monitor has already started.
+                        task = asyncio.create_task(consume_or_close())
+                        with self.assertRaises(asyncio.CancelledError) as caught:
+                            await task
+                        self.assertEqual(caught.exception.args, ("caller",))
+                        self.assertEqual(task.cancelling(), 1)
+                        self.assertEqual(closed, [True])
+                        await stream.aclose()
+                        self.assertFalse(http.is_closed)
+
+    async def test_task_cancel_during_stream_open_timeout(self):
+        sending = asyncio.Event()
+
+        async def send(request):
+            sending.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError as error:
+                # Model the transport translating cancellation into a read
+                # timeout when its own deadline also fired.
+                raise httpx.ReadTimeout("opening timed out", request=request) from error
+
+        interrupt = stream_module._Lifetime.interrupt
+
+        def cancel_at_watchdog_deadline(lifetime, task):
+            self.assertTrue(sending.is_set())
+            task.cancel("caller")
+            interrupt(lifetime, task)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as http:
+            async with AsyncStreamsClient("https://example.test", http=http, timeout=1) as client:
+                with (patch.object(stream_module._Lifetime, "interrupt", cancel_at_watchdog_deadline),
+                      patch.object(client, "_after_failure", wraps=client._after_failure) as after_failure):
+                    task = asyncio.create_task(client.watch())
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                    self.assertEqual(task.cancelling(), 1)
+                    after_failure.assert_not_called()
+                self.assertFalse(http.is_closed)
 
     async def test_async_post_and_late_error(self):
         with rust("hold") as (url,counts), self.assertRaises(WorkFailed):
