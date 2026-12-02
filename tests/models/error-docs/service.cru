@@ -34,7 +34,7 @@ error HeaderError {
     labels?: Labels
 }
 
-list Labels: string {}
+list Labels: string
 
 error PayloadError {
     status 422

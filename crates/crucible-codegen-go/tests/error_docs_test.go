@@ -127,6 +127,9 @@ func TestErrorDocumentationOverHTTP(t *testing.T) {
 				t.Fatal(err)
 			}
 			output, err := client.Inspect(context.Background(), sdk.Unit{})
+			if requests.Load() != 1 {
+				t.Errorf("requests = %d", requests.Load())
+			}
 			header, hasHeader := test.headers["X-Error-Reason"]
 			if test.status == 200 {
 				if err != nil || output.GetDetail() != "from body" || output.HasReason() != hasHeader || string(output.GetReason()) != header {
@@ -147,9 +150,6 @@ func TestErrorDocumentationOverHTTP(t *testing.T) {
 			}
 			if service.Metadata.Status != test.status || service.Metadata.RequestID != "error-docs-request" || string(service.Metadata.Body) != test.body {
 				t.Errorf("lost HTTP metadata: %#v", service.Metadata)
-			}
-			if requests.Load() != 1 {
-				t.Errorf("requests = %d", requests.Load())
 			}
 			if test.code == "HeaderError" {
 				modeled, ok := err.(*sdk.HeaderError)
