@@ -1,7 +1,7 @@
 use crate::checker::Checker;
 use crate::{Config, Report};
-use crucible_ir::ShapeId;
 use crucible_ir::ir::Service;
+use crucible_ir::{Audience, ShapeId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Members renamed between two releases: `(old structure, old member)` to
@@ -31,9 +31,15 @@ pub fn diff_migrated(
     renames: &Renames,
     retypes: &BTreeMap<ShapeId, ShapeId>,
 ) -> Report {
+    // A visibility-only change can remove a member from a published contract
+    // while leaving it on the server and in internal SDKs. Use the baseline
+    // audience to identify published members, even if the new model can no
+    // longer be projected (for example, it hides a required member).
+    let external_old = crucible_ir::project(old, Audience::External).ok();
     let mut checker = Checker {
         old,
         new,
+        external_old: external_old.as_ref(),
         full_new: new,
         renames,
         retypes,
@@ -54,9 +60,11 @@ pub fn diff_migrated(
         // sender-signed leaves every SDK, with the types only it reached.
         let old_view = crucible_ir::client_view(old);
         let new_view = crucible_ir::client_view(new);
+        let external_sdk_old = external_old.as_ref().map(crucible_ir::client_view);
         let mut sdk = Checker {
             old: &old_view,
             new: &new_view,
+            external_old: external_sdk_old.as_ref(),
             full_new: new,
             renames,
             retypes,
