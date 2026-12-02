@@ -83,7 +83,7 @@ module CrucibleGenerated
         bytes = +''.b
         while (chunk = body.next_chunk)
           # Discard the entire body rather than decode an oversized prefix.
-          return metadata if bytes.bytesize + chunk.bytesize > limit
+          return nil if bytes.bytesize + chunk.bytesize > limit
           bytes << chunk
         end
         decoded = case metadata.headers.fetch('content-encoding', 'identity').strip.downcase
@@ -91,7 +91,7 @@ module CrucibleGenerated
         when 'gzip', 'x-gzip' then inflate(bytes, limit, 31, multiple: true)
         when 'deflate' then inflate(bytes, limit, 15) || inflate(bytes, limit, -15)
         end
-        HttpResponse.new(metadata.status, headers: metadata.headers, body: decoded || ''.b)
+        HttpResponse.new(metadata.status, headers: metadata.headers, body: decoded) if decoded
       end
 
       def self.inflate(bytes, limit, window, multiple: false)
@@ -129,6 +129,7 @@ module CrucibleGenerated
       def frames
         line, data, event = +''.b, +''.b, ''
         size, cr_size, first = 0, nil, true
+        pending = nil
         until @closed
           @scope.check
           chunk = begin
@@ -149,6 +150,12 @@ module CrucibleGenerated
                 next
               end
             end
+            if pending
+              @scope.check
+              yield(*pending)
+              pending = nil
+              return if @closed
+            end
             raise StreamProtocolError, 'Bytes after terminal event' if @terminal
             size += 1
             raise StreamProtocolError, 'Stream event exceeds byte limit' if size > @limit
@@ -163,8 +170,14 @@ module CrucibleGenerated
             raise StreamProtocolError, 'Invalid stream UTF-8' unless line.valid_encoding?
             if line.empty?
               if !data.empty?
-                @scope.check
-                yield event, data.delete_suffix("\n")
+                text = data.delete_suffix("\n")
+                if cr_size == @limit
+                  # The optional LF counts toward this frame's physical limit.
+                  pending = [event, text]
+                else
+                  @scope.check
+                  yield event, text
+                end
               elsif !['', 'message'].include?(event)
                 raise StreamProtocolError, 'Control event without data'
               end
@@ -181,6 +194,11 @@ module CrucibleGenerated
           end
         end
         return if @closed
+        if pending
+          @scope.check
+          yield(*pending)
+          return if @closed
+        end
         raise StreamProtocolError, 'Stream ended without a complete terminal event' unless @terminal && size.zero?
       end
 

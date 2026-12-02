@@ -183,6 +183,7 @@ final class ClientRuntime
             $request = Authentication::apply($request->withHeaders($headers),$op,$this->config,$scope);
             $request = $request->withHeaders(self::headers($request->headers));
             $readBody = $bindings->get('body') !== [] || $bindings->get('payload') !== null;
+            $discarded = false;
             try {
                 if ($streaming) {
                     $body = $this->transport->openStream($request, $scope);
@@ -200,6 +201,8 @@ final class ClientRuntime
                             return $stream;
                         }
                         $response = ResponseStream::openingError($body, $this->config->maxStreamEventBytes);
+                        $discarded = $response === null;
+                        $response ??= new HttpResponse($metadata->status, $metadata->headers);
                     } finally {
                         if ($stream === null) $body->close();
                     }
@@ -217,7 +220,7 @@ final class ClientRuntime
                 $scope->check();
                 if ($response->status >= 200 && $response->status < 300) return $this->success($op,$response);
             }
-            $error = $this->failure($op,$response);
+            $error = $this->failure($op, $response, inferStatus: !$discarded);
             if ($streaming) $scope->check();
             $retry = $error->metadata->throttling || ($safe && ($error->metadata->retryable || in_array($response->status,[500,502,503,504],true)));
             if (!$retry || $attempt === $attempts) throw $error;
@@ -258,7 +261,7 @@ final class ClientRuntime
         $object = new JsonObject($values);
         return $payload === null ? $this->codec->document($target, $object, false) : $object;
     }
-    private function failure(JsonObject $op,HttpResponse $response,?JsonObject $late = null): ServiceError
+    private function failure(JsonObject $op, HttpResponse $response, ?JsonObject $late = null, bool $inferStatus = true): ServiceError
     {
         $body = new JsonObject();
         // BEGIN ERROR DOCUMENTATION
@@ -272,7 +275,7 @@ final class ClientRuntime
         foreach (WireCodec::items($op->get('errors')) as $id) {
             $shape = $this->codec->shape($id);
             $traits = WireCodec::object($shape->get('error'));
-            if ($name !== null ? ($traits->get('wireCode') ?? $shape->get('name')) === $name : $traits->get('status')->integer() === $response->status) $matches[] = $id;
+            if ($name !== null ? ($traits->get('wireCode') ?? $shape->get('name')) === $name : $inferStatus && $traits->get('status')->integer() === $response->status) $matches[] = $id;
         }
         $target = count($matches) === 1 ? $matches[0] : null;
         $shape = $target === null ? null : $this->codec->shape($target);

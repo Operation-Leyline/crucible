@@ -38,11 +38,28 @@ final readonly class WireCodec
         }
         return $left === $right;
     }
+    private function canonical(mixed $value): array
+    {
+        if ($value instanceof JsonNumber) return ['number', $value->canonical()];
+        if ($value instanceof JsonObject) {
+            $members = $value->members;
+            ksort($members, SORT_STRING);
+            return ['object', array_map($this->canonical(...), $members)];
+        }
+        if (is_array($value)) return ['array', array_map($this->canonical(...), $value)];
+        if (is_float($value)) return ['float', pack('d', $value === 0.0 ? 0.0 : $value)];
+        return ['scalar', $value];
+    }
     private function collection(array $values, JsonObject $shape): array
     {
         if ($shape->get('sparse') !== true && in_array(null, $values, true)) throw new \UnexpectedValueException('Null in dense list');
-        if ($shape->get('set') === true) foreach ($values as $index => $value) {
-            for ($i = 0; $i < $index; $i++) if ($this->equivalent($value, $values[$i])) throw new \UnexpectedValueException('Duplicate set member');
+        if ($shape->get('set') === true) {
+            $seen = [];
+            foreach ($values as $value) {
+                $key = serialize($this->canonical($value));
+                if (isset($seen[$key])) throw new \UnexpectedValueException('Duplicate set member');
+                $seen[$key] = true;
+            }
         }
         return $values;
     }

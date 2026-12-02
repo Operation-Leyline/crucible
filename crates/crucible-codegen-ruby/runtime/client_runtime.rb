@@ -178,13 +178,15 @@ module CrucibleGenerated
             raise ::ArgumentError, 'Credentials require HTTPS or loopback HTTP'
           end
           request = Authentication.apply(request, op, @config, scope)
+          discarded = false
           begin
             if streaming
               body = @transport.open_stream(request, scope: scope)
               stream = nil
               begin
                 scope.check
-                if (200...300).cover?(body.metadata.status)
+                metadata = body.metadata
+                if (200...300).cover?(metadata.status)
                   target = op.fetch('output')
                   stream = ResponseStream.new(body, scope, limit: @config.max_stream_event_bytes,
                     item: ->(raw) { @codec.decode(@codec.document(target, raw, encode: false), @codec.context(target)) },
@@ -195,6 +197,8 @@ module CrucibleGenerated
                   return stream
                 end
                 response = ResponseStream.opening_error(body, @config.max_stream_event_bytes)
+                discarded = response.nil?
+                response ||= HttpResponse.new(metadata.status, headers: metadata.headers)
               ensure
                 body.close unless stream
               end
@@ -211,7 +215,7 @@ module CrucibleGenerated
             scope.check
             return success(op, response) if (200...300).cover?(response.status)
           end
-          error = failure(op, response)
+          error = failure(op, response, infer_status: !discarded)
           scope.check if streaming
           eligible = error.metadata.throttling || (safe && (error.metadata.retryable || [500,502,503,504].include?(response.status)))
           raise error unless eligible && attempt < attempts
@@ -257,7 +261,7 @@ module CrucibleGenerated
         end
         bindings['payload'] ? body : @codec.document(target, body, encode: false)
       end
-      def failure(op, response, late: nil)
+      def failure(op, response, late: nil, infer_status: true)
         # BEGIN ERROR DOCUMENTATION
         valid_error_object = response.body.each_byte.all? { |byte| byte == 32 || byte == 9 || byte == 13 || byte == 10 }
         # END ERROR DOCUMENTATION
@@ -275,7 +279,7 @@ module CrucibleGenerated
         message = text.(body['message'])
         matches = op.fetch('errors').select do |target|
           shape = @codec.shape(target)
-          name ? (shape.fetch('error')['wireCode'] || shape.fetch('name')) == name : shape.fetch('error').fetch('status') == response.status
+          name ? (shape.fetch('error')['wireCode'] || shape.fetch('name')) == name : infer_status && shape.fetch('error').fetch('status') == response.status
         end
         target = matches.size == 1 ? matches.first : nil
         shape = target && @codec.shape(target)

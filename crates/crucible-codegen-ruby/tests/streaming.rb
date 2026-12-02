@@ -43,6 +43,8 @@ sdk.publish(Streams::PublishInput.new(topic: 'test')) do |events|
   first, second = events.to_a
   raise 'Missing modeled values' unless first.is_a?(Streams::Progress::ReadyVariant) && first.value == 'first' &&
     second.is_a?(Streams::Progress::UpdateVariant) && second.value.text == 'second'
+  error = raises(IOError) { events.to_a }
+  raise 'Wrong reuse error' unless error.message == 'Response stream has already been consumed'
 end
 sdk.close
 
@@ -52,13 +54,21 @@ sdk.close
   raise 'Modeled opening error lost' unless error.metadata.status == 503 && error.message == 'open failed' && error.reason.value == 'broken'
   sdk.close
 end
-%w[oversized-error gzip-truncated-member].each do |name|
+%w[oversized-error oversized-wire-error gzip-partial-header gzip-truncated-member].each do |name|
   sdk = client(name, max_attempts: 1, max_stream_event_bytes: 256)
   error = raises(Streams::StreamsException) { sdk.watch }
   raise 'Invalid error lost headers or exposed its prefix' unless error.metadata.status == 503 &&
     error.metadata.name == 'WorkFailed' && error.message != 'open failed'
   sdk.close
 end
+sdk = client('unsafe-oversized', max_stream_event_bytes: 256)
+error = raises(Streams::StreamsException) { sdk.publish(Streams::PublishInput.new(topic: 'test')) }
+raise 'Unsafe POST inferred a throttling identity' unless error.metadata.status == 429 &&
+  error.metadata.name == 'UnknownError' && !error.metadata.throttling
+sdk.close
+sdk = client('retry-throttle-header', max_stream_event_bytes: 256)
+raise 'Authoritative throttling identity lost' unless sdk.publish(Streams::PublishInput.new(topic: 'test'), &:to_a).size == 1
+sdk.close
 
 %w[retry retry-truncated-opening].each do |name|
   sdk = client(name)
@@ -94,11 +104,40 @@ error = raises(Streams::HeaderFailure) { sdk.watch { |events| events.to_a } }
 raise 'Late field decoded as a header' unless error.reason.value == 'broken' && error.metadata.status == 409
 sdk.close
 
-%w[bad-profile encoded-success duplicate-json interrupted].each do |name|
+%w[bad-profile encoded-success duplicate-json interrupted interrupted-after-terminal duplicate-set].each do |name|
   sdk = client(name)
   raises(Runtime::StreamProtocolError) { sdk.watch { |events| events.to_a } }
   sdk.close
 end
+
+sdk = client('large-set', timeout: 3)
+raise 'Large set did not decode in budget' unless sdk.watch(&:first).value.labels.size == 20000
+sdk.close
+sdk = client('crlf-over-limit', max_stream_event_bytes: 256)
+raises(Runtime::StreamProtocolError) { sdk.watch(&:first) }
+sdk.close
+sdk = client('cr-at-limit', max_stream_event_bytes: 256)
+raise 'Lone CR at limit was rejected' unless sdk.watch(&:first).is_a?(Streams::Progress::ReadyVariant)
+sdk.close
+sdk = client('terminal-cr-at-limit', max_stream_event_bytes: 256)
+raise 'Terminal ending in a lone CR was lost' unless sdk.watch(&:to_a).empty?
+sdk.close
+
+# Force the worker to publish its final error after the consumer's empty
+# observation, without relying on thread scheduling.
+queue = Queue.new
+queue.define_singleton_method(:empty?) do
+  empty = super()
+  if empty && !closed?
+    self << Runtime::NetworkError.new('truncated')
+    close
+  end
+  empty
+end
+body = Runtime::NetHttpStream.allocate
+body.instance_variable_set(:@events, queue)
+body.instance_variable_set(:@scope, Runtime::CallScope.new(1, nil))
+raises(Runtime::NetworkError) { body.send(:receive) }
 
 sdk = client('close-before')
 sdk.watch.close

@@ -5,6 +5,7 @@ import gzip
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import socketserver
 import threading
@@ -17,9 +18,10 @@ ITEM = b'data: {"ready":"first"}\n\n'
 COMPLETE = b'event: crucible.complete\ndata: {}\n\n'
 VECTORS = ROOT / "tests/conformance/response-stream.json"
 HELD = {"close-before", "cancel-before", "close-mid", "cancel-mid", "deadline"}
-GZIP_ERRORS = {"gzip", "gzip-members", "gzip-padding", "gzip-truncated-member", "oversized-error"}
-OPENING_ERRORS = GZIP_ERRORS | {"opening", "deflate", "raw-deflate"}
-RETRIED = {"retry", "retry-truncated-opening"}
+GZIP_ERRORS = {"gzip", "gzip-members", "gzip-padding", "gzip-partial-header", "gzip-truncated-member", "oversized-error"}
+OPENING_ERRORS = GZIP_ERRORS | {"opening", "deflate", "raw-deflate", "oversized-wire-error"}
+RETRIED = {"retry", "retry-truncated-opening", "retry-throttle-header"}
+POSTS = {"post", "unsafe-oversized", "retry-throttle-header"}
 
 
 @contextmanager
@@ -53,9 +55,9 @@ def server():
             body = self.rfile.read(int(headers.get(b"content-length", b"0")))
             if route != b"events" or headers.get(b"authorization") != b"Bearer test-token" or headers.get(b"x-fixture") != b"yes" or headers.get(b"accept") != b"text/event-stream":
                 raise AssertionError((route, headers))
-            if name == "post" and (method != b"POST" or json.loads(body) != {"topic": "test"}):
+            if name in POSTS and (method != b"POST" or json.loads(body) != {"topic": "test"}):
                 raise AssertionError((method, body))
-            if name != "post" and method != b"GET":
+            if name not in POSTS and method != b"GET":
                 raise AssertionError((name, method))
             with lock:
                 counts[name] += 1
@@ -81,8 +83,10 @@ def server():
                         wire = gzip.compress(wire)
                     if name == "gzip-padding":
                         wire += b"\x00\x00"
-                    if name == "gzip-truncated-member":
+                    if name == "gzip-partial-header":
                         wire += b"\x1f"
+                    if name == "gzip-truncated-member":
+                        wire += gzip.compress(b" ")[:-4]
                     if name == "oversized-error" and not len(wire) < 256 < len(gzip.decompress(wire)):
                         raise AssertionError("oversized error must exceed the limit only after inflation")
                 elif name in {"deflate", "raw-deflate"}:
@@ -92,6 +96,13 @@ def server():
                         wire = compressor.compress(wire) + compressor.flush()
                     else:
                         wire = zlib.compress(wire)
+                elif name == "oversized-wire-error":
+                    wire = wire.ljust(257)
+            elif name == "unsafe-oversized" or (name == "retry-throttle-header" and attempt == 1):
+                status, content_type = 429, b"application/json"
+                wire = b'{"__type":"UnrelatedError","message":"open failed"}'.ljust(257)
+                if name == "retry-throttle-header":
+                    extra = b"X-Crucible-Error: Throttled\r\n"
             elif name == "retry-truncated-opening" and attempt == 1:
                 status, content_type, wire = 400, b"application/json", b'{"message": "partial'
             elif name == "post":
@@ -108,13 +119,26 @@ def server():
                 wire = gzip.compress(wire)
             elif name == "interrupted":
                 wire = ITEM
+            elif name in {"crlf-over-limit", "cr-at-limit", "terminal-cr-at-limit"}:
+                if name == "terminal-cr-at-limit":
+                    # Put the lone CR at the bytes limit with no following byte.
+                    terminal = COMPLETE.replace(b"\n", b"\r")
+                    wire = b":" + b"x" * (254 - len(terminal)) + b"\r" + terminal
+                else:
+                    prefix = b'data: {"ready":"'
+                    ending = b'"}\r\r' if name == "cr-at-limit" else b'"}\r\n\r\n'
+                    size = 256 if name == "cr-at-limit" else 257
+                    wire = prefix + b"x" * (size - len(prefix) - len(ending)) + ending + COMPLETE
+            elif name in {"large-set", "duplicate-set"}:
+                labels = [str(i) for i in range(20000)] if name == "large-set" else ["repeated", "repeated"]
+                wire = b"data: " + json.dumps({"update": {"text": "set", "labels": labels}}).encode() + b"\n\n" + COMPLETE
             elif name in HELD:
                 # The server never sends the terminal. Its observed FIN proves
                 # the client released the response before the fallback timeout.
                 wire = ITEM.replace(b"\n", b"\r")
 
             held = name in HELD
-            truncated = name == "interrupted" or (name == "retry-truncated-opening" and attempt == 1)
+            truncated = name in {"interrupted", "interrupted-after-terminal"} or (name == "retry-truncated-opening" and attempt == 1)
             length = len(wire) + (100 if held or truncated else 0)
             self.connection.sendall(
                 f"HTTP/1.1 {status} Fixture\r\nContent-Length: {length}\r\n".encode()
@@ -149,7 +173,9 @@ def server():
     if faults:
         raise ExceptionGroup("stream fixture failures", faults)
     once = set(cases) | HELD | OPENING_ERRORS | {
-        "post", "late", "duplicate-json", "interrupted", "bad-profile", "encoded-success", "custom",
+        "post", "late", "duplicate-json", "interrupted", "interrupted-after-terminal", "bad-profile",
+        "encoded-success", "custom", "unsafe-oversized", "crlf-over-limit", "cr-at-limit",
+        "terminal-cr-at-limit", "large-set", "duplicate-set",
     }
     expected = Counter({**dict.fromkeys(once, 1), **dict.fromkeys(RETRIED, 2)})
     if counts != expected:
@@ -158,9 +184,33 @@ def server():
         raise AssertionError(f"missing observed socket closure: {closed}")
 
 
+def qualification_model(output):
+    model = output / "stream-model"
+    shutil.copytree(ROOT / "tests/consumers/rust-stream-client/model", model, dirs_exist_ok=True)
+    path = model / "model.cru"
+    source = path.read_text(encoding="utf-8")
+    for old, new in [
+        ("errors [ValidationError,", "errors [Throttled, ValidationError,"),
+        ("    text: string { length 1..64 }", "    text: string { length 1..64 }\n    labels?: Labels"),
+    ]:
+        if source.count(old) != 1:
+            raise AssertionError(f"expected exactly one {old!r} in the shared stream model")
+        source = source.replace(old, new)
+    path.write_text(source + """
+list Labels: string { unique }
+
+error Throttled {
+    status 429
+    retryable throttling
+    message: string
+}
+""", encoding="utf-8")
+    return model
+
+
 def qualify(language, output):
     package = output / f"{language}-streams"
-    model = ROOT / "tests/consumers/rust-stream-client/model"
+    model = qualification_model(output)
     if language == "ruby":
         options = ("--package-name", "streams_client", "--module-name", "Streams")
         runtime = os.environ.get("RUBY", "ruby")

@@ -57,12 +57,12 @@ module CrucibleGenerated
       def receive
         loop do
           @scope.check
-          unless @events.empty?
+          # A closed queue may still hold the worker's final event.
+          if @events.closed? || !@events.empty?
             event = @events.pop
             raise event if event.is_a?(::Exception)
             return event
           end
-          return nil if @events.closed?
           @scope.wait(0.005)
         end
       end

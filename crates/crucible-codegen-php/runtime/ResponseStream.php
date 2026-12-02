@@ -76,13 +76,13 @@ final class ResponseStream implements \IteratorAggregate
         }
     }
 
-    public static function openingError(StreamingResponseBody $body, int $limit): HttpResponse
+    public static function openingError(StreamingResponseBody $body, int $limit): ?HttpResponse
     {
         $metadata = $body->metadata();
         $encoded = '';
         while (($chunk = $body->nextChunk()) !== null) {
             // An oversized prefix must never be passed to the error decoder.
-            if (strlen($encoded) + strlen($chunk) > $limit) return $metadata;
+            if (strlen($encoded) + strlen($chunk) > $limit) return null;
             $encoded .= $chunk;
         }
         $encoding = strtolower(trim($metadata->headers['content-encoding'] ?? 'identity'));
@@ -92,7 +92,7 @@ final class ResponseStream implements \IteratorAggregate
             'deflate' => self::inflateDeflate($encoded, $limit),
             default => null,
         };
-        return new HttpResponse($metadata->status, $metadata->headers, is_string($decoded) ? $decoded : '');
+        return is_string($decoded) ? new HttpResponse($metadata->status, $metadata->headers, $decoded) : null;
     }
 
     private static function inflateDeflate(string $bytes, int $limit): string|false
@@ -156,6 +156,7 @@ final class ResponseStream implements \IteratorAggregate
         $size = 0;
         $crSize = null;
         $first = true;
+        $pending = null;
         while (!$this->closed) {
             $this->scope->check();
             try { $chunk = $this->body->nextChunk(); }
@@ -177,6 +178,12 @@ final class ResponseStream implements \IteratorAggregate
                         continue;
                     }
                 }
+                if ($pending !== null) {
+                    $this->scope->check();
+                    yield $pending;
+                    $pending = null;
+                    if ($this->closed) return;
+                }
                 if ($this->terminal) throw new StreamProtocolError('Bytes after terminal event');
                 if (++$size > $this->limit) throw new StreamProtocolError('Stream event exceeds byte limit');
                 if ($byte !== "\r" && $byte !== "\n") {
@@ -189,8 +196,14 @@ final class ResponseStream implements \IteratorAggregate
                 if (!preg_match('//u', $line)) throw new StreamProtocolError('Invalid stream UTF-8');
                 if ($line === '') {
                     if ($data !== '') {
-                        $this->scope->check();
-                        yield [$event, substr($data, 0, -1)];
+                        $frame = [$event, substr($data, 0, -1)];
+                        if ($crSize === $this->limit) {
+                            // The optional LF counts toward this frame's physical limit.
+                            $pending = $frame;
+                        } else {
+                            $this->scope->check();
+                            yield $frame;
+                        }
                     } elseif ($event !== '' && $event !== 'message') {
                         throw new StreamProtocolError('Control event without data');
                     }
@@ -204,6 +217,10 @@ final class ResponseStream implements \IteratorAggregate
                 }
                 $line = '';
             }
+        }
+        if (!$this->closed && $pending !== null) {
+            $this->scope->check();
+            yield $pending;
         }
         if (!$this->closed && (!$this->terminal || $size !== 0)) {
             throw new StreamProtocolError('Stream ended without a complete terminal event');

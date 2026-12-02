@@ -60,6 +60,8 @@ $events = $sdk->publish(new PublishInput(topic: 'test'));
 check($events->metadata->status === 200 && $events->metadata->headers['x-request-id'] === 'fixture', 'Opening metadata lost');
 [$first, $second] = iterator_to_array($events);
 check($first instanceof ProgressReady && $first->value === 'first' && $second instanceof ProgressUpdate && $second->value->text === 'second', 'Missing modeled values');
+$error = throws(LogicException::class, fn() => iterator_to_array($events));
+check($error->getMessage() === 'Response stream has already been consumed', 'Wrong reuse error');
 $sdk->close();
 
 foreach (['opening', 'gzip', 'gzip-members', 'gzip-padding', 'deflate', 'raw-deflate'] as $name) {
@@ -68,12 +70,19 @@ foreach (['opening', 'gzip', 'gzip-members', 'gzip-padding', 'deflate', 'raw-def
     check($error->metadata->status === 503 && $error->getMessage() === 'open failed' && $error->reason->value === 'broken', 'Modeled opening error lost');
     $sdk->close();
 }
-foreach (['oversized-error', 'gzip-truncated-member'] as $name) {
+foreach (['oversized-error', 'oversized-wire-error', 'gzip-partial-header', 'gzip-truncated-member'] as $name) {
     $sdk = client($name, maxAttempts: 1, maxStreamEventBytes: 256);
     $error = throws(ServiceError::class, fn() => $sdk->watch());
     check($error->metadata->status === 503 && $error->metadata->name === 'WorkFailed' && $error->getMessage() !== 'open failed', 'Invalid error lost headers or exposed its prefix');
     $sdk->close();
 }
+$sdk = client('unsafe-oversized', maxStreamEventBytes: 256);
+$error = throws(ServiceError::class, fn() => $sdk->publish(new PublishInput(topic: 'test')));
+check($error->metadata->status === 429 && $error->metadata->name === 'UnknownError' && !$error->metadata->throttling, 'Unsafe POST inferred a throttling identity');
+$sdk->close();
+$sdk = client('retry-throttle-header', maxStreamEventBytes: 256);
+check(count(iterator_to_array($sdk->publish(new PublishInput(topic: 'test')))) === 1, 'Authoritative throttling identity lost');
+$sdk->close();
 foreach (['retry', 'retry-truncated-opening'] as $name) {
     $sdk = client($name);
     check(count(iterator_to_array($sdk->watch())) === 1, 'Retry failed');
@@ -105,11 +114,34 @@ $error = throws(HeaderFailure::class, fn() => iterator_to_array($sdk->watch()));
 check($error->reason->value === 'broken' && $error->metadata->status === 409, 'Late field decoded as a header');
 $sdk->close();
 
-foreach (['bad-profile', 'encoded-success', 'duplicate-json', 'interrupted'] as $name) {
+foreach (['bad-profile', 'encoded-success', 'duplicate-json', 'interrupted', 'interrupted-after-terminal', 'duplicate-set'] as $name) {
     $sdk = client($name);
     throws(StreamProtocolError::class, fn() => iterator_to_array($sdk->watch()));
     $sdk->close();
 }
+
+$sdk = client('large-set', timeout: 3);
+$events = $sdk->watch();
+try {
+    $item = $events->getIterator()->current();
+    check($item instanceof ProgressUpdate && count($item->value->labels) === 20000, 'Large set did not decode in budget');
+} finally { $events->close(); }
+$sdk->close();
+$sdk = client('crlf-over-limit', maxStreamEventBytes: 256);
+$events = $sdk->watch();
+try {
+    throws(StreamProtocolError::class, fn() => $events->getIterator()->current());
+} finally { $events->close(); }
+$sdk->close();
+$sdk = client('cr-at-limit', maxStreamEventBytes: 256);
+$events = $sdk->watch();
+try {
+    check($events->getIterator()->current() instanceof ProgressReady, 'Lone CR at limit was rejected');
+} finally { $events->close(); }
+$sdk->close();
+$sdk = client('terminal-cr-at-limit', maxStreamEventBytes: 256);
+check(iterator_to_array($sdk->watch()) === [], 'Terminal ending in a lone CR was lost');
+$sdk->close();
 
 $sdk = client('close-before');
 $sdk->watch()->close();

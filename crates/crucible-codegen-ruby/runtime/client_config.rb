@@ -30,7 +30,7 @@ module CrucibleGenerated
       attr_reader :middleware
       # @return [#call] supplies the value for an idempotency token the caller omitted; a random UUID by default
       attr_reader :idempotency_token
-      # @raise [ArgumentError] when a duration, the attempt limit or the idempotency token supplier is invalid
+      # @raise [ArgumentError] when a duration, attempt limit, stream byte limit or idempotency token supplier is invalid
       def initialize(endpoint: nil, token: nil, transport: nil, timeout: 30.0, max_attempts: 3, base_delay: 0.1, max_delay: 10.0, headers: {}, middleware: [],
                      idempotency_token: -> { ::SecureRandom.uuid }, max_stream_event_bytes: 1024 * 1024)
         [timeout, base_delay, max_delay].each do |value|
