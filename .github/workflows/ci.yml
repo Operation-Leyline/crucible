@@ -79,7 +79,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with: { shared-key: qualification-tools-jammy, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - name: Build the generator and HTTP fixture once
@@ -113,8 +114,8 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with: { components: clippy }
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: { toolchain: stable, components: clippy }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -133,7 +134,8 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: ". -> target/cdk-consumer-rust", save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -160,7 +162,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -189,8 +192,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { shared-key: native-jammy, save-if: "${{ github.ref == 'refs/heads/main' }}" }
@@ -214,8 +218,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { shared-key: native-jammy, save-if: "${{ github.ref == 'refs/heads/main' }}" }
@@ -238,8 +243,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { shared-key: native-jammy, save-if: "${{ github.ref == 'refs/heads/main' }}" }
@@ -256,7 +262,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -295,7 +302,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -337,8 +345,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
@@ -358,8 +367,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
@@ -383,8 +393,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
@@ -403,8 +414,9 @@ jobs:
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
       - run: apt-get update && apt-get install -y build-essential curl python3
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
@@ -417,7 +429,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - run: swift --version
@@ -437,8 +450,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
@@ -459,8 +473,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
@@ -514,8 +529,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
@@ -550,8 +566,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
@@ -568,8 +585,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
@@ -591,8 +609,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
@@ -609,8 +628,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
@@ -635,8 +655,8 @@ jobs:
           # This Rust-only job does not use .NET, Android, Haskell or CodeQL.
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with: { components: "rustfmt, clippy" }
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: { toolchain: stable, components: "rustfmt, clippy" }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - run: cargo fmt --all --check
@@ -683,7 +703,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with: { toolchain: '1.88.0' }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -702,8 +722,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
@@ -722,7 +743,8 @@ jobs:
         with: { persist-credentials: false }
       - uses: ./.github/actions/qualification-tools
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -765,7 +787,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: ". -> target\ne2e -> target", save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -789,7 +812,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: { toolchain: stable }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: consumers, workspaces: ". -> target\ne2e -> target", save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - run: python3 tools/test-consumers.py
@@ -816,8 +840,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with: { targets: '${{ matrix.target }}' }
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: { toolchain: stable, targets: '${{ matrix.target }}' }
       - run: cargo build --locked --release -p crucible-lsp --target ${{ matrix.target }}
         env:
           CARGO_BUILD_JOBS: '2'
@@ -845,8 +869,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with: { components: rustfmt }
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: { toolchain: stable, components: rustfmt }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
