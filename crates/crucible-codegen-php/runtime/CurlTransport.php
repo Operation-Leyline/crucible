@@ -13,6 +13,25 @@ final class CurlTransport implements HttpTransport
     {
         if (!$this->closed) { curl_multi_close($this->multi); $this->closed = true; }
     }
+    public function openStream(HttpRequest $request, CallScope $scope): CurlResponseBody
+    {
+        if ($this->closed) throw new \LogicException('Transport is closed');
+        $request = $request->withHeaders(array_replace($request->headers, ['accept-encoding' => 'identity']));
+        return new CurlResponseBody($request, self::requestHeaders($request), $scope);
+    }
+
+    /** @return list<string> */
+    private static function requestHeaders(HttpRequest $request): array
+    {
+        $headers = [];
+        foreach ($request->headers as $name => $value) {
+            if (!preg_match('/^[!#$%&\'*+.^_`|~0-9a-z-]+$/iD', $name) || strpbrk($value, "\r\n\0") !== false) {
+                throw new \InvalidArgumentException('Invalid HTTP header');
+            }
+            $headers[] = $value === '' ? $name . ';' : $name . ': ' . $value;
+        }
+        return $headers;
+    }
     public function send(HttpRequest $request, bool $readBody, CallScope $scope): HttpResponse
     {
         $scope->check();
@@ -26,13 +45,7 @@ final class CurlTransport implements HttpTransport
         $discarded = false;
         $added = false;
         try {
-            $requestHeaders = [];
-            foreach ($request->headers as $name => $value) {
-                if (!preg_match('/^[!#$%&\'*+.^_`|~0-9a-z-]+$/iD', $name) || strpbrk($value, "\r\n\0") !== false) {
-                    throw new \InvalidArgumentException('Invalid HTTP header');
-                }
-                $requestHeaders[] = $value === '' ? $name . ';' : $name . ': ' . $value;
-            }
+            $requestHeaders = self::requestHeaders($request);
             $milliseconds = ceil($scope->remaining() * 1000);
             curl_setopt_array($easy, [
                 CURLOPT_CUSTOMREQUEST => $request->method,

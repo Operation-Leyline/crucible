@@ -1,0 +1,6 @@
+* @return Runtime\ResponseStream<\Example\Weather\Progress> the service's response
+public function publish(\Example\Weather\PublishInput $input, ?Runtime\CancellationToken $cancellation = null): Runtime\ResponseStream
+return $this->runtime->stream('Publish', $input, $cancellation);
+* @return Runtime\ResponseStream<\Example\Weather\Progress> the service's response
+public function watch(?Runtime\CancellationToken $cancellation = null): Runtime\ResponseStream
+return $this->runtime->stream('Watch', new Runtime\Unit(), $cancellation);

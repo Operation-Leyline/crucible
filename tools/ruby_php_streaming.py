@@ -1,0 +1,180 @@
+"""Qualify generated Ruby and PHP response streams over native loopback HTTP."""
+from collections import Counter
+from contextlib import contextmanager
+import gzip
+import json
+import os
+from pathlib import Path
+import socket
+import socketserver
+import threading
+import zlib
+
+from sdk_test_support import ROOT, run
+
+PROFILE = b"text/event-stream; charset=utf-8; crucible-stream=1"
+ITEM = b'data: {"ready":"first"}\n\n'
+COMPLETE = b'event: crucible.complete\ndata: {}\n\n'
+VECTORS = ROOT / "tests/conformance/response-stream.json"
+
+
+@contextmanager
+def server():
+    cases = {case["name"]: case for case in json.loads(VECTORS.read_text())["cases"]}
+    counts = Counter()
+    closed = set()
+    faults = []
+    lock = threading.Lock()
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            try:
+                self.respond()
+            except (BrokenPipeError, ConnectionResetError):
+                # A rejected profile or bounded body may close while bytes are written.
+                pass
+            except Exception as error:
+                with lock:
+                    faults.append(error)
+
+        def respond(self):
+            self.connection.settimeout(5)
+            method, path, _ = self.rfile.readline().split()
+            _, raw_name, route = path.split(b"/")
+            name = raw_name.decode()
+            headers = {}
+            while (line := self.rfile.readline()) not in (b"\r\n", b""):
+                key, value = line.split(b":", 1)
+                headers[key.lower()] = value.strip()
+            body = self.rfile.read(int(headers.get(b"content-length", b"0")))
+            if route != b"events" or headers.get(b"authorization") != b"Bearer test-token" or headers.get(b"x-fixture") != b"yes" or headers.get(b"accept") != b"text/event-stream":
+                raise AssertionError((route, headers))
+            if name == "post" and (method != b"POST" or json.loads(body) != {"topic": "test"}):
+                raise AssertionError((method, body))
+            if name != "post" and method != b"GET":
+                raise AssertionError((name, method))
+            with lock:
+                counts[name] += 1
+                attempt = counts[name]
+
+            status, content_type, extra = 200, PROFILE, b""
+            wire = ITEM + COMPLETE
+            if name in cases:
+                case = cases[name]
+                wire = case["wire"].encode() if "wire" in case else bytes.fromhex(case["hex"])
+            elif name in {"opening", "gzip", "gzip-members", "deflate", "raw-deflate", "oversized-error", "retry"} and (name != "retry" or attempt == 1):
+                status, content_type = 503, b"application/json"
+                # The HTTP identity must outrank a legacy body discriminator.
+                wire = b'{"__type":"ValidationError","message":"open failed","reason":"broken"}'
+                extra = b"X-Crucible-Error: WorkFailed\r\n"
+                if name in {"gzip", "gzip-members", "oversized-error", "retry"}:
+                    extra += b"Content-Encoding: gzip\r\n"
+                    if name == "oversized-error":
+                        wire += b" " * (1024 * 1024)
+                    if name == "gzip-members":
+                        wire = gzip.compress(wire[:22]) + gzip.compress(wire[22:])
+                    else:
+                        wire = gzip.compress(wire)
+                elif name in {"deflate", "raw-deflate"}:
+                    extra += b"Content-Encoding: deflate\r\n"
+                    if name == "raw-deflate":
+                        compressor = zlib.compressobj(wbits=-15)
+                        wire = compressor.compress(wire) + compressor.flush()
+                    else:
+                        wire = zlib.compress(wire)
+            elif name == "post":
+                wire = ITEM + b'data: {"update":{"text":"second"}}\n\n' + COMPLETE
+            elif name == "late":
+                wire = ITEM + b'event: crucible.error\ndata: {"type":"HeaderFailure","status":409,"error":{"message":"late","reason":"broken"}}\n\n'
+                extra = b"X-Reason: wrong\r\n"
+            elif name == "bad-profile":
+                content_type = b"text/event-stream"
+            elif name == "duplicate-json":
+                wire = b'data: {"ready":"one","ready":"two"}\n\n' + COMPLETE
+            elif name == "encoded-success":
+                extra = b"Content-Encoding: gzip\r\n"
+                wire = gzip.compress(wire)
+            elif name == "interrupted":
+                wire = ITEM
+            elif name in ("close-before", "cancel-before", "close-mid", "cancel-mid", "deadline"):
+                # The server never sends the terminal. Its observed FIN proves
+                # the client released the response before the fallback timeout.
+                wire = ITEM.replace(b"\n", b"\r")
+
+            held = name in ("close-before", "cancel-before", "close-mid", "cancel-mid", "deadline")
+            length = len(wire) + (100 if held or name == "interrupted" else 0)
+            self.connection.sendall(
+                f"HTTP/1.1 {status} Fixture\r\nContent-Length: {length}\r\n".encode()
+                + b"Connection: close\r\nX-Request-Id: fixture\r\nContent-Type: " + content_type + b"\r\n" + extra + b"\r\n"
+            )
+            if name in cases:
+                self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                for byte in wire:
+                    self.connection.sendall(bytes((byte,)))
+            else:
+                self.connection.sendall(wire)
+            if held:
+                try:
+                    if self.connection.recv(1):
+                        raise AssertionError(f"unexpected data after {name} request")
+                except ConnectionResetError:
+                    pass
+                except TimeoutError:
+                    raise AssertionError(f"{name} left its HTTP connection open") from None
+                with lock:
+                    closed.add(name)
+
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler) as http:
+        http.daemon_threads = False
+        worker = threading.Thread(target=http.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{http.server_address[1]}"
+        finally:
+            http.shutdown()
+            worker.join()
+    if faults:
+        raise ExceptionGroup("stream fixture failures", faults)
+    for name in cases | {"duplicate-json": None, "interrupted": None, "bad-profile": None, "encoded-success": None}:
+        if counts[name] != 1:
+            raise AssertionError(f"{name} opened {counts[name]} requests")
+    if counts["retry"] != 2:
+        raise AssertionError("eligible opening failure was not retried exactly once")
+    if closed != {"close-before", "cancel-before", "close-mid", "cancel-mid", "deadline"}:
+        raise AssertionError(f"missing observed socket closure: {closed}")
+
+
+def qualify(language, output):
+    package = output / f"{language}-streams"
+    model = ROOT / "tests/consumers/rust-stream-client/model"
+    if language == "ruby":
+        options = ("--package-name", "streams_client", "--module-name", "Streams")
+        runtime = os.environ.get("RUBY", "ruby")
+        arguments = ("-I", str(package / "lib"))
+        test = ROOT / "crates/crucible-codegen-ruby/tests/streaming.rb"
+    else:
+        options = ("--package-name", "example/streams", "--namespace", "Streams")
+        runtime = os.environ.get("PHP", "php")
+        arguments = ()
+        test = ROOT / "crates/crucible-codegen-php/tests/streaming.php"
+    run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", language,
+        str(model), "--out", str(package), *options)
+    if language == "php":
+        phar = os.environ.get("COMPOSER_PHAR")
+        composer = (runtime, phar) if phar else ("composer",)
+        run(*composer, "install", "--no-interaction", "--no-progress", "--no-plugins", "--no-scripts", cwd=package)
+    with server() as endpoint:
+        run(runtime, *arguments, str(test), timeout=45, env=dict(os.environ,
+            CRUCIBLE_STREAM_TEST_ENDPOINT=endpoint, CRUCIBLE_STREAM_VECTORS=str(VECTORS),
+            CRUCIBLE_STREAM_PACKAGE=str(package)))
+
+
+if __name__ == "__main__":
+    import argparse
+    import tempfile
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("language", choices=("ruby", "php"))
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix=f"crucible-{args.language}-stream-") as output:
+        qualify(args.language, Path(output))

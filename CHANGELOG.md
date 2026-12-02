@@ -25,6 +25,8 @@ version's section when it is prepared.
   including JSON payloads marked `clearable`. Omission keeps the value,
   explicit null clears it, and a supplied value replaces it. (#493)
 - Generate explicit clear methods for `clearable` request members in Go, Java, Kotlin, and C# SDKs. (#493)
+- Generate typed Ruby and PHP response streams with native iteration,
+  modeled opening and terminal errors, and explicit cleanup. (#389)
 
 ### Fixed
 

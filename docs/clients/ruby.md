@@ -3,7 +3,8 @@
 [All clients](../clients.md) · [Repository overview](../../README.md)
 
 `crucible generate ruby` emits native Ruby models, synchronous operations,
-lazy `Enumerator` pagination, and a gemspec. Generated gems require Ruby 3.3
+lazy `Enumerator` pagination, [response streams](../streaming.md#ruby-and-php-clients),
+and a gemspec. Generated gems require Ruby 3.3
 or later, below Ruby 5. They declare the Ruby standard-library gems they use,
 including JSON and Net::HTTP.
 

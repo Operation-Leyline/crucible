@@ -40,6 +40,17 @@ final class ClientRuntime
         $scope->check();
         return $output;
     }
+    public function stream(string $name, WireModel $input, ?CancellationToken $cancellation = null): ResponseStream
+    {
+        $scope = new CallScope($this->config->timeout, $cancellation);
+        $scope->check();
+        $op = $this->operation($name);
+        $request = $this->prepare($op, $this->values($op, $input));
+        $request = $request->withHeaders(array_replace($request->headers, [
+            'accept' => 'text/event-stream', 'accept-encoding' => 'identity',
+        ]));
+        return $this->send($op, $request, $scope, streaming: true);
+    }
     public function pages(string $name, WireModel $input, ?CancellationToken $cancellation = null): \Generator
     {
         $op = $this->operation($name);
@@ -146,7 +157,7 @@ final class ClientRuntime
         $timestamp = $this->codec->decode($value,new WireContext($this->codec,$target,$from));
         return $this->codec->encode($timestamp,new WireContext($this->codec,$target,$to));
     }
-    private function send(JsonObject $op, HttpRequest $prepared, CallScope $scope): JsonObject
+    private function send(JsonObject $op, HttpRequest $prepared, CallScope $scope, bool $streaming = false): JsonObject|ResponseStream
     {
         if ($this->closed) throw new \LogicException('Client is closed');
         $safe = $op->get('safe') === true;
@@ -169,16 +180,42 @@ final class ClientRuntime
             $request = Authentication::apply($request->withHeaders($headers),$op,$this->config,$scope);
             $request = $request->withHeaders(self::headers($request->headers));
             $readBody = $bindings->get('body') !== [] || $bindings->get('payload') !== null;
-            try { $response = $this->transport->send($request,$readBody,$scope); }
+            try {
+                if ($streaming) {
+                    if (!is_callable([$this->transport, 'openStream'])) throw new \InvalidArgumentException('Transport does not support streaming');
+                    $body = $this->transport->openStream($request, $scope);
+                } else {
+                    $response = $this->transport->send($request, $readBody, $scope);
+                }
+            }
             catch (NetworkException $error) {
                 $scope->check();
                 if (!$safe || $attempt === $attempts) throw $error;
                 $scope->sleep($this->retryDelay($attempt,null));
                 continue;
             }
-            $scope->check();
-            if ($response->status >= 200 && $response->status < 300) return $this->success($op,$response);
+            if ($streaming) {
+                try {
+                    $scope->check();
+                    if ($body->metadata->status >= 200 && $body->metadata->status < 300) {
+                        $target = $op->get('output');
+                        return new ResponseStream($body, $scope, $this->config->maxStreamEventBytes,
+                            fn(mixed $raw) => $this->codec->decode($this->codec->document($target, $raw, false), $this->codec->context($target)),
+                            fn(string $name, int $status, JsonObject $fields, HttpResponse $opening) =>
+                                $this->failure($op, new HttpResponse($status, array_replace($opening->headers, ['x-crucible-error' => $name])), $fields),
+                        );
+                    }
+                    $response = ResponseStream::openingError($body, $this->config->maxStreamEventBytes);
+                } catch (\Throwable $error) {
+                    $body->close();
+                    throw $error;
+                }
+            } else {
+                $scope->check();
+                if ($response->status >= 200 && $response->status < 300) return $this->success($op,$response);
+            }
             $error = $this->failure($op,$response);
+            if ($streaming) $scope->check();
             $retry = $error->metadata->throttling || ($safe && ($error->metadata->retryable || in_array($response->status,[500,502,503,504],true)));
             if (!$retry || $attempt === $attempts) throw $error;
             $scope->sleep($this->retryDelay($attempt,$response->headers['retry-after'] ?? null));
@@ -218,7 +255,7 @@ final class ClientRuntime
         $object = new JsonObject($values);
         return $payload === null ? $this->codec->document($target, $object, false) : $object;
     }
-    private function failure(JsonObject $op,HttpResponse $response): ServiceError
+    private function failure(JsonObject $op,HttpResponse $response,?JsonObject $late = null): ServiceError
     {
         $body = new JsonObject();
         // BEGIN ERROR DOCUMENTATION
@@ -226,6 +263,7 @@ final class ClientRuntime
         // END ERROR DOCUMENTATION
         try { $body = WireCodec::object(ExactJson::decode($response->body)); }
         catch (\UnexpectedValueException) { /* Wire status and headers remain usable. */ }
+        if ($late !== null) $body = $late;
         $name = $response->headers['x-crucible-error'] ?? (is_string($body->get('__type')) ? $body->get('__type') : null);
         $matches = [];
         foreach (WireCodec::items($op->get('errors')) as $id) {
@@ -251,10 +289,17 @@ final class ClientRuntime
                 // BEGIN ERROR DOCUMENTATION
                 if (!is_array($payload) && !$validErrorObject) throw new \UnexpectedValueException('Invalid error object');
                 // END ERROR DOCUMENTATION
-                if (is_array($payload)) $body = new JsonObject([$payload[0]=>$this->payloadValue($target,$traits,$response->body)]);
-                $body = $this->applyHeaders($target,$traits,$response,$body);
+                if ($late === null) {
+                    if (is_array($payload)) $body = new JsonObject([$payload[0]=>$this->payloadValue($target,$traits,$response->body)]);
+                    $body = $this->applyHeaders($target,$traits,$response,$body);
+                } else {
+                    $body = $this->codec->document($target,$body,false);
+                }
                 return ($this->errors)($target,$body,$this->codec->context($target),$metadata);
-            } catch (\UnexpectedValueException|\TypeError) { /* Keep retry metadata when modeled members are malformed. */ }
+            } catch (\UnexpectedValueException|\TypeError $error) {
+                if ($late !== null) throw $error;
+                // Keep retry metadata when modeled members are malformed.
+            }
         }
         return new UnknownServiceError($metadata);
     }

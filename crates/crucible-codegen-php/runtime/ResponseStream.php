@@ -1,0 +1,224 @@
+<?php
+declare(strict_types=1);
+namespace CrucibleGenerated\Runtime;
+
+/**
+ * A single-use stream of generated model values.
+ * @template T
+ * @implements \IteratorAggregate<int, T>
+ */
+final class ResponseStream implements \IteratorAggregate
+{
+    public readonly HttpResponse $metadata;
+    private bool $started = false;
+    private bool $closed = false;
+    private bool $terminal = false;
+
+    /** @param \Closure(mixed): T $item */
+    public function __construct(
+        private readonly object $body,
+        private readonly CallScope $scope,
+        private readonly int $limit,
+        private readonly \Closure $item,
+        private readonly \Closure $failure,
+    ) {
+        $this->metadata = $body->metadata;
+        self::validateProfile($this->metadata->headers);
+    }
+
+    public function close(): void
+    {
+        if ($this->closed) return;
+        $this->closed = true;
+        $this->body->close();
+    }
+
+    public function __destruct() { $this->close(); }
+
+    /** @return \Generator<int, T> */
+    public function getIterator(): \Generator
+    {
+        if ($this->started) throw new \LogicException('Response stream has already been consumed');
+        $this->started = true;
+        try {
+            $late = null;
+            foreach ($this->frames() as [$event, $text]) {
+                try {
+                    $value = ExactJson::decode($text, rejectDuplicates: true);
+                } catch (\UnexpectedValueException) {
+                    throw new StreamProtocolError('Invalid stream JSON');
+                }
+                switch ($event) {
+                    case '':
+                    case 'message':
+                        try { $item = ($this->item)($value); }
+                        catch (\UnexpectedValueException|\TypeError|\ValueError) {
+                            throw new StreamProtocolError('Invalid modeled stream item');
+                        }
+                        $this->scope->check();
+                        yield $item;
+                        break;
+                    case 'crucible.complete':
+                        if (!$value instanceof JsonObject || $value->members !== []) throw new StreamProtocolError('Invalid completion');
+                        $this->terminal = true;
+                        break;
+                    case 'crucible.error':
+                        $late = $this->decodeError($value);
+                        $this->terminal = true;
+                        break;
+                    default: throw new StreamProtocolError('Unknown stream event');
+                }
+            }
+            if (!$this->closed) $this->scope->check();
+            if ($late !== null && !$this->closed) throw $late;
+        } finally {
+            $this->close();
+        }
+    }
+
+    public static function openingError(object $body, int $limit): HttpResponse
+    {
+        try {
+            $metadata = $body->metadata;
+            $encoded = '';
+            while (($chunk = $body->nextChunk()) !== null) {
+                // An oversized prefix must never be passed to the error decoder.
+                if (strlen($encoded) + strlen($chunk) > $limit) return $metadata;
+                $encoded .= $chunk;
+            }
+            $encoding = strtolower(trim($metadata->headers['content-encoding'] ?? 'identity'));
+            $decoded = match ($encoding) {
+                '', 'identity' => $encoded,
+                'gzip', 'x-gzip' => self::inflate($encoded, $limit, ZLIB_ENCODING_GZIP, true),
+                'deflate' => self::inflate($encoded, $limit, ZLIB_ENCODING_DEFLATE) ??
+                    self::inflate($encoded, $limit, ZLIB_ENCODING_RAW),
+                default => null,
+            };
+            return new HttpResponse($metadata->status, $metadata->headers, $decoded ?? '');
+        } catch (NetworkException) {
+            return $metadata;
+        } finally {
+            $body->close();
+        }
+    }
+
+    private static function inflate(string $bytes, int $limit, int $encoding, bool $multiple = false): ?string
+    {
+        $output = '';
+        $offset = 0;
+        $length = strlen($bytes);
+        for ($member = 0; $member < ($multiple ? 64 : 1); $member++) {
+            $inflater = inflate_init($encoding);
+            do {
+                if ($offset === $length) return null;
+                // Bound the expansion of each native call, as well as the total.
+                $before = inflate_get_read_len($inflater);
+                $part = @inflate_add($inflater, substr($bytes, $offset, 512), ZLIB_SYNC_FLUSH);
+                if ($part === false || strlen($part) + strlen($output) > $limit) return null;
+                $output .= $part;
+                $consumed = inflate_get_read_len($inflater) - $before;
+                if ($consumed < 1) return null;
+                $offset += $consumed;
+            } while (inflate_get_status($inflater) !== ZLIB_STREAM_END);
+            if ($offset === $length) return $output;
+            if ($multiple && substr($bytes, $offset, 2) !== "\x1F\x8B") return $output;
+        }
+        return null;
+    }
+
+    private static function validateProfile(array $headers): void
+    {
+        $parameters = explode(';', $headers['content-type'] ?? '');
+        $media = strtolower(trim(array_shift($parameters)));
+        $params = [];
+        foreach ($parameters as $parameter) {
+            if (!preg_match('/^\s*([\w-]+)\s*=\s*(?:"([^"]*)"|([^\s"]+))\s*$/D', $parameter, $match, PREG_UNMATCHED_AS_NULL)) {
+                throw new StreamProtocolError('Invalid stream media type');
+            }
+            $key = strtolower($match[1]);
+            if (isset($params[$key])) throw new StreamProtocolError('Duplicate stream media parameter');
+            $params[$key] = $match[2] ?? $match[3];
+        }
+        if ($media !== 'text/event-stream' || ($params['crucible-stream'] ?? '') !== '1' ||
+            strtolower($params['charset'] ?? 'utf-8') !== 'utf-8' ||
+            strtolower(trim($headers['content-encoding'] ?? 'identity')) !== 'identity') {
+            throw new StreamProtocolError('Unsupported stream media type or encoding');
+        }
+    }
+
+    private function frames(): \Generator
+    {
+        $line = $data = $event = '';
+        $size = 0;
+        $crSize = null;
+        $first = true;
+        while (!$this->closed) {
+            $this->scope->check();
+            try { $chunk = $this->body->nextChunk(); }
+            catch (NetworkException) {
+                $this->scope->check();
+                throw new StreamProtocolError('Interrupted response stream');
+            }
+            if ($chunk === null) break;
+            $length = strlen($chunk);
+            for ($offset = 0; $offset < $length; $offset++) {
+                if ($this->closed) return;
+                $byte = $chunk[$offset];
+                if ($crSize !== null) {
+                    $previous = $crSize;
+                    $crSize = null;
+                    if ($byte === "\n") {
+                        if ($previous >= $this->limit) throw new StreamProtocolError('Stream event exceeds byte limit');
+                        if ($size > 0) $size++;
+                        continue;
+                    }
+                }
+                if ($this->terminal) throw new StreamProtocolError('Bytes after terminal event');
+                if (++$size > $this->limit) throw new StreamProtocolError('Stream event exceeds byte limit');
+                if ($byte !== "\r" && $byte !== "\n") {
+                    $line .= $byte;
+                    continue;
+                }
+                if ($byte === "\r") $crSize = $size;
+                if ($first && str_starts_with($line, "\xEF\xBB\xBF")) $line = substr($line,3);
+                $first = false;
+                if (!preg_match('//u', $line)) throw new StreamProtocolError('Invalid stream UTF-8');
+                if ($line === '') {
+                    if ($data !== '') {
+                        $this->scope->check();
+                        yield [$event, substr($data, 0, -1)];
+                    } elseif ($event !== '' && $event !== 'message') {
+                        throw new StreamProtocolError('Control event without data');
+                    }
+                    $data = $event = '';
+                    $size = 0;
+                } elseif ($line[0] !== ':') {
+                    [$name, $text] = array_pad(explode(':', $line, 2), 2, '');
+                    if (str_starts_with($text, ' ')) $text = substr($text, 1);
+                    if ($name === 'event') $event = $text;
+                    if ($name === 'data') $data .= $text . "\n";
+                }
+                $line = '';
+            }
+        }
+        if (!$this->closed && (!$this->terminal || $size !== 0)) {
+            throw new StreamProtocolError('Stream ended without a complete terminal event');
+        }
+    }
+
+    private function decodeError(mixed $value): ServiceError
+    {
+        if (!$value instanceof JsonObject) throw new StreamProtocolError('Invalid terminal error');
+        $type = $value->get('type');
+        $status = $value->get('status');
+        $fields = $value->get('error');
+        if (!is_string($type) || $type === '' || !$status instanceof JsonNumber ||
+            !preg_match('/^[45][0-9]{2}$/D', $status->text) || !$fields instanceof JsonObject) {
+            throw new StreamProtocolError('Invalid terminal error');
+        }
+        try { return ($this->failure)($type, (int)$status->text, $fields, $this->metadata); }
+        catch (\UnexpectedValueException|\TypeError|\ValueError) {
+            throw new StreamProtocolError('Invalid modeled terminal error');
+        }
+    }
+}

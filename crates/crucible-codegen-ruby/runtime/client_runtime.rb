@@ -25,6 +25,21 @@ module CrucibleGenerated
         scope.check
         output
       end
+      def stream(name, input, cancellation: nil)
+        scope = CallScope.new(@config.timeout, cancellation)
+        scope.check
+        op = operation(name)
+        values = op['input'] ? @codec.encode(input, @codec.context(op['input'])) : {}
+        request = prepare(op, values)
+        request = request.with(headers: request.headers.merge('accept' => 'text/event-stream', 'accept-encoding' => 'identity'))
+        stream = send_request(op, request, scope, streaming: true)
+        return stream unless block_given?
+        begin
+          yield stream
+        ensure
+          stream.close
+        end
+      end
       def pages(name, input, cancellation: nil)
         op = operation(name)
         initial = @codec.encode(input, @codec.context(op.fetch('input')))
@@ -140,7 +155,7 @@ module CrucibleGenerated
         headers[@api_version_header] = api_version if api_version.is_a?(String)
         HttpRequest.new(url: @endpoint + path, method: op.fetch('method'), headers: headers, body: body)
       end
-      def send_request(op, prepared, scope)
+      def send_request(op, prepared, scope, streaming: false)
         raise ::IOError, 'Client is closed' if @closed
         safe = op.fetch('safe')
         bindings = op.fetch('response')
@@ -161,16 +176,41 @@ module CrucibleGenerated
           end
           request = Authentication.apply(request, op, @config, scope)
           begin
-            response = @transport.send_request(request, read_body: read_body, scope: scope)
+            if streaming
+              raise ::ArgumentError, 'Transport does not support streaming' unless @transport.respond_to?(:open_stream)
+              body = @transport.open_stream(request, scope: scope)
+            else
+              response = @transport.send_request(request, read_body: read_body, scope: scope)
+            end
           rescue NetworkError
             scope.check
             raise unless safe && attempt < attempts
             scope.wait(retry_delay(attempt, nil))
             next
           end
-          scope.check
-          return success(op, response) if (200...300).cover?(response.status)
+          if streaming
+            begin
+              scope.check
+              if (200...300).cover?(body.metadata.status)
+                target = op.fetch('output')
+                return ResponseStream.new(body, scope, limit: @config.max_stream_event_bytes,
+                  item: ->(raw) { @codec.decode(@codec.document(target, raw, encode: false), @codec.context(target)) },
+                  failure: ->(name, status, fields, opening) {
+                    metadata = HttpResponse.new(status, headers: opening.headers.merge('x-crucible-error' => name))
+                    failure(op, metadata, late: fields)
+                  })
+              end
+              response = ResponseStream.opening_error(body, @config.max_stream_event_bytes)
+            rescue ::Exception
+              body.close
+              raise
+            end
+          else
+            scope.check
+            return success(op, response) if (200...300).cover?(response.status)
+          end
           error = failure(op, response)
+          scope.check if streaming
           eligible = error.metadata.throttling || (safe && (error.metadata.retryable || [500,502,503,504].include?(response.status)))
           raise error unless eligible && attempt < attempts
           scope.wait(retry_delay(attempt, response.headers['retry-after']))
@@ -215,12 +255,12 @@ module CrucibleGenerated
         end
         bindings['payload'] ? body : @codec.document(target, body, encode: false)
       end
-      def failure(op, response)
+      def failure(op, response, late: nil)
         # BEGIN ERROR DOCUMENTATION
         valid_error_object = response.body.each_byte.all? { |byte| byte == 32 || byte == 9 || byte == 13 || byte == 10 }
         # END ERROR DOCUMENTATION
         begin
-          body = WireCodec.object(ExactJson.decode(response.body))
+          body = late || WireCodec.object(ExactJson.decode(response.body))
           # BEGIN ERROR DOCUMENTATION
           valid_error_object = true
           # END ERROR DOCUMENTATION
@@ -251,12 +291,15 @@ module CrucibleGenerated
             # BEGIN ERROR DOCUMENTATION
             raise ::ArgumentError, 'Invalid error object' unless payload || valid_error_object
             # END ERROR DOCUMENTATION
-            body = if payload then {payload[0] => payload_value(target, traits, response.body)}
-            else body
+            if late
+              object = @codec.document(target, body, encode: false)
+            else
+              body = {payload[0] => payload_value(target, traits, response.body)} if payload
+              object = apply_headers!(target, traits, response, body)
             end
-            object = apply_headers!(target, traits, response, body)
             return @codec.error(target, object, metadata)
           rescue ::ArgumentError, ::TypeError
+            raise if late
             # Keep wire metadata when modeled members cannot be decoded.
           end
         end

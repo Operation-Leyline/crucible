@@ -10,6 +10,8 @@ final readonly class CallScope
         $this->start = hrtime(true);
     }
     public function remaining(): float { return max(0.0, $this->timeout - (hrtime(true) - $this->start) / 1e9); }
+    /** @internal */
+    public function onCancel(\Closure $listener): ?\Closure { return $this->cancellation?->onCancel($listener); }
     public function check(): void
     {
         $this->cancellation?->check();

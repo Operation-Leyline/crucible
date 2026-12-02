@@ -49,6 +49,10 @@ module CrucibleGenerated
           @mutex.unlock
         end
       end
+      def open_stream(request, scope:)
+        raise ::IOError, 'Transport is closed' if @closed
+        NetHttpStream.new(request, scope)
+      end
       private
       def disconnect
         @http.finish if @http&.started?

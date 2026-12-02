@@ -4,7 +4,8 @@
 
 `crucible generate php` emits a Composer package with typed models,
 synchronous operations, and lazy `Generator` pagination. It requires 64-bit
-PHP 8.3 or later within PHP 8.x, with the cURL and JSON extensions. Generated
+PHP 8.3 or later within PHP 8.x, with the cURL and JSON extensions. Packages
+with [response streams](../streaming.md#ruby-and-php-clients) also require zlib. Generated
 packages have no third-party PHP dependencies.
 
 ## Generating and installing

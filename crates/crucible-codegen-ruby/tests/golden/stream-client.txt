@@ -1,0 +1,6 @@
+# @return [Runtime::ResponseStream<Progress>] the service's response
+def publish(input, cancellation: nil, &block)
+@runtime.stream('Publish', input, cancellation: cancellation, &block)
+# @return [Runtime::ResponseStream<Progress>] the service's response
+def watch(cancellation: nil, &block)
+@runtime.stream('Watch', Runtime::Unit.new, cancellation: cancellation, &block)

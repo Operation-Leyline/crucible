@@ -25,7 +25,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(affected_groups(["tools/test-rust-streaming.py"]), {"rust", "consumers"})
 
     def test_stream_profile_only_changes_keep_native_and_existing_wire_gates(self):
-        self.assertEqual(affected_groups(["tests/conformance/response-stream.json"]), MODEL_GROUPS | CONSUMERS | {"csharp"})
+        self.assertEqual(affected_groups(["tests/conformance/response-stream.json"]), MODEL_GROUPS | CONSUMERS | {"csharp", "ruby", "php"})
 
     def test_csharp_stream_sources_select_the_csharp_gate(self):
         # The C# gate (tools/test-csharp.py) runs the installed-package stream consumer.
@@ -52,9 +52,11 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(affected_groups(["tools/sdk_test_support.py"]), MODEL_GROUPS | {"csharp"})
 
     def test_shared_native_stream_fixture_and_model_select_every_native_stream_gate(self):
-        for path in ("tests/consumers/native-stream-http/src/main.rs", "tests/consumers/rust-stream-client/model/model.cru"):
-            with self.subTest(path=path):
-                self.assertEqual(affected_groups([path]), {"rust", "consumers", "python", "go", "csharp"})
+        fixture = {"rust", "consumers", "python", "go", "csharp"}
+        self.assertEqual(affected_groups(["tests/consumers/native-stream-http/src/main.rs"]), fixture)
+        self.assertEqual(affected_groups(["tests/consumers/rust-stream-client/model/model.cru"]),
+                         fixture | {"ruby", "php"})
+        self.assertEqual(affected_groups(["tools/ruby_php_streaming.py"]), {"rust", "ruby", "php"})
 
     def test_browser_streaming_sources_select_native_browser_and_http_gates(self):
         for path in ("tools/test-streaming-browser.py", "tools/streaming-browser.mjs", "tools/requirements-browser.txt"):

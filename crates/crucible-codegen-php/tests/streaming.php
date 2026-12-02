@@ -1,0 +1,121 @@
+<?php
+declare(strict_types=1);
+
+use Streams\{HeaderFailure, ProgressReady, ProgressUnknownVariant, ProgressUpdate, PublishInput, StreamsClient, WorkFailed};
+use Streams\Runtime\{CancellationToken, CancelledException, ClientConfig, HttpRequest, ServiceError, StreamProtocolError, TimeoutException};
+
+require getenv('CRUCIBLE_STREAM_PACKAGE') . '/vendor/autoload.php';
+
+function check(bool $condition, string $message): void
+{
+    if (!$condition) throw new RuntimeException($message);
+}
+
+function client(string $scenario, mixed ...$options): StreamsClient
+{
+    $defaults = [
+        'endpoint' => getenv('CRUCIBLE_STREAM_TEST_ENDPOINT') . '/' . $scenario,
+        'token' => static fn() => 'test-token',
+        'middleware' => [static fn(HttpRequest $request) => $request->withHeaders(array_replace($request->headers, ['x-fixture' => 'yes']))],
+        'maxAttempts' => 2,
+        'baseDelay' => 0,
+    ];
+    return new StreamsClient(new ClientConfig(...array_replace($defaults, $options)));
+}
+
+function throws(string $expected, Closure $run): Throwable
+{
+    try { $run(); }
+    catch (Throwable $error) {
+        if ($error instanceof $expected) return $error;
+        throw $error;
+    }
+    throw new RuntimeException('Expected ' . $expected);
+}
+
+$vectors = json_decode(file_get_contents(getenv('CRUCIBLE_STREAM_VECTORS')), true, flags: JSON_THROW_ON_ERROR);
+foreach ($vectors['cases'] as $case) {
+    $sdk = client($case['name'], maxStreamEventBytes: $case['limit'] ?? 1048576);
+    $items = [];
+    $failure = null;
+    try {
+        $events = $sdk->watch();
+        foreach ($events as $item) $items[] = $item;
+    } catch (StreamProtocolError $error) {
+        $failure = $error;
+    } finally {
+        if (isset($events)) $events->close();
+        unset($events);
+        $sdk->close();
+    }
+    check(($failure === null) === $case['valid'], 'Wrong outcome for ' . $case['name']);
+    check(count($items) === $case['items'], 'Wrong item count for ' . $case['name']);
+    check($failure === null || !str_contains($failure->getMessage(), 'private'), 'Leaked bad JSON');
+    if ($case['name'] === 'unknown-union') check($items[0] instanceof ProgressUnknownVariant && $items[0]->name === 'future', 'Unknown union not preserved');
+}
+
+$sdk = client('post');
+$events = $sdk->publish(new PublishInput(topic: 'test'));
+check($events->metadata->status === 200 && $events->metadata->headers['x-request-id'] === 'fixture', 'Opening metadata lost');
+[$first, $second] = iterator_to_array($events);
+check($first instanceof ProgressReady && $first->value === 'first' && $second instanceof ProgressUpdate && $second->value->text === 'second', 'Missing modeled values');
+$sdk->close();
+
+foreach (['opening', 'gzip', 'gzip-members', 'deflate', 'raw-deflate'] as $name) {
+    $sdk = client($name, maxAttempts: 1);
+    $error = throws(WorkFailed::class, fn() => $sdk->watch());
+    check($error->metadata->status === 503 && $error->getMessage() === 'open failed' && $error->reason->value === 'broken', 'Modeled opening error lost');
+    $sdk->close();
+}
+$sdk = client('oversized-error', maxAttempts: 1, maxStreamEventBytes: 256);
+$error = throws(ServiceError::class, fn() => $sdk->watch());
+check($error->metadata->status === 503 && $error->metadata->name === 'WorkFailed' && $error->getMessage() !== 'open failed', 'Oversized error lost headers or exposed its prefix');
+$sdk->close();
+$sdk = client('retry');
+check(count(iterator_to_array($sdk->watch())) === 1, 'Retry failed');
+$sdk->close();
+$sdk = client('late');
+$error = throws(HeaderFailure::class, fn() => iterator_to_array($sdk->watch()));
+check($error->reason->value === 'broken' && $error->metadata->status === 409, 'Late field decoded as a header');
+$sdk->close();
+
+foreach (['bad-profile', 'encoded-success', 'duplicate-json', 'interrupted'] as $name) {
+    $sdk = client($name);
+    throws(StreamProtocolError::class, fn() => iterator_to_array($sdk->watch()));
+    $sdk->close();
+}
+
+$sdk = client('close-before');
+$sdk->watch()->close();
+$sdk->close();
+$sdk = client('close-mid');
+$events = $sdk->watch();
+try {
+    foreach ($events as $item) {
+        check($item->value === 'first', 'First item did not flush');
+        break;
+    }
+} finally { $events->close(); }
+$sdk->close();
+
+$token = new CancellationToken();
+$sdk = client('cancel-before');
+$events = $sdk->watch($token);
+$token->cancel();
+throws(CancelledException::class, fn() => iterator_to_array($events));
+$sdk->close();
+
+$started = null;
+$token = new CancellationToken(static function () use (&$started): bool {
+    return $started !== null && hrtime(true) - $started > 50_000_000;
+});
+$sdk = client('cancel-mid');
+throws(CancelledException::class, function () use ($sdk, $token, &$started): void {
+    foreach ($sdk->watch($token) as $item) $started ??= hrtime(true);
+});
+$sdk->close();
+
+$sdk = client('deadline', timeout: 0.5);
+throws(TimeoutException::class, fn() => iterator_to_array($sdk->watch()));
+$sdk->close();
+echo "PHP native response streaming passed\n";

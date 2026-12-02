@@ -12,6 +12,14 @@ module CrucibleGenerated
         @cancellation&.check
         raise DeadlineError, 'Request deadline exceeded' if remaining <= 0
       end
+      def wait_for_demand
+        if @cancellation.respond_to?(:cancelled?) && @cancellation.cancelled?
+          raise CancelledError, 'Request cancelled'
+        end
+        time = remaining
+        raise DeadlineError, 'Request deadline exceeded' if time <= 0
+        ::Kernel.sleep([0.005, time].min)
+      end
       def wait(seconds)
         deadline = self.class.now + seconds
         loop do

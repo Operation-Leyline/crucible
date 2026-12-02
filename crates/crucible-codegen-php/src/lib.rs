@@ -178,7 +178,15 @@ pub fn capabilities() -> crucible_ir::Capabilities {
         Feature::BigDecimal,
         Feature::Sparse,
         Feature::Clearable,
+        Feature::ServerStreaming,
     ])
+}
+
+fn has_streams(service: &Service) -> bool {
+    service
+        .operations
+        .iter()
+        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
 }
 
 pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnostics> {
@@ -190,8 +198,11 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
     }
     let schema =
         serde_json::to_string(&crucible_codegen_common::schema(service, field)).expect("schema");
-    let require =
+    let mut require =
         serde_json::json!({"php":">=8.3 <9", "php-64bit":"*", "ext-curl":"*", "ext-json":"*"});
+    if has_streams(service) {
+        require["ext-zlib"] = serde_json::json!("*");
+    }
     let mut autoload = serde_json::json!({"psr-4":{format!("{}\\",options.namespace):"src/"}});
     // The registries declare namespace constants, which Composer loads as
     // files; a model without roles lists only what it listed before.
@@ -296,6 +307,27 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
             path: format!("src/Runtime/{name}.php"),
             contents: runtime(service, source).replace("CrucibleGenerated", namespace),
         });
+    }
+    if has_streams(service) {
+        for (name, source) in [
+            (
+                "CurlResponseBody",
+                include_str!("../runtime/CurlResponseBody.php"),
+            ),
+            (
+                "ResponseStream",
+                include_str!("../runtime/ResponseStream.php"),
+            ),
+            (
+                "StreamProtocolError",
+                include_str!("../runtime/StreamProtocolError.php"),
+            ),
+        ] {
+            files.push(File {
+                path: format!("src/Runtime/{name}.php"),
+                contents: source.replace("CrucibleGenerated", namespace),
+            });
+        }
     }
     // Their own namespace, so a model named `GraphPermission` cannot
     // collide with a permission class; the registry's record types, only

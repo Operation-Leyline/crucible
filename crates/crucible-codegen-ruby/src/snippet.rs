@@ -8,7 +8,7 @@ use crucible_codegen_common::docs::comment_line;
 use crucible_codegen_common::guide::Guide;
 use crucible_codegen_common::snippet::{Call, Kind, Node, added_headers_sentence, env_var};
 use crucible_codegen_common::surface::Middleware;
-use crucible_ir::ir::{Service, Shape, SimpleKind};
+use crucible_ir::ir::{ResponseMode, Service, Shape, SimpleKind};
 
 use crate::models::{enum_constant, variant};
 use crate::names::{field, literal};
@@ -289,14 +289,20 @@ pub(crate) fn snippets(
     };
     let invoke = format!("client.{method}{argument}");
     let mut reads = String::new();
-    let call_line = match call.output {
-        Some(output) if !output.members.is_empty() => {
-            for member in &output.members {
-                reads.push_str(&format!("{INDENT}p output.{}\n", field(&member.name)));
+    let call_line = if call.operation.response_mode == ResponseMode::ServerStream {
+        format!(
+            "{INDENT}{invoke} do |events|\n{INDENT}{INDENT}events.each {{ |event| p event }}\n{INDENT}end\n"
+        )
+    } else {
+        match call.output {
+            Some(output) if !output.members.is_empty() => {
+                for member in &output.members {
+                    reads.push_str(&format!("{INDENT}p output.{}\n", field(&member.name)));
+                }
+                format!("{INDENT}output = {invoke}\n")
             }
-            format!("{INDENT}output = {invoke}\n")
+            _ => format!("{INDENT}{invoke}\n"),
         }
-        _ => format!("{INDENT}{invoke}\n"),
     };
     match call.error {
         Some(case) => {
@@ -402,6 +408,9 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
          itself; no response raises `{module}::Runtime::NetworkError`, and a call outlasting \
          `timeout:` raises `{module}::Runtime::DeadlineError`."
     );
+    if crate::has_streams(service) {
+        guide.errors.push_str(" A streaming call opens a single-use Runtime::ResponseStream. The block form closes it on exit. With the returned stream, use ensure and close. The total timeout and cancellation apply throughout iteration. Malformed or truncated streams raise Runtime::StreamProtocolError, and late modeled failures raise their generated error class. The client never replays an opened stream.");
+    }
     guide.retries = format!(
         "Set `max_attempts:` in `{module}::Runtime::ClientConfig` to change the attempt limit \
          (3, the first included; 1 turns retries off), and `base_delay:` and `max_delay:` for \

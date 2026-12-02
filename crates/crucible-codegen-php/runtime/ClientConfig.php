@@ -21,6 +21,7 @@ final readonly class ClientConfig
      * @param float $maxDelay ceiling in seconds of any single backoff delay
      * @param array<string, string> $headers headers added to every request
      * @param list<\Closure(HttpRequest): HttpRequest> $middleware request rewriters, run in order on every attempt
+     * @param int $maxStreamEventBytes maximum physical frame or opening error body bytes for a response stream
      * @throws \InvalidArgumentException when a timeout, delay or attempt limit is invalid
      */
     public function __construct(
@@ -28,9 +29,11 @@ final readonly class ClientConfig
         public ?HttpTransport $transport = null, public float $timeout = 30,
         public int $maxAttempts = 3, public float $baseDelay = 0.1, public float $maxDelay = 10,
         public array $headers = [], public array $middleware = [],
+        public int $maxStreamEventBytes = 1048576,
     ) {
         if (!is_finite($timeout) || $timeout <= 0 || $maxAttempts < 1 || !is_finite($baseDelay) || $baseDelay < 0 || !is_finite($maxDelay) || $maxDelay < 0) {
             throw new \InvalidArgumentException('Invalid timeout, retry delay, or attempt limit');
         }
+        if ($maxStreamEventBytes < 256) throw new \InvalidArgumentException('Stream byte limit must be at least 256');
     }
 }

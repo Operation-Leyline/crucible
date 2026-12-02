@@ -34,6 +34,47 @@ fn weather() -> crucible_ir::ir::Service {
 }
 
 #[test]
+fn streams_generate_a_native_iterator() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/consumers/rust-stream-client/model");
+    let service = crucible_lang::load_versioned_service(&dir).unwrap();
+    let files = emit(&service, &options()).expect("streaming is supported");
+    let client = files
+        .iter()
+        .find(|file| file.path == "src/StreamsClient.php")
+        .unwrap();
+    assert!(
+        files
+            .iter()
+            .any(|file| file.path == "src/Runtime/ResponseStream.php")
+    );
+    let snapshot = client
+        .contents
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            [
+                "public function publish(",
+                "public function watch(",
+                "->runtime->stream(",
+                "Runtime\\ResponseStream<",
+            ]
+            .into_iter()
+            .any(|pattern| line.contains(pattern))
+        })
+        .map(|line| format!("{line}\n"))
+        .collect::<String>();
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/stream-client.txt");
+    if std::env::var_os("CRUCIBLE_BLESS").is_some() {
+        fs::write(&golden, &snapshot).unwrap();
+    }
+    assert_eq!(
+        snapshot,
+        fs::read_to_string(golden).expect("stream client golden")
+    );
+}
+
+#[test]
 fn weather_models_generate() {
     let service = weather();
     let options = Options {
