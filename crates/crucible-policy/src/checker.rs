@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) struct Checker<'a> {
     pub(crate) old: &'a Service,
     pub(crate) new: &'a Service,
+    pub(crate) external_old: Option<&'a Service>,
     /// The new model whole, when `new` is its client view: what the view
     /// left out is named as such.
     pub(crate) full_new: &'a Service,
@@ -25,6 +26,12 @@ pub(crate) struct Checker<'a> {
 impl Checker<'_> {
     pub(crate) fn push(&mut self, rule: &str, id: &ShapeId, message: impl Into<String>) {
         self.report.push(rule, id, self.severity, message);
+    }
+
+    fn was_public(&self, owner: &ShapeId, name: &str) -> bool {
+        self.external_old
+            .and_then(|service| service.shape(owner))
+            .is_some_and(|shape| shape.members().iter().any(|member| member.name == name))
     }
 
     pub(crate) fn wire(&mut self) {
@@ -424,25 +431,26 @@ impl Checker<'_> {
                     .iter()
                     .find(|member| location(member, bindings.map(|b| b.1)) == old_location),
             };
-            match new_member {
-                Some(new_member) => self.member(
+            if (direction == Direction::Input || !union)
+                && new_member
+                    .is_none_or(|member| member.internal && self.was_public(id, &old_member.name))
+            {
+                // Input readers may reject unknown fields; removal cannot promise compatibility.
+                self.push(
+                    "compatibility.member",
+                    &id.with_member(&old_member.name),
+                    format!("member at {old_location:?} was removed or rebound"),
+                );
+            }
+            if let Some(new_member) = new_member {
+                self.member(
                     &id.with_member(&old_member.name),
                     new_id,
                     old_member,
                     new_member,
                     direction,
                     bindings,
-                ),
-                None => {
-                    // Input readers may reject unknown fields; removal cannot promise compatibility.
-                    if direction == Direction::Input || !union {
-                        self.push(
-                            "compatibility.member",
-                            &id.with_member(&old_member.name),
-                            format!("member at {old_location:?} was removed or rebound"),
-                        );
-                    }
-                }
+                );
             }
         }
         for new_member in &new.members {
@@ -668,11 +676,12 @@ impl Checker<'_> {
             }
             match (old, new) {
                 (Shape::Structure(a), Shape::Structure(b)) | (Shape::Union(a), Shape::Union(b)) => {
-                    for member in &a.members {
+                    for member in a.members.iter().filter(|member| !member.internal) {
                         match b.member(&member.name) {
                             Some(new)
                                 if member.target == new.target
-                                    && member.optional_on_client() == new.optional_on_client() =>
+                                    && member.optional_on_client() == new.optional_on_client()
+                                    && !(new.internal && self.was_public(id, &member.name)) =>
                             {
                                 if member.clearable && !new.clearable {
                                     self.push(
@@ -700,13 +709,12 @@ impl Checker<'_> {
                     // and a union arm breaks exhaustive matches. An error
                     // structure is excluded: C++ and PHP put its metadata
                     // parameter after the members, so any new member shifts it.
-                    let last_old = b
-                        .members
-                        .iter()
-                        .rposition(|member| a.member(&member.name).is_some());
+                    let last_old = b.members.iter().rposition(|member| {
+                        !member.internal && a.member(&member.name).is_some_and(|old| !old.internal)
+                    });
                     let structure = matches!(new, Shape::Structure(s) if s.error.is_none());
                     for (index, member) in b.members.iter().enumerate() {
-                        if a.member(&member.name).is_some() {
+                        if member.internal || a.member(&member.name).is_some() {
                             continue;
                         }
                         let appended = last_old.is_none_or(|last| index > last);

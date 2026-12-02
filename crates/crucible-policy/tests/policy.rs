@@ -333,6 +333,86 @@ fn removed_operations_and_rebound_members_are_reported() {
     assert!(rules(&old, &new).contains(&"compatibility.member".into()));
 }
 
+#[test]
+fn hiding_public_members_reports_the_same_rules_as_removal() {
+    let old = model();
+    for declaration in ["name?: Name", "state?: State", "name: Name"] {
+        let hidden = with(declaration, &format!("internal {declaration}"));
+        let removed = with(&format!("        {declaration}\n"), "");
+        let expected = diff(&old, &removed, &Config::default());
+        let actual = diff(&old, &hidden, &Config::default());
+        assert_eq!(expected.findings.len(), 2, "{declaration}: {expected:?}");
+        assert_eq!(expected.findings[0].rule, "compatibility.member");
+        assert_eq!(expected.findings[1].rule, "compatibility.sdk");
+        assert!(actual.has_errors());
+        assert_eq!(
+            serde_json::to_value(actual).unwrap(),
+            serde_json::to_value(expected).unwrap(),
+            "{declaration}"
+        );
+    }
+}
+
+#[test]
+fn exposing_an_internal_member_is_additive() {
+    let old = with("name?: Name", "internal name?: Name");
+    let report = diff(&old, &model(), &Config::default());
+    assert!(report.findings.is_empty(), "{report}");
+}
+
+#[test]
+fn inserting_an_internal_member_does_not_change_public_construction() {
+    let new = with(
+        "        name?: Name",
+        "        internal privateName?: Name\n        name?: Name",
+    );
+    let report = diff(&model(), &new, &Config::default());
+    assert!(report.findings.is_empty(), "{report}");
+}
+
+#[test]
+fn removing_an_internal_member_does_not_change_public_sdk_symbols() {
+    let old = with("name?: Name", "internal name?: Name");
+    let new = with("        name?: Name\n", "");
+    assert!(sdk_findings(&old, &new).is_empty());
+    assert_eq!(rules(&old, &new), ["compatibility.member"]);
+}
+
+#[test]
+fn hiding_a_member_reached_only_by_an_internal_operation_passes() {
+    let internal_operation = ("operation GetItem", "internal operation GetItem");
+    let old = contract(&[internal_operation], "");
+    let new = contract(
+        &[internal_operation, ("name?: Name", "internal name?: Name")],
+        "",
+    );
+    let report = diff(&old, &new, &Config::default());
+    assert!(report.findings.is_empty(), "{report}");
+}
+
+#[test]
+fn baseline_snapshot_without_member_visibility_means_public() {
+    use crucible_ir::snapshot;
+
+    let mut baseline: serde_json::Value =
+        serde_json::from_str(&snapshot::write(&model(), "test")).unwrap();
+    let member =
+        &mut baseline["service"]["shapes"]["example.api#GetItemInput"]["Structure"]["members"][0];
+    assert_eq!(member["name"], "name");
+    assert_eq!(
+        member.as_object_mut().unwrap().remove("internal").unwrap(),
+        false
+    );
+    let baseline = snapshot::read(&baseline.to_string()).unwrap();
+
+    let new = with("name?: Name", "internal name?: Name");
+    let frozen = snapshot::write(&new, "test");
+    let new = snapshot::read(&frozen).unwrap();
+    let report = diff(&baseline, &new, &Config::default());
+    assert_eq!(report.findings.len(), 2, "{report}");
+    assert!(report.has_errors());
+}
+
 /// The `compatibility.sdk` findings, as `shape: message`.
 fn sdk_findings(old: &Service, new: &Service) -> Vec<String> {
     diff(old, new, &Config::default())

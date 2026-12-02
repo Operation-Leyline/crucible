@@ -892,6 +892,7 @@ pub struct Member {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clearable: bool,
     /// Visibility settled from `internal` during lowering.
+    #[serde(default)]
     pub internal: bool,
     /// `@sensitive` on the member itself; see [`Service::sensitive`].
     pub sensitive: bool,
