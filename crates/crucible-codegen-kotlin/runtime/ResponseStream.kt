@@ -22,7 +22,7 @@ class ResponseStream<T : Any> internal constructor(
     data class Metadata(val status: Int, val headers: Map<String, List<String>>)
 
     private val claimed = Mutex()
-    private val demand = Channel<Unit>()
+    private val demand = Channel<Unit>(Channel.CONFLATED)
     private val response = Channel<T>()
 
     /**
@@ -33,7 +33,8 @@ class ResponseStream<T : Any> internal constructor(
         check(claimed.tryLock()) { "A response stream has one consumer" }
         try {
             while (true) {
-                demand.send(Unit)
+                // An exiting worker may leave no receiver. Its outcome arrives on response.
+                demand.trySend(Unit)
                 val result = response.receiveCatching()
                 result.exceptionOrNull()?.let { throw it }
                 val value = result.getOrNull() ?: break

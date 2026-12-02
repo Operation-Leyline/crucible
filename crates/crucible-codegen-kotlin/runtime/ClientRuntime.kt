@@ -226,8 +226,8 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             val finalHeaders = request.headers.mapKeys { it.key.lowercase() }.toMutableMap()
             require(!(authenticated || finalHeaders.containsKey("authorization")) || secure(request.uri)) { "Credentials require HTTPS or loopback HTTP" }
             if (publish != null) {
-                finalHeaders["accept"] = "text/event-stream"
-                finalHeaders["accept-encoding"] = "identity"
+                finalHeaders.getOrPut("accept") { "text/event-stream" }
+                finalHeaders.getOrPut("accept-encoding") { "identity" }
             }
             currentCoroutineContext().ensureActive()
             val query = request.uri.encodedQuery

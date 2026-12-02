@@ -58,8 +58,16 @@ public final class StreamingTest {
     return client(endpoint, name, 1024 * 1024, Duration.ofSeconds(6));
   }
 
+  private static void waitFor(Path signals, String signal) throws InterruptedException {
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+    Path path = signals.resolve(signal);
+    while (!Files.exists(path) && System.nanoTime() < end) Thread.sleep(10);
+    check(Files.exists(path), "fixture did not signal " + signal);
+  }
+
   public static void main(String[] args) throws Exception {
     String endpoint = args[0];
+    Path signals = Path.of(args[2]);
     var cases = JsonParser.parseString(Files.readString(Path.of(args[1]))).getAsJsonObject().getAsJsonArray("cases");
     for (var vector : cases) {
       JsonObject test = vector.getAsJsonObject();
@@ -103,6 +111,11 @@ public final class StreamingTest {
     check(expect(StreamsException.class, client(endpoint, "opening-unknown")::watch)
         .errorName().equals("FutureError"), "opening header is authoritative");
     expect(StreamProtocolError.class, client(endpoint, "bad-profile")::watch);
+    expect(StreamProtocolError.class, client(endpoint, "encoded-success")::watch);
+    try (var stream = client(endpoint, "bound-headers")
+        .boundHeaders(b -> b.accepted("text/event-stream; q=1").encoding("identity;q=1"))) {
+      check(stream.next().ready().equals("first") && !stream.hasNext(), "modeled stream request headers");
+    }
     for (String name : List.of("duplicate-key", "depth")) {
       try (var stream = client(endpoint, name).watch()) {
         expect(StreamProtocolError.class, stream::hasNext);
@@ -147,20 +160,20 @@ public final class StreamingTest {
     } catch (TimeoutException expected) {
       // The next read is waiting for the still-open response.
     }
+    expect(IllegalStateException.class, blocked::next);
     blocked.close();
     reader.get(3, TimeUnit.SECONDS);
     try (var stream = client(endpoint, "deadline", 1024 * 1024, Duration.ofSeconds(1)).watch()) {
-      Thread.sleep(1300);
+      waitFor(signals, "deadline-closed");
       var error = expect(NetworkError.class, stream::hasNext);
       check(error.getCause() instanceof HttpTimeoutException, "deadline takes precedence over waiting item");
     }
     var opening = client(endpoint, "opening-cancel").watchAsync();
-    Path openingStarted = Path.of(args[2]);
-    long signalDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-    while (!Files.exists(openingStarted) && System.nanoTime() < signalDeadline) Thread.sleep(10);
-    check(Files.exists(openingStarted), "fixture received the opening request");
+    waitFor(signals, "opening-cancel-started");
     check(opening.cancel(true), "opening cancels");
     interruptedOpenClosesStream(endpoint);
+    openingCallbackCleanup(endpoint, signals, "opening-error-cancel", true);
+    openingCallbackCleanup(endpoint, signals, "opening-error-timeout", false);
 
     var credentials = new CountDownLatch(1);
     var config = new ClientConfig();
@@ -182,7 +195,61 @@ public final class StreamingTest {
     } finally {
       credentials.countDown();
     }
+    preparationDeadline(endpoint);
     System.out.println("Java response streaming qualification passed");
+  }
+
+  private static void openingCallbackCleanup(String endpoint, Path signals, String name, boolean cancel)
+      throws Exception {
+    var opening = client(endpoint, name, 1024 * 1024, Duration.ofSeconds(cancel ? 6 : 2)).watchAsync();
+    var callback = new CountDownLatch(1);
+    var unblock = new CountDownLatch(1);
+    var downstream = opening.whenComplete((stream, failure) -> {
+      callback.countDown();
+      try { unblock.await(); }
+      catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+    });
+    try {
+      waitFor(signals, name + "-started");
+      if (cancel) CompletableFuture.runAsync(() -> opening.cancel(true));
+      check(callback.await(4, TimeUnit.SECONDS), "completion callback started");
+      waitFor(signals, name + "-closed");
+      check(!downstream.isDone(), "the callback was still blocked when HTTP closed");
+    } finally {
+      unblock.countDown();
+    }
+  }
+
+  private static void preparationDeadline(String endpoint) throws Exception {
+    var supplierStarted = new CountDownLatch(1);
+    var unblock = new CountDownLatch(1);
+    var config = new ClientConfig();
+    config.endpoint = endpoint;
+    config.httpClient = HTTP;
+    config.timeout = Duration.ofSeconds(1);
+    config.token = () -> "token";
+    config.middleware.add(request -> request.headers.put("x-case", "blocked-token"));
+    config.idempotencyToken = () -> {
+      supplierStarted.countDown();
+      try { unblock.await(5, TimeUnit.SECONDS); }
+      catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+      return "late-token";
+    };
+    var client = new StreamsClient(config);
+    try {
+      var returned = CompletableFuture.supplyAsync(client::tokenPublishAsync);
+      check(supplierStarted.await(3, TimeUnit.SECONDS), "idempotency token supplier started");
+      var opening = returned.get(2, TimeUnit.SECONDS);
+      try {
+        opening.get(3, TimeUnit.SECONDS);
+        throw new AssertionError("deadline during preparation should fail the open");
+      } catch (ExecutionException error) {
+        check(error.getCause() instanceof NetworkError network && network.getCause() instanceof HttpTimeoutException,
+            "deadline includes idempotency token preparation");
+      }
+    } finally {
+      unblock.countDown();
+    }
   }
 
   private static void interruptedOpenClosesStream(String endpoint) throws Exception {

@@ -22,15 +22,19 @@ OPEN_ERROR = b'{"__type":"ValidationError","message":"opening","reason":"broken"
 LATE = b'event: crucible.error\ndata: {"type":"HeaderFailure","status":409,"error":{"message":"late","reason":"broken"}}\n\n'
 LATE_MALFORMED = b'event: crucible.error\ndata: {"type":"HeaderFailure","status":409,"error":{"message":"late"}}\n\n'
 BOUNDARY = b'data: {"ready":"' + b"x" * (256 - len(b'data: {"ready":""}\r\n\r')) + b'"}\r\n\r'
+ACCEPT = "text/event-stream; q=1"
+ENCODING = "identity;q=1"
 
 
 @contextmanager
-def fixture(opening_started, language):
+def fixture(signals, language):
     vectors = {case["name"]: case for case in json.loads(VECTORS.read_text())["cases"]}
     observed = Counter()
     held = {"early-close", "blocked-close", "deadline", "opening-cancel"}
     if language == "java":
-        held.add("opening-interrupted-race")
+        held.update({"opening-interrupted-race", "opening-error-cancel", "opening-error-timeout"})
+    else:
+        held.add("take-one")
     released = {name: threading.Event() for name in held}
     failures = []
     gzip_body = gzip.compress(OPEN_ERROR)
@@ -50,6 +54,7 @@ def fixture(opening_started, language):
         "multi", "late", "bad-profile", "opening", "opening-unknown",
         "retry-opening", "unsafe-opening", "duplicate-key", "depth",
         "opening-depth", "late-malformed", "crlf-over-limit", "bare-cr-at-limit", "crlf-at-limit",
+        "encoded-success", "bound-headers",
     } | set(compressed) | held
 
     class Handler(BaseHTTPRequestHandler):
@@ -69,10 +74,10 @@ def fixture(opening_started, language):
             try:
                 assert case in vectors or case in extras, case
                 observed[case] += 1
-                assert self.path == "/events", self.path
+                assert self.path == ("/header-events" if case == "bound-headers" else "/events"), self.path
                 assert self.headers.get("Authorization") == "Bearer token"
-                assert self.headers.get("Accept") == "text/event-stream"
-                assert self.headers.get("Accept-Encoding") == "identity"
+                assert self.headers.get("Accept") == (ACCEPT if case == "bound-headers" else "text/event-stream")
+                assert self.headers.get("Accept-Encoding") == (ENCODING if case == "bound-headers" else "identity")
                 if case in {"multi", "unsafe-opening"}:
                     assert self.command == "POST"
                     assert json.loads(self.rfile.read(int(self.headers["Content-Length"]))) == {"topic": "consumer"}
@@ -97,6 +102,10 @@ def fixture(opening_started, language):
                     self.reply(503, OPEN_ERROR, "application/json", identity="WorkFailed")
                 elif case == "bad-profile":
                     self.reply(200, COMPLETE, "text/event-stream; crucible-stream=2")
+                elif case == "encoded-success":
+                    self.reply(200, gzip.compress(COMPLETE), MEDIA, encoding="gzip")
+                elif case == "bound-headers":
+                    self.reply(200, ITEM + COMPLETE, MEDIA)
                 elif case == "duplicate-key":
                     self.reply(200, b'data: {"future":{"name":1,"na\\u006de":2}}\n\n' + COMPLETE, MEDIA)
                 elif case == "depth":
@@ -138,18 +147,18 @@ def fixture(opening_started, language):
             self.close_connection = True
 
         def hold(self, case):
-            if case == "opening-cancel":
-                opening_started.touch()
-            else:
-                self.send_response(200)
-                self.send_header("Content-Type", MEDIA)
+            if case != "opening-cancel":
+                opening_error = case.startswith("opening-error-")
+                self.send_response(503 if opening_error else 200)
+                self.send_header("Content-Type", "application/json" if opening_error else MEDIA)
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
                 if case not in {"early-close", "opening-interrupted-race"}:
                     # CR dispatches immediately without waiting for a possible LF.
-                    frame = ITEM.replace(b"\n", b"\r")
+                    frame = b"{" if opening_error else ITEM.replace(b"\n", b"\r")
                     self.wfile.write(f"{len(frame):x}\r\n".encode() + frame + b"\r\n")
                     self.wfile.flush()
+            (signals / (case + "-started")).touch()
             try:
                 self.connection.settimeout(8)
                 assert self.connection.recv(1) == b"", case
@@ -158,6 +167,7 @@ def fixture(opening_started, language):
             except socket.timeout as error:
                 raise AssertionError(f"{case} left its socket open") from error
             released[case].set()
+            (signals / (case + "-closed")).touch()
             self.close_connection = True
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -180,7 +190,30 @@ def qualify_streaming(language, output):
     package = output / "stream-sdk"
     artifact = f"streams-{language}"
     version = "0.0.0-test"
-    model = ROOT / "tests/consumers/rust-stream-client/model"
+    model = output / "stream-model"
+    shutil.copytree(ROOT / "tests/consumers/rust-stream-client/model", model)
+    source_model = model / "model.cru"
+    source = source_model.read_text(encoding="utf-8")
+    source = source.replace("operations [Watch, Publish, Read]", "operations [Watch, Publish, Read, BoundHeaders, TokenPublish]")
+    source_model.write_text(source + """
+readonly operation BoundHeaders {
+    http GET "/header-events"
+    input {
+        @header("Accept") accepted: string
+        @header("Accept-Encoding") encoding: string
+    }
+    output stream Progress
+}
+
+operation TokenPublish {
+    http POST "/token-events"
+    input {
+        @token
+        token?: string
+    }
+    output stream Progress
+}
+""", encoding="utf-8")
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", language,
         str(model), "--out", str(package), "--group-id", "example", "--artifact-id", artifact,
         "--package-name", "example.streams", "--package-version", version)
@@ -218,6 +251,7 @@ def qualify_streaming(language, output):
         run(maven, "-q", repo, "package", cwd=consumer)
         classpath = os.pathsep.join([str(consumer / "target/classes"), classpath])
         main = "qualification.StreamingTestKt"
-    opening_started = consumer / "opening-started"
-    with fixture(opening_started, language) as endpoint:
-        run("java", "-cp", classpath, main, endpoint, str(VECTORS), str(opening_started), cwd=consumer)
+    signals = consumer / "signals"
+    signals.mkdir()
+    with fixture(signals, language) as endpoint:
+        run("java", "-cp", classpath, main, endpoint, str(VECTORS), str(signals), cwd=consumer)

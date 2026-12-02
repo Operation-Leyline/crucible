@@ -16,6 +16,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
@@ -40,6 +41,11 @@ private suspend inline fun <reified T : Throwable> expect(block: () -> Unit): T 
 }
 
 fun main(args: Array<String>) = runBlocking {
+    val signals = File(args[2])
+    suspend fun awaitSignal(signal: String) {
+        val file = signals.resolve(signal)
+        withTimeout(4.seconds) { while (!file.exists()) delay(10.milliseconds) }
+    }
     HttpClient(CIO) { expectSuccess = true }.use { http ->
         fun client(name: String, limit: Int = 1024 * 1024, timeout: Duration = 6.seconds) = StreamsClient(
             ClientConfig(endpoint = args[0], httpClient = http, token = { "token" },
@@ -78,6 +84,13 @@ fun main(args: Array<String>) = runBlocking {
         expect<WorkFailed> { client("unsafe-opening").publish { topic = "consumer" } }
         check(expect<StreamsException> { client("opening-unknown").watch() }.errorName == "FutureError")
         expect<StreamProtocolError> { client("bad-profile").watch() }
+        expect<StreamProtocolError> { client("encoded-success").watch() }
+        client("bound-headers").boundHeaders {
+            accepted = "text/event-stream; q=1"
+            encoding = "identity;q=1"
+        }.use { stream ->
+            check((stream.items.toList().single() as Progress.Ready).value == "first")
+        }
         for (name in listOf("duplicate-key", "depth")) client(name).watch().use { stream ->
             expect<StreamProtocolError> { stream.items.toList() }
         }
@@ -108,15 +121,35 @@ fun main(args: Array<String>) = runBlocking {
             val first = CompletableDeferred<Progress>()
             val job = launch { stream.items.collect { first.complete(it) } }
             check((withTimeout(3.seconds) { first.await() } as Progress.Ready).value == "first")
+            expect<IllegalStateException> { stream.items.toList() }
+            check(job.isActive && !signals.resolve("blocked-close-closed").exists())
             job.cancelAndJoin()
         }
+        val one = client("take-one").watch().items.take(1).toList().single()
+        check((one as Progress.Ready).value == "first")
+        awaitSignal("take-one-closed")
         client("deadline", timeout = 1.seconds).watch().use { stream ->
-            delay(1300.milliseconds)
-            expect<TimeoutCancellationException> { stream.items.toList() }
+            val first = CompletableDeferred<Unit>()
+            val resume = CompletableDeferred<Unit>()
+            val collector = async {
+                expect<TimeoutCancellationException> {
+                    stream.items.collect {
+                        first.complete(Unit)
+                        resume.await()
+                    }
+                }
+            }
+            try {
+                withTimeout(3.seconds) { first.await() }
+                awaitSignal("deadline-closed")
+                resume.complete(Unit)
+                withTimeout(3.seconds) { collector.await() }
+            } finally {
+                collector.cancel()
+            }
         }
         val opening = launch { client("opening-cancel").watch().close() }
-        val openingStarted = File(args[2])
-        withTimeout(3.seconds) { while (!openingStarted.exists()) delay(10.milliseconds) }
+        awaitSignal("opening-cancel-started")
         opening.cancelAndJoin()
     }
     println("Kotlin response streaming qualification passed")

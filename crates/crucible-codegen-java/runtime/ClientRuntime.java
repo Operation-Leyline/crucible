@@ -665,23 +665,51 @@ final class ClientRuntime {
   }
 
   private static final class Call<T> extends CompletableFuture<T> {
+    private final AtomicBoolean stopping;
     final AtomicReference<Future<?>> active = new AtomicReference<>();
     final AtomicReference<InputStream> body = new AtomicReference<>();
     Future<?> retry;
     volatile Future<?> deadline;
 
+    Call(boolean streaming) { stopping = streaming ? new AtomicBoolean() : null; }
+
+    boolean stopped() { return (stopping != null && stopping.get()) || isDone(); }
+
+    private boolean stoppingForCompletion() {
+      if (stopping == null) return true;
+      if (!stopping.compareAndSet(false, true)) return false;
+      // Dependent user callbacks can block as soon as the future completes.
+      // Release the opening exchange before publishing the outcome.
+      if (deadline != null) deadline.cancel(false);
+      stop();
+      return true;
+    }
+
+    @Override public boolean complete(T value) {
+      return stoppingForCompletion() && super.complete(value);
+    }
+
+    @Override public boolean completeExceptionally(Throwable error) {
+      java.util.Objects.requireNonNull(error);
+      return stoppingForCompletion() && super.completeExceptionally(error);
+    }
+
+    @Override public boolean cancel(boolean interrupt) {
+      return stoppingForCompletion() ? super.cancel(interrupt) : isCancelled();
+    }
+
     void track(Future<?> task) {
       active.set(task);
-      if (isDone()) task.cancel(true);
+      if (stopped()) task.cancel(true);
     }
 
     synchronized void schedule(Runnable action, long delay) {
-      if (isDone()) return;
+      if (stopped()) return;
       retry =
           TIMER.schedule(
               () -> {
                 synchronized (this) {
-                  if (isDone()) return;
+                  if (stopped()) return;
                 }
                 WORKERS.execute(action);
               },
@@ -710,7 +738,7 @@ final class ClientRuntime {
   }
 
   private <T> Call<T> newCall(long start, boolean streaming) {
-    var result = new Call<T>();
+    var result = new Call<T>(streaming);
     result.deadline =
         streamDeadline(
             () -> {
@@ -718,7 +746,7 @@ final class ClientRuntime {
               result.completeExceptionally(streaming ? new NetworkError(timeout) : timeout);
             },
             remaining(start));
-    result.whenComplete(
+    if (!streaming) result.whenComplete(
         (value, error) -> {
           result.deadline.cancel(false);
           result.stop();
@@ -801,9 +829,10 @@ final class ClientRuntime {
       throw new IllegalArgumentException(
           "refusing credentials over plaintext HTTP outside loopback");
     if (streaming) {
-      headers.keySet().removeIf(key -> key.equalsIgnoreCase("accept") || key.equalsIgnoreCase("accept-encoding"));
-      headers.put("accept", "text/event-stream");
-      headers.put("accept-encoding", "identity");
+      if (headers.keySet().stream().noneMatch(key -> key.equalsIgnoreCase("accept")))
+        headers.put("accept", "text/event-stream");
+      if (headers.keySet().stream().noneMatch(key -> key.equalsIgnoreCase("accept-encoding")))
+        headers.put("accept-encoding", "identity");
       remaining = remaining(start);
       if (remaining <= 0) throw new HttpTimeoutException("request deadline exceeded");
     }
@@ -819,23 +848,31 @@ final class ClientRuntime {
 
   <T> CompletableFuture<ResponseStream<T>> openStream(String name, Object input, Class<T> item) {
     long start = System.nanoTime();
+    var result = this.<ResponseStream<T>>newCall(start, true);
     try {
       JsonObject op = schema.getAsJsonObject("operations").getAsJsonObject(name);
-      Prepared prepared = prepare(name, inputValues(op, input));
-      var result = this.<ResponseStream<T>>newCall(start, true);
-      WORKERS.execute(() -> streamAttempt(prepared, item, result, 1, start));
-      return result;
+      JsonObject values = inputValues(op, input);
+      var task = new java.util.concurrent.FutureTask<Void>(() -> {
+        try {
+          streamAttempt(prepare(name, values), item, result, 1, start);
+        } catch (RuntimeException error) {
+          result.completeExceptionally(error);
+        }
+      }, null);
+      result.track(task);
+      WORKERS.execute(task);
     } catch (RuntimeException error) {
-      return CompletableFuture.failedFuture(error);
+      result.completeExceptionally(error);
     }
+    return result;
   }
 
   private <T> void streamAttempt(
       Prepared prepared, Class<T> item, Call<ResponseStream<T>> result, int attempt, long start) {
-    if (result.isDone()) return;
+    if (result.stopped()) return;
     try {
       HttpRequest request = request(prepared, start, true);
-      if (result.isDone()) return;
+      if (result.stopped()) return;
       var sent = http.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
       result.track(sent);
       sent.whenCompleteAsync((response, error) -> {
@@ -845,7 +882,7 @@ final class ClientRuntime {
           InputStream body = response.body();
           result.body.set(body);
           try {
-            if (result.isDone()) return;
+            if (result.stopped()) return;
             opened = response.statusCode() >= 200 && response.statusCode() < 300;
             if (opened) {
               ResponseStream.requireProfile(response.headers());
@@ -865,7 +902,7 @@ final class ClientRuntime {
             if (result.body.compareAndSet(body, null)) ResponseStream.closeBody(body);
           }
         }
-        if (result.isDone()) return;
+        if (result.stopped()) return;
         boolean safe = flag(prepared.operation(), "safe");
         boolean retry = !opened && (failure instanceof ServiceError modeled
             ? canRetry(safe, modeled) : failure instanceof IOException && safe);
