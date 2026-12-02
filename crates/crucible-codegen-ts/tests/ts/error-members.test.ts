@@ -48,3 +48,21 @@ test("embedded error fields are ordinary models in responses and exceptions", as
     return true;
   });
 });
+
+test("embedded error blob fields encode as base64 in request bodies", async () => {
+  const bytes: BlobProblemFields2 = { data: new Uint8Array([0, 1, 255]) };
+  const wire = { data: "AAH/" };
+  const client = new ErrorMembersClient({
+    endpoint: "https://example.test",
+    fetch: async request => {
+      assert.equal(request.method, "POST");
+      assert.deepEqual(await request.json(), {
+        details: { envelope: wire, entries: [wire], mapping: { key: wire }, next: { envelope: wire } },
+      });
+      return new Response(null, { status: 204 });
+    },
+  });
+  await client.write({
+    details: { envelope: bytes, entries: [bytes], mapping: { key: bytes }, next: { envelope: bytes } },
+  });
+});

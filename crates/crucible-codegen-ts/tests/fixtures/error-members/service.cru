@@ -1,7 +1,7 @@
 service ErrorMembers {
     version "1"
     protocol json
-    operations [Read]
+    operations [Read, Write]
     errors [BlobProblem, NestedProblem]
 }
 
@@ -11,6 +11,11 @@ readonly operation Read {
         details: NestedProblem
         label: BlobProblemFields
     }
+}
+
+operation Write {
+    http POST "/write"
+    input { details: NestedProblem }
 }
 
 error BlobProblem {
