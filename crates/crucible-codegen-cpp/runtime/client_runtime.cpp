@@ -3,7 +3,6 @@
 #include <array>
 #include <charconv>
 #include <random>
-#include <set>
 
 namespace crucible_generated::runtime {
 namespace {
@@ -168,27 +167,19 @@ bool ClientRuntime::authenticate(const Json& operation, HttpRequest& request, co
     request.headers.insert_or_assign("authorization", "Bearer " + *token);
     return true;
 }
-Json ClientRuntime::apply_headers(const std::string& target, const Json& bindings, const HttpResponse& response, const Json& body) const {
-    const auto& shape = schema_->shape(target);
-    const auto& members = shape.at("members");
-    Json::Object object;
-    std::set<std::string_view> header_members;
+Json ClientRuntime::apply_headers(const std::string& target, const Json& bindings, const HttpResponse& response, Json body) const {
+    auto& object = body.mutable_object();
+    const auto& members = schema_->shape(target).at("members");
     for (const auto& binding : bindings.at("headers").array()) {
         const auto& pair = binding.array();
         const auto& member = pair[0].string();
-        header_members.insert(member);
         const auto found = response.headers.find(lower(pair[1].string()));
-        if (found != response.headers.end()) object.insert_or_assign(member, media(header(*schema_, members.at(member), found->second, binding_format(bindings, member)), bindings, member, false));
+        if (found == response.headers.end()) object.erase(member);
+        else object.insert_or_assign(member, media(header(*schema_, members.at(member), found->second, binding_format(bindings, member)), bindings, member, false));
     }
-    // Structures discard unknown fields, while unions retain unknown variants.
-    const bool structure = shape.at("kind").string() == "structure";
-    for (const auto& [member, value] : body.object()) {
-        if (!header_members.contains(member) && (!structure || members.find(member))) object.emplace(member, value);
-    }
-    auto fields = Json(std::move(object));
     const auto* payload = bindings.find("payload");
-    if (payload && !payload->is_null()) return fields;
-    return document(*schema_, target, fields, false);
+    if (payload && !payload->is_null()) return body;
+    return document(*schema_, target, body, false);
 }
 Json ClientRuntime::success(const Json& operation, const HttpResponse& response) const {
     const auto& bindings = operation.at("response");
@@ -199,7 +190,8 @@ Json ClientRuntime::success(const Json& operation, const HttpResponse& response)
     } else if (!bindings.at("body").array().empty() && !response.body.empty()) body = Json::parse(response.body);
     (void)body.object();
     const auto& output = operation.at("output");
-    return output.is_null() ? body : apply_headers(output.string(), bindings, response, body);
+    if (output.is_null()) return body;
+    return apply_headers(output.string(), bindings, response, std::move(body));
 }
 std::pair<ErrorMetadata, std::exception_ptr> ClientRuntime::failure(const Json& operation, const HttpResponse& response) const {
     Json body(Json::Object{});
@@ -230,7 +222,7 @@ std::pair<ErrorMetadata, std::exception_ptr> ClientRuntime::failure(const Json& 
                 payload_fields.emplace(payload->array()[0].string(), payload_value(*schema_, matches[0], *traits, response.body));
                 modeled = apply_headers(matches[0], *traits, response, Json(std::move(payload_fields)));
             } else {
-                modeled = apply_headers(matches[0], *traits, response, body);
+                modeled = apply_headers(matches[0], *traits, response, std::move(body));
             }
             if (const auto error = errors_(matches[0], modeled, metadata)) return {metadata, error};
         }

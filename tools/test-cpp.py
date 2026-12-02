@@ -114,8 +114,22 @@ def qualify_error_docs(output):
     from sdk_error_docs_fixture import error_docs_fixture
     root = output / "error-docs"
     package, sdk_build, install = root / "sdk", root / "sdk-build", root / "installed"
+    model = version_header_model(output)
+    replace_once(model, "BlobPayloadError, DocumentPayloadError]",
+                 "BlobPayloadError, DocumentPayloadError, RequiredHeaderReason]")
+    with (model / "service.cru").open("a", encoding="utf-8") as source:
+        source.write("""
+
+error RequiredHeaderReason {
+    status 409
+    message: string
+    @errorReason
+    @header("X-Error-Reason")
+    reason: Reason
+}
+""")
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "cpp",
-        str(version_header_model(output)), "--out", str(package), "--package-name", "docs_client", "--namespace", "docs")
+        str(model), "--out", str(package), "--package-name", "docs_client", "--namespace", "docs")
     configure(package, sdk_build, "-DCMAKE_INSTALL_PREFIX=" + install.as_posix())
     build(sdk_build)
     run(CMAKE, "--install", str(sdk_build), "--config", "Debug")
@@ -139,7 +153,15 @@ endif()
     if os.name == "nt" and os.environ.get("VCPKG_INSTALLED_DIR"):
         dependencies = Path(os.environ["VCPKG_INSTALLED_DIR"]) / "x64-windows"
         runtime_env["PATH"] = str(dependencies / "debug/bin") + os.pathsep + str(dependencies / "bin") + os.pathsep + runtime_env["PATH"]
-    with error_docs_fixture(root) as (endpoint, oracle):
+    code_url = "https://docs.example.test/errors/RequiredHeaderReason"
+    cases = (
+        dict(name="required-header-missing-with-body", status=409, identity="RequiredHeaderReason",
+             body='{"message":"denied","reason":"access/needed"}', header=None, docUrl=code_url, typed=False),
+        dict(name="required-header-present-with-body", status=409, identity="RequiredHeaderReason",
+             body='{"message":"denied","reason":".."}', header="access/needed",
+             docUrl=code_url + "/reason-access%2Fneeded", typed=True),
+    )
+    with error_docs_fixture(root, extra_cases=cases) as (endpoint, oracle):
         run(str(executable(consumer_build, "error_docs")), env=dict(runtime_env,
             ERROR_DOCS_URL=endpoint, ERROR_DOCS_CASES=str(oracle)))
 

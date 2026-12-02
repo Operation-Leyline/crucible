@@ -41,6 +41,7 @@ int main() {
         catch (const TroubleshootingException& error) {
             const auto copied = error;
             const auto expected = test.at("docUrl").is_null() ? std::nullopt : std::optional<std::string>(test.at("docUrl").string());
+            check(copied.metadata().status == test.at("status").number().integer(), label);
             check(copied.doc_url() == expected, label);
             check(copied.metadata().doc_url == expected, label);
             if (!test.at("typed").is_null()) check((typeid(error) != typeid(TroubleshootingException)) == test.at("typed").boolean(), label);
@@ -51,6 +52,7 @@ int main() {
             }
             if (label == "default-known") check(dynamic_cast<const models::DefaultReason&>(error).detail.value == "access/needed", label);
             if (label == "default-empty") check(dynamic_cast<const models::DefaultEmptyReason&>(error).detail.value.empty(), label);
+            if (label == "required-header-present-with-body") check(dynamic_cast<const models::RequiredHeaderReason&>(error).reason.value == "access/needed", label);
             if (label == "mapped-member") check(dynamic_cast<const models::MappedReasonError&>(error).failure_reason->value == "access/needed", label);
             if (label == "document-empty" || label == "document-whitespace" || label == "document-null") {
                 const auto& payload = dynamic_cast<const models::DocumentPayloadError&>(error).data;

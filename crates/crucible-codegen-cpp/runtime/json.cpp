@@ -266,6 +266,7 @@ const Number& Json::number() const { if (const auto* value = std::get_if<Number>
 bool Json::boolean() const { if (const auto* value = std::get_if<bool>(&value_)) return *value; throw std::invalid_argument("Expected boolean"); }
 const Json::Array& Json::array() const { if (const auto* value = std::get_if<Array>(&value_)) return *value; throw std::invalid_argument("Expected list"); }
 const Json::Object& Json::object() const { if (const auto* value = std::get_if<Object>(&value_)) return *value; throw std::invalid_argument("Expected object"); }
+Json::Object& Json::mutable_object() { if (auto* value = std::get_if<Object>(&value_)) return *value; throw std::invalid_argument("Expected object"); }
 const Json& Json::at(std::string_view key) const { const auto* value = find(key); if (!value) throw std::invalid_argument("Missing JSON member: " + std::string(key)); return *value; }
 const Json* Json::find(std::string_view key) const { const auto& map = object(); const auto found = map.find(key); return found == map.end() ? nullptr : &found->second; }
 Json Json::parse(std::string_view text) { return Parser(text).parse(); }

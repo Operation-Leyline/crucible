@@ -37,7 +37,7 @@ structure DocumentDetails {
 
 
 @contextmanager
-def error_docs_fixture(output, *, root=None, required_document=False):
+def error_docs_fixture(output, *, root=None, required_document=False, extra_cases=()):
     root = ROOT if root is None else root
     cases = json.loads((root / "tests/conformance/error-docs.json").read_text(encoding="utf-8"))["cases"]
     # These extend the shared oracle without deriving expected URLs from a runtime.
@@ -69,6 +69,7 @@ def error_docs_fixture(output, *, root=None, required_document=False):
                 ("value", '{"data":{"sent":true}}', True),
             ]
         ]
+    cases.extend(extra_cases)
     oracle = Path(output) / "error-docs-cases.json"
     oracle.write_text(json.dumps(dict(cases=cases), ensure_ascii=False), encoding="utf-8")
     failures = []
