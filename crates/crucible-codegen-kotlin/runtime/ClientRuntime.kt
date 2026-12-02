@@ -51,6 +51,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         install(HttpTimeout) { requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS; connectTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS; socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
     }
     private val codec = JsonCodec(schema)
+    private val streamLimit = config.maxStreamEventBytes ?: 1024 * 1024
     private val clock = config.runtimeClock
     // One quota and rate limiter for every call this client makes.
     private val retry = RetryStrategy(config.retryMode, clock, config.baseDelay, config.maxDelay)
@@ -61,7 +62,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         require(config.maxAttempts >= 1 && config.timeout.isPositive() && config.timeout.isFinite() &&
             config.timeout.inWholeMilliseconds > 0 && !config.baseDelay.isNegative() && !config.maxDelay.isNegative() &&
             config.baseDelay.isFinite() && config.maxDelay.isFinite()) { "Invalid attempts, timeout, or retry delays" }
-        require(config.maxStreamEventBytes >= 256) { "maxStreamEventBytes must be at least 256" }
+        require(streamLimit >= 256) { "maxStreamEventBytes must be at least 256" }
     }
     override fun close() { if (ownsHttp) http.close() }
     private class Prepared(val operation: JsonObject, val uri: Url, val headers: Map<String, String>, val body: ByteArray?,
@@ -252,7 +253,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                             retry.succeeded(lastCost)
                             trace.attemptFinished(wire.status, null, requestId(wire.headers), null)
                             publishStream(stream)
-                            stream.consume(channel, config.maxStreamEventBytes, codec::parse,
+                            stream.consume(channel, streamLimit, codec::parse,
                                 { requireNotNull(codec.decode(op.text("output"), it)) },
                                 { name, status, fields -> decodeError(op, wire, name, status, fields) })
                         }
@@ -276,7 +277,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                         trace.attemptFinished(wire.status, null, requestId(wire.headers), state.bytes)
                         return output
                     }
-                    failure = decodeError(op, wire)
+                    failure = decodeError(op, wire, bounded = publish != null)
                 }
             } catch (error: Throwable) {
                 // An attempt ended by an error that is never retried still measured any response it received.
@@ -329,7 +330,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                     }
                     return@execute wire
                 }
-                val body = try { ResponseStream.openingBody(channel, responseHeaders, config.maxStreamEventBytes) }
+                val body = try { ResponseStream.openingBody(channel, responseHeaders, streamLimit) }
                     finally {
                         channel.cancel(null)
                         response.coroutineContext.cancel()
@@ -368,13 +369,15 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         }
     }
     private fun decodeError(op: JsonObject, response: WireResponse, lateName: String? = null,
-        status: Int = response.status, lateFields: JsonObject? = null): ServiceError {
+        status: Int = response.status, lateFields: JsonObject? = null, bounded: Boolean = false): ServiceError {
         // BEGIN ERROR DOCUMENTATION
         val documentationBodyAbsent = response.body.all { it == 0x20.toByte() || it == 0x09.toByte() || it == 0x0d.toByte() || it == 0x0a.toByte() }
         var documentationBodyValid = documentationBodyAbsent
         // END ERROR DOCUMENTATION
         val body = lateFields?.toMutableMap() ?: try {
-            val parsed = codec.parse(response.body.decodeToString()) as? JsonObject
+            val json = response.body.decodeToString()
+            if (bounded) checkStreamJson(json)
+            val parsed = codec.parse(json) as? JsonObject
             // BEGIN ERROR DOCUMENTATION
             documentationBodyValid = documentationBodyAbsent || parsed != null
             // END ERROR DOCUMENTATION

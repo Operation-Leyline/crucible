@@ -90,6 +90,7 @@ class ResponseStream<T : Any> internal constructor(
         private val data = StringBuilder()
 
         private suspend fun read(): Int {
+            if (available < 0) return -1
             while (offset == available) {
                 currentCoroutineContext().ensureActive()
                 available = input.readAvailable(buffer, 0, buffer.size)
@@ -136,6 +137,13 @@ class ResponseStream<T : Any> internal constructor(
                     }
                     continue
                 }
+                if (skipLf && crBytes == limit && data.isNotEmpty()) {
+                    // At the exact limit, account for CRLF before exposing the event.
+                    val following = read()
+                    if (following == 10) throw StreamProtocolError("frame exceeds byte limit")
+                    if (following >= 0) offset--
+                    skipLf = false
+                }
                 val type = event
                 event = ""
                 bytes = 0
@@ -145,7 +153,7 @@ class ResponseStream<T : Any> internal constructor(
                 }
                 val json = data.substring(0, data.length - 1)
                 val value = try {
-                    checkJsonStructure(json)
+                    checkStreamJson(json)
                     parse(json) as JsonObject
                 }
                     catch (_: Exception) { throw StreamProtocolError("expected JSON object") }
@@ -173,39 +181,6 @@ class ResponseStream<T : Any> internal constructor(
             if (!first) return text
             first = false
             return text.removePrefix("\ufeff")
-        }
-
-        private fun checkJsonStructure(json: String) {
-            // The normal codec parses syntax. Check depth before parsing and
-            // detect repeated keys before kotlinx.serialization coalesces them.
-            val containers = mutableListOf<MutableSet<String>?>()
-            var start = -1
-            var escaped = false
-            for (index in json.indices) {
-                val char = json[index]
-                if (start >= 0) {
-                    if (escaped) escaped = false
-                    else if (char == '\\') escaped = true
-                    else if (char == '"') {
-                        containers.lastOrNull()?.let { keys ->
-                            var next = index + 1
-                            while (next < json.length && json[next] in " \t\r\n") next++
-                            if (json.getOrNull(next) == ':')
-                                require(keys.add(Json.decodeFromString<String>(json.substring(start, index + 1))))
-                        }
-                        start = -1
-                    }
-                    continue
-                }
-                when (char) {
-                    '"' -> start = index
-                    '{', '[' -> {
-                        require(containers.size < 255)
-                        containers.add(if (char == '{') HashSet() else null)
-                    }
-                    '}', ']' -> containers.removeAt(containers.lastIndex)
-                }
-            }
         }
 
         private fun error(value: JsonObject): ServiceError {
@@ -256,6 +231,39 @@ class ResponseStream<T : Any> internal constructor(
             currentCoroutineContext().ensureActive()
             val encoding = headers["content-encoding"]?.let { it.singleOrNull() ?: return null } ?: "identity"
             return StreamCompression.decode(buffer.copyOf(size), encoding.trim().lowercase(), limit)
+        }
+    }
+}
+
+internal fun checkStreamJson(json: String) {
+    // The normal codec parses syntax. Check depth before parsing and
+    // detect repeated keys before kotlinx.serialization coalesces them.
+    val containers = mutableListOf<MutableSet<String>?>()
+    var start = -1
+    var escaped = false
+    for (index in json.indices) {
+        val char = json[index]
+        if (start >= 0) {
+            if (escaped) escaped = false
+            else if (char == '\\') escaped = true
+            else if (char == '"') {
+                containers.lastOrNull()?.let { keys ->
+                    var next = index + 1
+                    while (next < json.length && json[next] in " \t\r\n") next++
+                    if (json.getOrNull(next) == ':')
+                        require(keys.add(Json.decodeFromString<String>(json.substring(start, index + 1))))
+                }
+                start = -1
+            }
+            continue
+        }
+        when (char) {
+            '"' -> start = index
+            '{', '[' -> {
+                require(containers.size < 255)
+                containers.add(if (char == '{') HashSet() else null)
+            }
+            '}', ']' -> containers.removeAt(containers.lastIndex)
         }
     }
 }

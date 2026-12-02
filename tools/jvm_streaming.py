@@ -20,13 +20,17 @@ ITEM = b'data: {"ready":"first"}\n\n'
 COMPLETE = b"event: crucible.complete\ndata: {}\n\n"
 OPEN_ERROR = b'{"__type":"ValidationError","message":"opening","reason":"broken"}'
 LATE = b'event: crucible.error\ndata: {"type":"HeaderFailure","status":409,"error":{"message":"late","reason":"broken"}}\n\n'
+LATE_MALFORMED = b'event: crucible.error\ndata: {"type":"HeaderFailure","status":409,"error":{"message":"late"}}\n\n'
+BOUNDARY = b'data: {"ready":"' + b"x" * (256 - len(b'data: {"ready":""}\r\n\r')) + b'"}\r\n\r'
 
 
 @contextmanager
-def fixture():
+def fixture(opening_started, language):
     vectors = {case["name"]: case for case in json.loads(VECTORS.read_text())["cases"]}
     observed = Counter()
     held = {"early-close", "blocked-close", "deadline", "opening-cancel"}
+    if language == "java":
+        held.add("opening-interrupted-race")
     released = {name: threading.Event() for name in held}
     failures = []
     gzip_body = gzip.compress(OPEN_ERROR)
@@ -44,7 +48,8 @@ def fixture():
     }
     extras = {
         "multi", "late", "bad-profile", "opening", "opening-unknown",
-        "retry-opening", "duplicate-key", "depth",
+        "retry-opening", "unsafe-opening", "duplicate-key", "depth",
+        "opening-depth", "late-malformed", "crlf-over-limit", "bare-cr-at-limit", "crlf-at-limit",
     } | set(compressed) | held
 
     class Handler(BaseHTTPRequestHandler):
@@ -68,7 +73,7 @@ def fixture():
                 assert self.headers.get("Authorization") == "Bearer token"
                 assert self.headers.get("Accept") == "text/event-stream"
                 assert self.headers.get("Accept-Encoding") == "identity"
-                if case == "multi":
+                if case in {"multi", "unsafe-opening"}:
                     assert self.command == "POST"
                     assert json.loads(self.rfile.read(int(self.headers["Content-Length"]))) == {"topic": "consumer"}
                 else:
@@ -85,6 +90,11 @@ def fixture():
                 elif case in {"opening", "opening-unknown"}:
                     identity = "WorkFailed" if case == "opening" else "FutureError"
                     self.reply(503, OPEN_ERROR, "application/json", identity=identity)
+                elif case == "opening-depth":
+                    body = b'{"detail":' + b"[" * 4096 + b"0" + b"]" * 4096 + b"}"
+                    self.reply(503, body, "application/json", identity="WorkFailed")
+                elif case == "unsafe-opening":
+                    self.reply(503, OPEN_ERROR, "application/json", identity="WorkFailed")
                 elif case == "bad-profile":
                     self.reply(200, COMPLETE, "text/event-stream; crucible-stream=2")
                 elif case == "duplicate-key":
@@ -98,6 +108,14 @@ def fixture():
                         self.reply(200, ITEM + COMPLETE, MEDIA)
                 elif case == "late":
                     self.reply(200, ITEM + LATE, MEDIA)
+                elif case == "late-malformed":
+                    self.reply(200, ITEM + LATE_MALFORMED, MEDIA)
+                elif case == "crlf-over-limit":
+                    self.reply(200, BOUNDARY + b"\n" + COMPLETE, MEDIA)
+                elif case == "bare-cr-at-limit":
+                    self.reply(200, BOUNDARY + COMPLETE, MEDIA)
+                elif case == "crlf-at-limit":
+                    self.reply(200, BOUNDARY.replace(b"xx", b"x", 1) + b"\n" + COMPLETE, MEDIA)
                 elif case == "multi":
                     self.reply(200, ITEM + b'data: {"ready":"second"}\n\n' + COMPLETE, MEDIA)
             except Exception as error:
@@ -120,12 +138,14 @@ def fixture():
             self.close_connection = True
 
         def hold(self, case):
-            if case != "opening-cancel":
+            if case == "opening-cancel":
+                opening_started.touch()
+            else:
                 self.send_response(200)
                 self.send_header("Content-Type", MEDIA)
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
-                if case != "early-close":
+                if case not in {"early-close", "opening-interrupted-race"}:
                     # CR dispatches immediately without waiting for a possible LF.
                     frame = ITEM.replace(b"\n", b"\r")
                     self.wfile.write(f"{len(frame):x}\r\n".encode() + frame + b"\r\n")
@@ -198,5 +218,6 @@ def qualify_streaming(language, output):
         run(maven, "-q", repo, "package", cwd=consumer)
         classpath = os.pathsep.join([str(consumer / "target/classes"), classpath])
         main = "qualification.StreamingTestKt"
-    with fixture() as endpoint:
-        run("java", "-cp", classpath, main, endpoint, str(VECTORS), cwd=consumer)
+    opening_started = consumer / "opening-started"
+    with fixture(opening_started, language) as endpoint:
+        run("java", "-cp", classpath, main, endpoint, str(VECTORS), str(opening_started), cwd=consumer)

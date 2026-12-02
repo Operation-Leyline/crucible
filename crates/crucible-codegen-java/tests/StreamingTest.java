@@ -11,6 +11,7 @@ import example.streams.StreamsException;
 import example.streams.model.HeaderFailure;
 import example.streams.model.Progress;
 import example.streams.model.WorkFailed;
+import java.lang.reflect.InvocationTargetException;
 import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
 import java.nio.file.Files;
@@ -46,7 +47,7 @@ public final class StreamingTest {
     config.endpoint = endpoint;
     config.httpClient = HTTP;
     config.token = () -> "token";
-    config.maxAttempts = List.of("bad-profile", "late", "retry-opening").contains(name) ? 2 : 1;
+    config.maxAttempts = List.of("bad-profile", "late", "retry-opening", "unsafe-opening").contains(name) ? 2 : 1;
     config.maxStreamEventBytes = limit;
     config.timeout = timeout;
     config.middleware.add(request -> request.headers.put("x-case", name));
@@ -95,6 +96,10 @@ public final class StreamingTest {
           && error.errorName().equals("WorkFailed") && error.requestId().equals("fixture")
           && error.docUrl().endsWith("/WorkFailed"), name + " fallback");
     }
+    var deepError = expect(StreamsException.class, client(endpoint, "opening-depth")::watch);
+    check(deepError.getClass() == StreamsException.class && deepError.status() == 503
+        && deepError.requestId().equals("fixture"), "deep opening error retains HTTP metadata");
+    expect(WorkFailed.class, () -> client(endpoint, "unsafe-opening").publish(b -> b.topic("consumer")));
     check(expect(StreamsException.class, client(endpoint, "opening-unknown")::watch)
         .errorName().equals("FutureError"), "opening header is authoritative");
     expect(StreamProtocolError.class, client(endpoint, "bad-profile")::watch);
@@ -106,12 +111,24 @@ public final class StreamingTest {
     try (var stream = client(endpoint, "retry-opening").watch()) {
       check(stream.next().ready().equals("first") && !stream.hasNext(), "opening retry");
     }
+    try (var stream = client(endpoint, "crlf-over-limit", 256, Duration.ofSeconds(6)).watch()) {
+      expect(StreamProtocolError.class, stream::next);
+    }
+    for (String name : List.of("bare-cr-at-limit", "crlf-at-limit")) {
+      try (var stream = client(endpoint, name, 256, Duration.ofSeconds(6)).watch()) {
+        check(!stream.next().ready().isEmpty() && !stream.hasNext(), name);
+      }
+    }
     try (var stream = client(endpoint, "late").watch()) {
       check(stream.next().ready().equals("first"), "item precedes late error");
       var error = expect(HeaderFailure.class, stream::hasNext);
       check(error.status() == 409 && error.reason().value().equals("broken") && error.message().equals("late"),
           "terminal fields use document values");
       check(expect(HeaderFailure.class, stream::hasNext) == error, "stable terminal failure");
+    }
+    try (var stream = client(endpoint, "late-malformed").watch()) {
+      check(stream.next().ready().equals("first"), "item precedes malformed late error");
+      expect(StreamProtocolError.class, stream::hasNext);
     }
     var early = client(endpoint, "early-close").watch();
     early.close();
@@ -138,8 +155,12 @@ public final class StreamingTest {
       check(error.getCause() instanceof HttpTimeoutException, "deadline takes precedence over waiting item");
     }
     var opening = client(endpoint, "opening-cancel").watchAsync();
-    Thread.sleep(200);
+    Path openingStarted = Path.of(args[2]);
+    long signalDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+    while (!Files.exists(openingStarted) && System.nanoTime() < signalDeadline) Thread.sleep(10);
+    check(Files.exists(openingStarted), "fixture received the opening request");
     check(opening.cancel(true), "opening cancels");
+    interruptedOpenClosesStream(endpoint);
 
     var credentials = new CountDownLatch(1);
     var config = new ClientConfig();
@@ -162,5 +183,27 @@ public final class StreamingTest {
       credentials.countDown();
     }
     System.out.println("Java response streaming qualification passed");
+  }
+
+  private static void interruptedOpenClosesStream(String endpoint) throws Exception {
+    try (var stream = client(endpoint, "opening-interrupted-race").watch()) {
+      // Simulate get observing the interruption just before success won the race.
+      var future = new CompletableFuture<ResponseStream<Progress>>() {
+        @Override public ResponseStream<Progress> get() throws InterruptedException {
+          throw new InterruptedException();
+        }
+      };
+      future.complete(stream);
+      var await = Class.forName("example.streams.ClientRuntime").getDeclaredMethod("awaitStream", CompletableFuture.class);
+      await.setAccessible(true);
+      try {
+        await.invoke(null, future);
+        throw new AssertionError("interrupted opening must throw");
+      } catch (InvocationTargetException error) {
+        check(error.getCause() instanceof CancellationException, "interrupted opening cancelled");
+        check(Thread.interrupted(), "interruption flag restored");
+      }
+      expect(CancellationException.class, stream::hasNext);
+    }
   }
 }

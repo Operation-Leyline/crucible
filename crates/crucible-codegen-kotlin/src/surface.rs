@@ -10,8 +10,9 @@ use crucible_ir::ir::{Service, Shape};
 use crate::{Options, client_name, field, identifier, keyword, method_name, pages_method_name, ty};
 
 /// What the generated package shows its callers: the Maven coordinate, the
-/// client class, and per operation its `suspend` method, the page flow,
-/// and the models it takes (a builder DSL block) and returns (properties).
+/// client class, and each operation's `suspend` method and builder DSL.
+/// Callers read buffered model properties and collect page flows or the
+/// `items` flow of an owned response stream.
 pub fn surface(service: &Service, options: &Options) -> surface::Surface {
     let package = &options.package_name;
     let client = client_name(service);

@@ -19,6 +19,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -42,7 +43,7 @@ fun main(args: Array<String>) = runBlocking {
     HttpClient(CIO) { expectSuccess = true }.use { http ->
         fun client(name: String, limit: Int = 1024 * 1024, timeout: Duration = 6.seconds) = StreamsClient(
             ClientConfig(endpoint = args[0], httpClient = http, token = { "token" },
-                maxAttempts = if (name in setOf("bad-profile", "late", "retry-opening")) 2 else 1,
+                maxAttempts = if (name in setOf("bad-profile", "late", "retry-opening", "unsafe-opening")) 2 else 1,
                 maxStreamEventBytes = limit, timeout = timeout, middleware = listOf({ it.headers["x-case"] = name })))
         val cases = Json.parseToJsonElement(File(args[1]).readText()).jsonObject.getValue("cases").jsonArray
         for (vector in cases) {
@@ -72,6 +73,9 @@ fun main(args: Array<String>) = runBlocking {
             check(error::class == StreamsException::class && error.status == 503 && error.errorName == "WorkFailed" &&
                 error.requestId == "fixture" && error.docUrl?.endsWith("/WorkFailed") == true) { name }
         }
+        val deepError = expect<StreamsException> { client("opening-depth").watch() }
+        check(deepError::class == StreamsException::class && deepError.status == 503 && deepError.requestId == "fixture")
+        expect<WorkFailed> { client("unsafe-opening").publish { topic = "consumer" } }
         check(expect<StreamsException> { client("opening-unknown").watch() }.errorName == "FutureError")
         expect<StreamProtocolError> { client("bad-profile").watch() }
         for (name in listOf("duplicate-key", "depth")) client(name).watch().use { stream ->
@@ -80,11 +84,22 @@ fun main(args: Array<String>) = runBlocking {
         client("retry-opening").watch().use { stream ->
             check((stream.items.toList().single() as Progress.Ready).value == "first")
         }
+        client("crlf-over-limit", 256).watch().use { stream ->
+            expect<StreamProtocolError> { stream.items.take(1).toList() }
+        }
+        for (name in listOf("bare-cr-at-limit", "crlf-at-limit")) client(name, 256).watch().use { stream ->
+            check((stream.items.toList().single() as Progress.Ready).value?.isNotEmpty() == true) { name }
+        }
         client("late").watch().use { stream ->
             val items = mutableListOf<Progress>()
             val error = expect<HeaderFailure> { stream.items.toList(items) }
             check(items.size == 1 && (items[0] as Progress.Ready).value == "first")
             check(error.status == 409 && error.reason.value == "broken" && error.messageValue == "late")
+        }
+        client("late-malformed").watch().use { stream ->
+            val items = mutableListOf<Progress>()
+            expect<StreamProtocolError> { stream.items.toList(items) }
+            check((items.single() as Progress.Ready).value == "first")
         }
         val unused = client("early-close").watch()
         unused.close()
@@ -100,7 +115,8 @@ fun main(args: Array<String>) = runBlocking {
             expect<TimeoutCancellationException> { stream.items.toList() }
         }
         val opening = launch { client("opening-cancel").watch().close() }
-        delay(200.milliseconds)
+        val openingStarted = File(args[2])
+        withTimeout(3.seconds) { while (!openingStarted.exists()) delay(10.milliseconds) }
         opening.cancelAndJoin()
     }
     println("Kotlin response streaming qualification passed")

@@ -239,6 +239,13 @@ public final class ResponseStream<T> implements Iterator<T>, AutoCloseable {
       crBytes = frameBytes;
       String text = decodeLine();
       if (text.isEmpty()) {
+        if (skipLf && crBytes == limit && data.length() != 0) {
+          // At the exact limit, account for CRLF before exposing the event.
+          input.mark(1);
+          if (input.read() == '\n') throw protocol("frame exceeds byte limit");
+          input.reset();
+          skipLf = false;
+        }
         String type = event;
         event = "";
         frameBytes = 0;

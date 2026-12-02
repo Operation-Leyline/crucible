@@ -1216,7 +1216,8 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         client.push_str(&od(async_note, in_doc, &future_doc, false));
         client.push_str(&format!("    public java.util.concurrent.CompletableFuture<{output_type}> {async_name}({parameter}) {{\n        return runtime.{runtime_method}({}, {argument}, {output}.class);\n    }}\n",literal(op.name())));
         client.push_str(&od(blocking_note, in_doc, result_doc, true));
-        client.push_str(&format!("    public {output_type} {name}({parameter}) {{\n        return ClientRuntime.await({async_name}({}));\n    }}\n",if input.is_some(){"input"}else{""}));
+        let await_method = if streaming { "awaitStream" } else { "await" };
+        client.push_str(&format!("    public {output_type} {name}({parameter}) {{\n        return ClientRuntime.{await_method}({async_name}({}));\n    }}\n",if input.is_some(){"input"}else{""}));
         if let Some(input) = &input {
             if op.input.as_ref().is_some_and(|id| matches!(service.shape(id), Some(Shape::Structure(s)) if s.members.iter().all(|m| m.optional_on_client()))) {
                 client.push_str(&od("Calls the operation with an empty request, since every input member is optional.", &[], result_doc, true));

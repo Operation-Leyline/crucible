@@ -1126,6 +1126,16 @@ final class ClientRuntime {
     }
   }
 
+  static <T> ResponseStream<T> awaitStream(CompletableFuture<ResponseStream<T>> future) {
+    try {
+      return await(future);
+    } catch (CancellationException cancelled) {
+      // If completion won the cancellation race, this caller never received the stream.
+      future.thenAccept(ResponseStream::close);
+      throw cancelled;
+    }
+  }
+
   <T> Flow.Publisher<T> pagesAsync(String name, Object input, Class<T> output) {
     JsonObject op = schema.getAsJsonObject("operations").getAsJsonObject(name);
     JsonObject snapshot = inputValues(op, input);

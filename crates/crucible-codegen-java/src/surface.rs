@@ -12,8 +12,9 @@ use crate::{
 
 /// What the generated package shows its callers: the Maven coordinate and
 /// Java package, the client class, and per operation its blocking and
-/// asynchronous methods, paginators, and the models it takes (through
-/// `Model.builder()`) and returns (through accessors).
+/// asynchronous methods and paginators. Callers build inputs with
+/// `Model.builder()`, read buffered models through accessors, and consume
+/// streaming output through a closeable iterator.
 ///
 /// A snippet imports the client and `ClientConfig`. Models keep their
 /// `<package>.model.` qualifier, so a model named like a `java.lang` class
