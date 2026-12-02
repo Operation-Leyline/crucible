@@ -18,11 +18,25 @@ pub fn diff(old: &Service, new: &Service, config: &Config) -> Report {
 /// names: a renamed member is checked like any other (presence, default,
 /// type, constraints), so the rename accounts for its name alone.
 pub fn diff_renamed(old: &Service, new: &Service, config: &Config, renames: &Renames) -> Report {
+    diff_migrated(old, new, config, renames, &BTreeMap::new())
+}
+
+/// Like [`diff_renamed`], with validated whole-member retype hooks identified by
+/// their old and new member ids. An enum-to-enum retype's wire break is
+/// reported as a type change on that member for the migration to cover.
+pub fn diff_migrated(
+    old: &Service,
+    new: &Service,
+    config: &Config,
+    renames: &Renames,
+    retypes: &BTreeMap<ShapeId, ShapeId>,
+) -> Report {
     let mut checker = Checker {
         old,
         new,
         full_new: new,
         renames,
+        retypes,
         severity: config.compatibility.severity,
         report: Report::default(),
         seen: BTreeSet::new(),
@@ -45,6 +59,7 @@ pub fn diff_renamed(old: &Service, new: &Service, config: &Config, renames: &Ren
             new: &new_view,
             full_new: new,
             renames,
+            retypes,
             severity: compatibility.sdk_source.severity_in(compatibility.severity),
             report: std::mem::take(&mut checker.report),
             seen: BTreeSet::new(),
