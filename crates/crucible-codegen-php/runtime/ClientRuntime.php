@@ -49,9 +49,9 @@ final class ClientRuntime
         $scope->check();
         $op = $this->operation($name);
         $request = $this->prepare($op, $this->values($op, $input));
-        $request = $request->withHeaders(array_replace($request->headers, [
+        $request = $request->withHeaders($request->headers + [
             'accept' => 'text/event-stream', 'accept-encoding' => 'identity',
-        ]));
+        ]);
         return $this->send($op, $request, $scope, streaming: true);
     }
     public function pages(string $name, WireModel $input, ?CancellationToken $cancellation = null): \Generator
@@ -220,7 +220,7 @@ final class ClientRuntime
                 $scope->check();
                 if ($response->status >= 200 && $response->status < 300) return $this->success($op,$response);
             }
-            $error = $this->failure($op, $response, inferStatus: !$discarded);
+            $error = $this->failure($op, $response, bodyAvailable: !$discarded);
             if ($streaming) $scope->check();
             $retry = $error->metadata->throttling || ($safe && ($error->metadata->retryable || in_array($response->status,[500,502,503,504],true)));
             if (!$retry || $attempt === $attempts) throw $error;
@@ -261,7 +261,7 @@ final class ClientRuntime
         $object = new JsonObject($values);
         return $payload === null ? $this->codec->document($target, $object, false) : $object;
     }
-    private function failure(JsonObject $op, HttpResponse $response, ?JsonObject $late = null, bool $inferStatus = true): ServiceError
+    private function failure(JsonObject $op, HttpResponse $response, ?JsonObject $late = null, bool $bodyAvailable = true): ServiceError
     {
         $body = new JsonObject();
         // BEGIN ERROR DOCUMENTATION
@@ -275,7 +275,7 @@ final class ClientRuntime
         foreach (WireCodec::items($op->get('errors')) as $id) {
             $shape = $this->codec->shape($id);
             $traits = WireCodec::object($shape->get('error'));
-            if ($name !== null ? ($traits->get('wireCode') ?? $shape->get('name')) === $name : $inferStatus && $traits->get('status')->integer() === $response->status) $matches[] = $id;
+            if ($name !== null ? ($traits->get('wireCode') ?? $shape->get('name')) === $name : $bodyAvailable && $traits->get('status')->integer() === $response->status) $matches[] = $id;
         }
         $target = count($matches) === 1 ? $matches[0] : null;
         $shape = $target === null ? null : $this->codec->shape($target);
@@ -289,7 +289,7 @@ final class ClientRuntime
             message:is_string($message) ? $message : 'HTTP ' . $response->status,
             status:$response->status,requestId:$requestId,
             headers:$response->headers,retryable:$traits?->get('retryable') === true,throttling:$traits?->get('throttling') === true);
-        if ($target !== null) {
+        if ($target !== null && $bodyAvailable) {
             try {
                 $payload = $traits->get('payload');
                 // BEGIN ERROR DOCUMENTATION

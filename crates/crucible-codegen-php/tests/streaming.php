@@ -1,9 +1,9 @@
 <?php
 declare(strict_types=1);
 
-use Streams\{HeaderFailure, ProgressReady, ProgressUnknownVariant, ProgressUpdate, PublishInput, StreamsClient, WorkFailed};
+use Streams\{HeaderFailure, ProgressReady, ProgressUnknownVariant, ProgressUpdate, PublishInput, StreamsClient, StreamsException, WorkFailed};
 use Streams\Runtime\{CancellationToken, CancelledException, ClientConfig, HttpRequest, ServiceError, StreamProtocolError, TimeoutException};
-use Streams\Runtime\{CallScope, CurlTransport, HttpResponse, StreamingHttpTransport, StreamingResponseBody};
+use Streams\Runtime\{CallScope, CurlTransport, HttpResponse, HttpTransport, StreamingHttpTransport, StreamingResponseBody};
 
 require getenv('CRUCIBLE_STREAM_PACKAGE') . '/vendor/autoload.php';
 
@@ -56,7 +56,7 @@ foreach ($vectors['cases'] as $case) {
 }
 
 $sdk = client('post');
-$events = $sdk->publish(new PublishInput(topic: 'test'));
+$events = $sdk->publish(new PublishInput(topic: 'test', accept: 'text/event-stream; crucible-stream=1'));
 check($events->metadata->status === 200 && $events->metadata->headers['x-request-id'] === 'fixture', 'Opening metadata lost');
 [$first, $second] = iterator_to_array($events);
 check($first instanceof ProgressReady && $first->value === 'first' && $second instanceof ProgressUpdate && $second->value->text === 'second', 'Missing modeled values');
@@ -70,12 +70,17 @@ foreach (['opening', 'gzip', 'gzip-members', 'gzip-padding', 'deflate', 'raw-def
     check($error->metadata->status === 503 && $error->getMessage() === 'open failed' && $error->reason->value === 'broken', 'Modeled opening error lost');
     $sdk->close();
 }
-foreach (['oversized-error', 'oversized-wire-error', 'gzip-partial-header', 'gzip-truncated-member'] as $name) {
+foreach (['oversized-error', 'oversized-wire-error', 'gzip-partial-header', 'gzip-truncated-member', 'deflate-trailing', 'raw-deflate-trailing'] as $name) {
     $sdk = client($name, maxAttempts: 1, maxStreamEventBytes: 256);
     $error = throws(ServiceError::class, fn() => $sdk->watch());
     check($error->metadata->status === 503 && $error->metadata->name === 'WorkFailed' && $error->getMessage() !== 'open failed', 'Invalid error lost headers or exposed its prefix');
     $sdk->close();
 }
+$sdk = client('oversized-payload', maxAttempts: 1, maxStreamEventBytes: 256);
+$error = throws(StreamsException::class, fn() => $sdk->watch());
+check($error::class === StreamsException::class && $error->metadata->name === 'BlobFailure' && $error->metadata->status === 451,
+    'Discarded response manufactured a modeled payload');
+$sdk->close();
 $sdk = client('unsafe-oversized', maxStreamEventBytes: 256);
 $error = throws(ServiceError::class, fn() => $sdk->publish(new PublishInput(topic: 'test')));
 check($error->metadata->status === 429 && $error->metadata->name === 'UnknownError' && !$error->metadata->throttling, 'Unsafe POST inferred a throttling identity');
@@ -109,12 +114,24 @@ check(count(iterator_to_array($sdk->watch())) === 1 && $transport->opened === 1,
 $sdk->close();
 $transport->close();
 
+$unaryTransport = new class implements HttpTransport {
+    public function send(HttpRequest $request, bool $readBody, CallScope $scope): HttpResponse
+    {
+        throw new LogicException('Unexpected unary request');
+    }
+    public function close(): void {}
+};
+$sdk = client('unsupported-transport', transport: $unaryTransport);
+$error = throws(InvalidArgumentException::class, fn() => $sdk->watch());
+check(str_contains($error->getMessage(), 'StreamingHttpTransport'), 'Missing streaming capability diagnostic');
+$sdk->close();
+
 $sdk = client('late');
 $error = throws(HeaderFailure::class, fn() => iterator_to_array($sdk->watch()));
 check($error->reason->value === 'broken' && $error->metadata->status === 409, 'Late field decoded as a header');
 $sdk->close();
 
-foreach (['bad-profile', 'encoded-success', 'duplicate-json', 'interrupted', 'interrupted-after-terminal', 'duplicate-set'] as $name) {
+foreach (['bad-profile', 'encoded-success', 'duplicate-json', 'interrupted', 'interrupted-after-terminal', 'duplicate-set', 'late-invalid-field'] as $name) {
     $sdk = client($name);
     throws(StreamProtocolError::class, fn() => iterator_to_array($sdk->watch()));
     $sdk->close();
@@ -126,6 +143,17 @@ try {
     $item = $events->getIterator()->current();
     check($item instanceof ProgressUpdate && count($item->value->labels) === 20000, 'Large set did not decode in budget');
 } finally { $events->close(); }
+$sdk->close();
+$sdk = client('large-document', timeout: 5);
+$events = $sdk->watch();
+try {
+    $item = $events->getIterator()->current();
+    check($item instanceof ProgressUpdate && strlen($item->value->documents[0]->toJson()) === 800_001,
+        'Large document did not decode');
+} finally { $events->close(); }
+$sdk->close();
+$sdk = client('quoted-profile');
+check(count(iterator_to_array($sdk->watch())) === 1, 'Valid quoted parameter was rejected');
 $sdk->close();
 $sdk = client('crlf-over-limit', maxStreamEventBytes: 256);
 $events = $sdk->watch();
@@ -145,6 +173,14 @@ $sdk->close();
 
 $sdk = client('close-before');
 $sdk->watch()->close();
+$sdk->close();
+$sdk = client('block-exit-before');
+$events = $sdk->watch();
+$error = throws(LogicException::class, static function () use ($events): void {
+    try { throw new LogicException('sentinel'); }
+    finally { $events->close(); }
+});
+check($error->getMessage() === 'sentinel', 'Unexpected error when leaving before iteration');
 $sdk->close();
 $sdk = client('close-mid');
 $events = $sdk->watch();
@@ -170,6 +206,18 @@ $token = new CancellationToken(static function () use (&$started): bool {
 $sdk = client('cancel-mid');
 throws(CancelledException::class, function () use ($sdk, $token, &$started): void {
     foreach ($sdk->watch($token) as $item) $started ??= hrtime(true);
+});
+$sdk->close();
+
+$token = new CancellationToken();
+$sdk = client('cancel-buffered');
+throws(CancelledException::class, function () use ($sdk, $token): void {
+    foreach ($sdk->watch($token) as $item) $token->cancel();
+});
+$sdk->close();
+$sdk = client('deadline-buffered', timeout: 0.5);
+throws(TimeoutException::class, function () use ($sdk): void {
+    foreach ($sdk->watch() as $item) usleep(600000);
 });
 $sdk->close();
 

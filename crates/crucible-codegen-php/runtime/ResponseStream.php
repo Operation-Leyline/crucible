@@ -57,6 +57,7 @@ final class ResponseStream implements \IteratorAggregate
                         }
                         $this->scope->check();
                         yield $item;
+                        if (!$this->closed) $this->scope->check();
                         break;
                     case 'crucible.complete':
                         if (!$value instanceof JsonObject || $value->members !== []) throw new StreamProtocolError('Invalid completion');
@@ -88,26 +89,21 @@ final class ResponseStream implements \IteratorAggregate
         $encoding = strtolower(trim($metadata->headers['content-encoding'] ?? 'identity'));
         $decoded = match ($encoding) {
             '', 'identity' => $encoded,
-            'gzip', 'x-gzip' => self::inflateGzip($encoded, $limit),
-            'deflate' => self::inflateDeflate($encoded, $limit),
+            'gzip', 'x-gzip' => self::inflate($encoded, $limit, ZLIB_ENCODING_GZIP),
+            'deflate' => self::inflate($encoded, $limit, ZLIB_ENCODING_DEFLATE) ??
+                self::inflate($encoded, $limit, ZLIB_ENCODING_RAW),
             default => null,
         };
         return is_string($decoded) ? new HttpResponse($metadata->status, $metadata->headers, $decoded) : null;
     }
 
-    private static function inflateDeflate(string $bytes, int $limit): string|false
-    {
-        $output = @gzuncompress($bytes, $limit);
-        return $output === false ? @gzinflate($bytes, $limit) : $output;
-    }
-
-    private static function inflateGzip(string $bytes, int $limit): ?string
+    private static function inflate(string $bytes, int $limit, int $encoding): ?string
     {
         $output = '';
         $offset = 0;
         $length = strlen($bytes);
         while (true) {
-            $inflater = inflate_init(ZLIB_ENCODING_GZIP);
+            $inflater = inflate_init($encoding);
             do {
                 if ($offset === $length) return null;
                 // DEFLATE can produce 258 bytes per two bits. Reserve one
@@ -124,6 +120,7 @@ final class ResponseStream implements \IteratorAggregate
                 $offset += $consumed;
             } while (inflate_get_status($inflater) !== ZLIB_STREAM_END);
             if ($offset === $length) return $output;
+            if ($encoding !== ZLIB_ENCODING_GZIP) return null;
             if (substr($bytes, $offset, 2) !== "\x1F\x8B") {
                 return strspn($bytes, "\0", $offset) === $length - $offset ? $output : null;
             }
@@ -132,16 +129,23 @@ final class ResponseStream implements \IteratorAggregate
 
     private static function validateProfile(array $headers): void
     {
-        $parameters = explode(';', $headers['content-type'] ?? '');
-        $media = strtolower(trim(array_shift($parameters)));
+        $contentType = $headers['content-type'] ?? '';
+        $length = strlen($contentType);
+        $offset = strpos($contentType, ';');
+        if ($offset === false) $offset = $length;
+        $media = strtolower(trim(substr($contentType, 0, $offset)));
+        $parameter = <<<'PARAMETER'
+        /\G;\s*([!#$%&'*+.^_`|~\w-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([!#$%&'*+.^_`|~\w-]+))\s*/
+        PARAMETER;
         $params = [];
-        foreach ($parameters as $parameter) {
-            if (!preg_match('/^\s*([\w-]+)\s*=\s*(?:"([^"]*)"|([^\s"]+))\s*$/D', $parameter, $match, PREG_UNMATCHED_AS_NULL)) {
+        while ($offset < $length) {
+            if (!preg_match($parameter, $contentType, $match, PREG_UNMATCHED_AS_NULL, $offset)) {
                 throw new StreamProtocolError('Invalid stream media type');
             }
             $key = strtolower($match[1]);
             if (isset($params[$key])) throw new StreamProtocolError('Duplicate stream media parameter');
-            $params[$key] = $match[2] ?? $match[3];
+            $params[$key] = $match[2] === null ? $match[3] : preg_replace('/\\\\(.)/', '$1', $match[2]);
+            $offset += strlen($match[0]);
         }
         if ($media !== 'text/event-stream' || ($params['crucible-stream'] ?? '') !== '1' ||
             strtolower($params['charset'] ?? 'utf-8') !== 'utf-8' ||

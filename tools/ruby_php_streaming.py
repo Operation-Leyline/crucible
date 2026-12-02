@@ -17,9 +17,10 @@ PROFILE = b"text/event-stream; charset=utf-8; crucible-stream=1"
 ITEM = b'data: {"ready":"first"}\n\n'
 COMPLETE = b'event: crucible.complete\ndata: {}\n\n'
 VECTORS = ROOT / "tests/conformance/response-stream.json"
-HELD = {"close-before", "cancel-before", "close-mid", "cancel-mid", "deadline"}
+HELD = {"close-before", "block-exit-before", "cancel-before", "close-mid", "cancel-mid", "deadline"}
 GZIP_ERRORS = {"gzip", "gzip-members", "gzip-padding", "gzip-partial-header", "gzip-truncated-member", "oversized-error"}
-OPENING_ERRORS = GZIP_ERRORS | {"opening", "deflate", "raw-deflate", "oversized-wire-error"}
+DEFLATE_ERRORS = {"deflate", "raw-deflate", "deflate-trailing", "raw-deflate-trailing"}
+OPENING_ERRORS = GZIP_ERRORS | DEFLATE_ERRORS | {"opening", "oversized-wire-error", "oversized-payload"}
 RETRIED = {"retry", "retry-truncated-opening", "retry-throttle-header"}
 POSTS = {"post", "unsafe-oversized", "retry-throttle-header"}
 
@@ -53,7 +54,8 @@ def server():
                 key, value = line.split(b":", 1)
                 headers[key.lower()] = value.strip()
             body = self.rfile.read(int(headers.get(b"content-length", b"0")))
-            if route != b"events" or headers.get(b"authorization") != b"Bearer test-token" or headers.get(b"x-fixture") != b"yes" or headers.get(b"accept") != b"text/event-stream":
+            accept = b"text/event-stream; crucible-stream=1" if name == "post" else b"text/event-stream"
+            if route != b"events" or headers.get(b"authorization") != b"Bearer test-token" or headers.get(b"x-fixture") != b"yes" or headers.get(b"accept") != accept:
                 raise AssertionError((route, headers))
             if name in POSTS and (method != b"POST" or json.loads(body) != {"topic": "test"}):
                 raise AssertionError((method, body))
@@ -89,15 +91,20 @@ def server():
                         wire += gzip.compress(b" ")[:-4]
                     if name == "oversized-error" and not len(wire) < 256 < len(gzip.decompress(wire)):
                         raise AssertionError("oversized error must exceed the limit only after inflation")
-                elif name in {"deflate", "raw-deflate"}:
+                elif name in DEFLATE_ERRORS:
                     extra += b"Content-Encoding: deflate\r\n"
-                    if name == "raw-deflate":
+                    if name.startswith("raw-"):
                         compressor = zlib.compressobj(wbits=-15)
                         wire = compressor.compress(wire) + compressor.flush()
                     else:
                         wire = zlib.compress(wire)
+                    if name.endswith("-trailing"):
+                        wire += b"garbage"
                 elif name == "oversized-wire-error":
                     wire = wire.ljust(257)
+                elif name == "oversized-payload":
+                    status, content_type = 451, b"application/octet-stream"
+                    extra, wire = b"X-Crucible-Error: BlobFailure\r\n", b"b" * 257
             elif name == "unsafe-oversized" or (name == "retry-throttle-header" and attempt == 1):
                 status, content_type = 429, b"application/json"
                 wire = b'{"__type":"UnrelatedError","message":"open failed"}'.ljust(257)
@@ -110,8 +117,12 @@ def server():
             elif name == "late":
                 wire = ITEM + b'event: crucible.error\ndata: {"type":"HeaderFailure","status":409,"error":{"message":"late","reason":"broken"}}\n\n'
                 extra = b"X-Reason: wrong\r\n"
+            elif name == "late-invalid-field":
+                wire = b'event: crucible.error\ndata: {"type":"HeaderFailure","status":409,"error":{"message":"late","reason":false}}\n\n'
             elif name == "bad-profile":
                 content_type = b"text/event-stream"
+            elif name == "quoted-profile":
+                content_type += b'; note="a;\\"b"'
             elif name == "duplicate-json":
                 wire = b'data: {"ready":"one","ready":"two"}\n\n' + COMPLETE
             elif name == "encoded-success":
@@ -132,6 +143,11 @@ def server():
             elif name in {"large-set", "duplicate-set"}:
                 labels = [str(i) for i in range(20000)] if name == "large-set" else ["repeated", "repeated"]
                 wire = b"data: " + json.dumps({"update": {"text": "set", "labels": labels}}).encode() + b"\n\n" + COMPLETE
+            elif name == "large-document":
+                document = b"[" + b"0," * 399_999 + b"0]"
+                wire = b'data: {"update":{"text":"document","documents":[' + document + b"]}}\n\n" + COMPLETE
+            elif name in {"cancel-buffered", "deadline-buffered"}:
+                wire = ITEM + b'data: "\xff"\n\n'
             elif name in HELD:
                 # The server never sends the terminal. Its observed FIN proves
                 # the client released the response before the fallback timeout.
@@ -173,9 +189,9 @@ def server():
     if faults:
         raise ExceptionGroup("stream fixture failures", faults)
     once = set(cases) | HELD | OPENING_ERRORS | {
-        "post", "late", "duplicate-json", "interrupted", "interrupted-after-terminal", "bad-profile",
+        "post", "late", "late-invalid-field", "duplicate-json", "interrupted", "interrupted-after-terminal", "bad-profile", "quoted-profile",
         "encoded-success", "custom", "unsafe-oversized", "crlf-over-limit", "cr-at-limit",
-        "terminal-cr-at-limit", "large-set", "duplicate-set",
+        "terminal-cr-at-limit", "large-set", "duplicate-set", "large-document", "cancel-buffered", "deadline-buffered",
     }
     expected = Counter({**dict.fromkeys(once, 1), **dict.fromkeys(RETRIED, 2)})
     if counts != expected:
@@ -190,19 +206,30 @@ def qualification_model(output):
     path = model / "model.cru"
     source = path.read_text(encoding="utf-8")
     for old, new in [
-        ("errors [ValidationError,", "errors [Throttled, ValidationError,"),
-        ("    text: string { length 1..64 }", "    text: string { length 1..64 }\n    labels?: Labels"),
+        ("errors [ValidationError,", "errors [Throttled, BlobFailure, ValidationError,"),
+        ("    text: string { length 1..64 }", "    text: string { length 1..64 }\n    labels?: Labels\n    documents?: Documents"),
+        ("    input { topic: string { length 1..64 } }", """    input {
+        topic: string { length 1..64 }
+        @header("Accept")
+        accept?: string
+    }"""),
     ]:
         if source.count(old) != 1:
             raise AssertionError(f"expected exactly one {old!r} in the shared stream model")
         source = source.replace(old, new)
     path.write_text(source + """
 list Labels: string { unique }
+list Documents: document { unique }
 
 error Throttled {
     status 429
     retryable throttling
     message: string
+}
+error BlobFailure {
+    status 451
+    @payload
+    value: blob
 }
 """, encoding="utf-8")
     return model
@@ -219,7 +246,7 @@ def qualify(language, output):
     else:
         options = ("--package-name", "example/streams", "--namespace", "Streams")
         runtime = os.environ.get("PHP", "php")
-        arguments = ()
+        arguments = ("-d", "memory_limit=128M")
         test = ROOT / "crates/crucible-codegen-php/tests/streaming.php"
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", language,
         str(model), "--out", str(package), *options)

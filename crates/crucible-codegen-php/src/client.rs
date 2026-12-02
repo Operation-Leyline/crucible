@@ -26,8 +26,8 @@ fn client_docs(service: &Service, namespace: &str, client_name: &str) -> String 
     ));
     if crate::has_streams(service) {
         text = text.replace(
-            "Every operation blocks until it completes",
-            "Unary calls block until completion. Streaming calls return after opening",
+            "Every operation blocks until it completes and reports failure",
+            "Unary calls block until completion. Streaming calls return after opening. A call reports failure",
         );
     }
     docs::block_comment("", &text, &[])

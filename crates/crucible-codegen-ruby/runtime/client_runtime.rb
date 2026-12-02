@@ -34,7 +34,7 @@ module CrucibleGenerated
         op = operation(name)
         values = op['input'] ? @codec.encode(input, @codec.context(op['input'])) : {}
         request = prepare(op, values)
-        request = request.with(headers: request.headers.merge('accept' => 'text/event-stream', 'accept-encoding' => 'identity'))
+        request = request.with(headers: {'accept' => 'text/event-stream', 'accept-encoding' => 'identity'}.merge(request.headers))
         stream = send_request(op, request, scope, streaming: true)
         return stream unless block_given?
         begin
@@ -215,7 +215,7 @@ module CrucibleGenerated
             scope.check
             return success(op, response) if (200...300).cover?(response.status)
           end
-          error = failure(op, response, infer_status: !discarded)
+          error = failure(op, response, body_available: !discarded)
           scope.check if streaming
           eligible = error.metadata.throttling || (safe && (error.metadata.retryable || [500,502,503,504].include?(response.status)))
           raise error unless eligible && attempt < attempts
@@ -261,7 +261,7 @@ module CrucibleGenerated
         end
         bindings['payload'] ? body : @codec.document(target, body, encode: false)
       end
-      def failure(op, response, late: nil, infer_status: true)
+      def failure(op, response, late: nil, body_available: true)
         # BEGIN ERROR DOCUMENTATION
         valid_error_object = response.body.each_byte.all? { |byte| byte == 32 || byte == 9 || byte == 13 || byte == 10 }
         # END ERROR DOCUMENTATION
@@ -279,7 +279,7 @@ module CrucibleGenerated
         message = text.(body['message'])
         matches = op.fetch('errors').select do |target|
           shape = @codec.shape(target)
-          name ? (shape.fetch('error')['wireCode'] || shape.fetch('name')) == name : infer_status && shape.fetch('error').fetch('status') == response.status
+          name ? (shape.fetch('error')['wireCode'] || shape.fetch('name')) == name : body_available && shape.fetch('error').fetch('status') == response.status
         end
         target = matches.size == 1 ? matches.first : nil
         shape = target && @codec.shape(target)
@@ -291,7 +291,7 @@ module CrucibleGenerated
           message: message || 'HTTP ' + response.status.to_s,
           status: response.status, request_id: request_id,
           headers: response.headers, retryable: traits&.fetch('retryable', false) == true, throttling: traits&.fetch('throttling', false) == true)
-        if target
+        if target && body_available
           begin
             payload = traits['payload']
             # BEGIN ERROR DOCUMENTATION

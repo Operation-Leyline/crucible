@@ -31,8 +31,8 @@ fn client_docs(service: &Service, client_name: &str) -> String {
     ));
     if has_streams(service) {
         text = text.replace(
-            "Every operation blocks until it completes",
-            "Unary calls block until completion. Streaming calls return after opening",
+            "Every operation blocks until it completes and reports failure",
+            "Unary calls block until completion. Streaming calls return after opening. A call reports failure",
         );
     }
     docs::line_comment(

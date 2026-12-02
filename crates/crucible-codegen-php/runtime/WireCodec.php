@@ -38,27 +38,47 @@ final readonly class WireCodec
         }
         return $left === $right;
     }
-    private function canonical(mixed $value): array
+    private function fingerprint(\HashContext $hash, mixed $value): void
     {
-        if ($value instanceof JsonNumber) return ['number', $value->canonical()];
         if ($value instanceof JsonObject) {
             $members = $value->members;
             ksort($members, SORT_STRING);
-            return ['object', array_map($this->canonical(...), $members)];
+            hash_update($hash, 'o' . count($members) . ':');
+            foreach ($members as $key => $member) {
+                hash_update($hash, serialize($key));
+                $this->fingerprint($hash, $member);
+            }
+        } elseif (is_array($value)) {
+            hash_update($hash, 'a' . count($value) . ':');
+            foreach ($value as $item) $this->fingerprint($hash, $item);
+        } elseif ($value instanceof JsonNumber) {
+            hash_update($hash, 'n' . serialize($value->canonical()));
+        } elseif (is_float($value)) {
+            hash_update($hash, 'f' . pack('d', $value === 0.0 ? 0.0 : $value));
+        } else {
+            hash_update($hash, 's' . serialize($value));
         }
-        if (is_array($value)) return ['array', array_map($this->canonical(...), $value)];
-        if (is_float($value)) return ['float', pack('d', $value === 0.0 ? 0.0 : $value)];
-        return ['scalar', $value];
     }
     private function collection(array $values, JsonObject $shape): array
     {
         if ($shape->get('sparse') !== true && in_array(null, $values, true)) throw new \UnexpectedValueException('Null in dense list');
         if ($shape->get('set') === true) {
             $seen = [];
-            foreach ($values as $value) {
-                $key = serialize($this->canonical($value));
-                if (isset($seen[$key])) throw new \UnexpectedValueException('Duplicate set member');
-                $seen[$key] = true;
+            foreach ($values as $index => $value) {
+                $hash = hash_init('sha256');
+                $this->fingerprint($hash, $value);
+                $key = hash_final($hash, true);
+                if (!isset($seen[$key])) {
+                    $seen[$key] = $index;
+                    continue;
+                }
+                // Compare the wire values to keep uniqueness exact even if hashes collide.
+                $matches = (array)$seen[$key];
+                foreach ($matches as $previous) {
+                    if ($this->equivalent($value, $values[$previous])) throw new \UnexpectedValueException('Duplicate set member');
+                }
+                $matches[] = $index;
+                $seen[$key] = $matches;
             }
         }
         return $values;

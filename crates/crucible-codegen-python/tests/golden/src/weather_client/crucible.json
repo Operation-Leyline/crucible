@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "generator": "crucible",
   "generatorVersion": "0.10.1",
-  "generatorChanges": 38,
+  "generatorChanges": 39,
   "language": "python",
   "package": "weather-client",
   "packageVersion": "0.0.0.dev0",

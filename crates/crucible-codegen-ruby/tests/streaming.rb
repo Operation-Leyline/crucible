@@ -38,7 +38,7 @@ vectors.each do |vector|
 end
 
 sdk = client('post')
-sdk.publish(Streams::PublishInput.new(topic: 'test')) do |events|
+sdk.publish(Streams::PublishInput.new(topic: 'test', accept: 'text/event-stream; crucible-stream=1')) do |events|
   raise 'Opening metadata lost' unless events.metadata.status == 200 && events.metadata.headers['x-request-id'] == 'fixture'
   first, second = events.to_a
   raise 'Missing modeled values' unless first.is_a?(Streams::Progress::ReadyVariant) && first.value == 'first' &&
@@ -54,13 +54,18 @@ sdk.close
   raise 'Modeled opening error lost' unless error.metadata.status == 503 && error.message == 'open failed' && error.reason.value == 'broken'
   sdk.close
 end
-%w[oversized-error oversized-wire-error gzip-partial-header gzip-truncated-member].each do |name|
+%w[oversized-error oversized-wire-error gzip-partial-header gzip-truncated-member deflate-trailing raw-deflate-trailing].each do |name|
   sdk = client(name, max_attempts: 1, max_stream_event_bytes: 256)
   error = raises(Streams::StreamsException) { sdk.watch }
   raise 'Invalid error lost headers or exposed its prefix' unless error.metadata.status == 503 &&
     error.metadata.name == 'WorkFailed' && error.message != 'open failed'
   sdk.close
 end
+sdk = client('oversized-payload', max_attempts: 1, max_stream_event_bytes: 256)
+error = raises(Streams::StreamsException) { sdk.watch }
+raise 'Discarded response manufactured a modeled payload' unless error.instance_of?(Streams::StreamsException) &&
+  error.metadata.name == 'BlobFailure' && error.metadata.status == 451
+sdk.close
 sdk = client('unsafe-oversized', max_stream_event_bytes: 256)
 error = raises(Streams::StreamsException) { sdk.publish(Streams::PublishInput.new(topic: 'test')) }
 raise 'Unsafe POST inferred a throttling identity' unless error.metadata.status == 429 &&
@@ -99,12 +104,20 @@ raise 'Custom transport bypassed' unless sdk.watch { |events| events.to_a }.size
 sdk.close
 transport.close
 
+unary_transport = Object.new
+def unary_transport.send_request(*, **) = raise('Unexpected unary request')
+def unary_transport.close; end
+sdk = client('unsupported-transport', transport: unary_transport)
+error = raises(ArgumentError) { sdk.watch }
+raise 'Missing streaming capability diagnostic' unless error.message.include?('open_stream(request, scope:)')
+sdk.close
+
 sdk = client('late')
 error = raises(Streams::HeaderFailure) { sdk.watch { |events| events.to_a } }
 raise 'Late field decoded as a header' unless error.reason.value == 'broken' && error.metadata.status == 409
 sdk.close
 
-%w[bad-profile encoded-success duplicate-json interrupted interrupted-after-terminal duplicate-set].each do |name|
+%w[bad-profile encoded-success duplicate-json interrupted interrupted-after-terminal duplicate-set late-invalid-field].each do |name|
   sdk = client(name)
   raises(Runtime::StreamProtocolError) { sdk.watch { |events| events.to_a } }
   sdk.close
@@ -112,6 +125,12 @@ end
 
 sdk = client('large-set', timeout: 3)
 raise 'Large set did not decode in budget' unless sdk.watch(&:first).value.labels.size == 20000
+sdk.close
+sdk = client('large-document', timeout: 5)
+raise 'Large document did not decode' unless sdk.watch(&:first).value.documents.first.value.size == 400_000
+sdk.close
+sdk = client('quoted-profile')
+raise 'Valid quoted parameter was rejected' unless sdk.watch(&:to_a).size == 1
 sdk.close
 sdk = client('crlf-over-limit', max_stream_event_bytes: 256)
 raises(Runtime::StreamProtocolError) { sdk.watch(&:first) }
@@ -142,6 +161,10 @@ raises(Runtime::NetworkError) { body.send(:receive) }
 sdk = client('close-before')
 sdk.watch.close
 sdk.close
+sentinel = Class.new(StandardError)
+sdk = client('block-exit-before')
+raises(sentinel) { sdk.watch { raise sentinel } }
+sdk.close
 sdk = client('close-mid')
 sdk.watch do |events|
   events.each do |item|
@@ -167,6 +190,14 @@ raises(Runtime::CancelledError) do
   end
 end
 timer.join
+sdk.close
+
+token = Runtime::CancellationToken.new
+sdk = client('cancel-buffered')
+raises(Runtime::CancelledError) { sdk.watch(cancellation: token) { |events| events.each { token.cancel } } }
+sdk.close
+sdk = client('deadline-buffered', timeout: 0.5)
+raises(Runtime::DeadlineError) { sdk.watch { |events| events.each { sleep(0.6) } } }
 sdk.close
 
 sdk = client('deadline', timeout: 0.5)

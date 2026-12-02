@@ -45,6 +45,7 @@ module CrucibleGenerated
               item = modeled { @item.call(raw) }
               @scope.check
               yield item
+              @scope.check unless @closed
             when 'crucible.complete'
               raise StreamProtocolError, 'Invalid completion' unless raw.is_a?(::Hash) && raw.empty?
               @terminal = true
@@ -64,14 +65,18 @@ module CrucibleGenerated
       end
 
       def self.validate_profile(headers)
-        media, *parameters = headers.fetch('content-type', '').split(';')
+        content_type = headers.fetch('content-type', '').b
+        media = content_type[/\A[^;]*/]
+        offset = media.length
+        parameter = /\G;\s*([!#$%&'*+.^_`|~\w-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([!#$%&'*+.^_`|~\w-]+))\s*/
         params = {}
-        parameters.each do |parameter|
-          match = /\A\s*([\w-]+)\s*=\s*(?:"([^"]*)"|([^\s"]+))\s*\z/.match(parameter)
+        while offset < content_type.length
+          match = parameter.match(content_type, offset)
           raise StreamProtocolError, 'Invalid stream media type' unless match && !params.key?(match[1].downcase)
-          params[match[1].downcase] = match[2] || match[3]
+          params[match[1].downcase] = match[2]&.gsub(/\\(.)/, '\1') || match[3]
+          offset = match.end(0)
         end
-        unless media&.strip&.casecmp?('text/event-stream') && params['crucible-stream'] == '1' &&
+        unless media.strip.casecmp?('text/event-stream') && params['crucible-stream'] == '1' &&
             params.fetch('charset', 'utf-8').casecmp?('utf-8') &&
             headers.fetch('content-encoding', 'identity').strip.casecmp?('identity')
           raise StreamProtocolError, 'Unsupported stream media type or encoding'
