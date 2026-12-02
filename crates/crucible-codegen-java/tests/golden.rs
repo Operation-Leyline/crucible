@@ -206,7 +206,7 @@ fn response_stream_surface_matches_golden() {
     let watch = &surface.operations["example.streams#Watch"];
     assert_eq!(
         watch.output.as_ref().unwrap().type_name,
-        "ResponseStream<Progress>"
+        "ResponseStream<example.streams.model.Progress>"
     );
     assert!(watch.snippet.contains("try (var events = client.watch())"));
     let readme = files.iter().find(|file| file.path == "README.md").unwrap();
