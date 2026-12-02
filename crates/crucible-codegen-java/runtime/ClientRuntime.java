@@ -877,11 +877,15 @@ final class ClientRuntime {
       if (parsed != null && parsed.isJsonObject()) values = parsed.getAsJsonObject();
     } catch (RuntimeException ignored) {
     }
-    JsonElement named = values.get("__type");
-    if (named==null) named=response.headers().firstValue("x-crucible-error").map(JsonPrimitive::new).orElse(null);
-    boolean explicit =
-        named != null && named.isJsonPrimitive() && named.getAsJsonPrimitive().isString();
-    String name = explicit ? named.getAsString() : null, target = null;
+    String name = response.headers().firstValue("x-crucible-error").orElse(null);
+    if (name == null) {
+      JsonElement named = values.get("__type");
+      if (named != null && named.isJsonPrimitive() && named.getAsJsonPrimitive().isString()) {
+        name = named.getAsString();
+      }
+    }
+    boolean explicit = name != null;
+    String target = null;
     List<String> matches = new ArrayList<>();
     for (JsonElement error : op.getAsJsonArray("errors")) {
       String id = error.getAsString();

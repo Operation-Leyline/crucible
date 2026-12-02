@@ -286,7 +286,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             parsed?.toMutableMap() ?: mutableMapOf()
         } catch (_: Exception) { mutableMapOf() }
         fun text(name: String): String? = (body[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        var name = text("__type") ?: response.header("x-crucible-error")
+        var name = response.header("x-crucible-error") ?: text("__type")
         val declared = op.array("errors").map { it.jsonPrimitive.content }
         val target = if (name != null) declared.firstOrNull { (codec.shape(it).obj("error").text("wireCode") ?: codec.shape(it).text("name")) == name } else
             declared.filter { codec.shape(it).obj("error").text("status")?.toInt() == response.status }.singleOrNull()
