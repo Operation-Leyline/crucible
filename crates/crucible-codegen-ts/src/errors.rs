@@ -5,7 +5,7 @@ use crucible_ir::Diagnostics;
 use crucible_ir::ShapeId;
 use crucible_ir::ir::{Fault, Service, Shape, Structure};
 
-use crate::names::{Links, doc, documented_linked, property, ts_type};
+use crate::names::{Links, doc, documented_linked, property};
 
 /// Properties an error inherits, which a member must not shadow.
 const INHERITED: &[&str] = &[
@@ -72,7 +72,7 @@ pub(crate) fn emit(service: &Service, links: &Links<'_>, diagnostics: &mut Diagn
             out.push_str(&format!(
                 "  declare readonly {}{marker}: {};\n",
                 property(&member.name),
-                ts_type(service, &member.target, "m.")
+                links.types.ts_type(&member.target, "m.")
             ));
         }
         let fault = match error.fault {

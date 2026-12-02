@@ -214,3 +214,9 @@ id = 33
 languages = ["python"]
 kind = "patch"
 summary = "Python response streams preserve caller task cancellation during opening timeouts and cleanup."
+
+[[change]]
+id = 34
+languages = ["ts"]
+kind = "patch"
+summary = "TypeScript SDKs emit fields interfaces for error shapes embedded in other models, including collection and recursive references."

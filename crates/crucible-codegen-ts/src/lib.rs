@@ -279,8 +279,10 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         .into_iter()
         .map(|(id, (method, _))| (id, method))
         .collect();
+    let types = names::ModelTypes::new(service, &client);
     let links = names::Links {
         service,
+        types: &types,
         client: &client,
         methods: &methods,
         models: "",
@@ -302,7 +304,7 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         file("src/runtime.ts", runtime(service)),
         file("src/models.ts", models::emit(service, &links)),
         file("src/errors.ts", errors),
-        file("src/schemas.ts", schemas::emit(service)),
+        file("src/schemas.ts", schemas::emit(service, &types)),
         file("src/client.ts", client::emit(service, options, &links)),
         file(
             "src/index.ts",
