@@ -37,23 +37,23 @@ fn clear_methods_keep_existing_model_member_names() {
         for file in &mut package.files {
             file.text = file.text.replace(
                 "other?: string",
-                "clearDescription?: string\n        clearable titlePresence?: string\n        clearTitle?: string",
+                "clearDescription?: string\n        clearDescription2?: string\n        clearable titlePresence?: string\n        clearTitle?: string",
             );
         }
     });
     for (language, client) in clients::clients() {
         let expected: &[&str] = match language {
             "dart" => &[
-                "clearDescription2()",
+                "clearDescription3()",
                 "get clearTitlePresence =>",
                 "clearTitlePresence2()",
             ],
             "swift" => &[
-                "clearDescription2()",
+                "clearDescription3()",
                 "var `clearTitlePresence`:",
                 "clearTitlePresence2()",
             ],
-            "cpp" => &["clear_description2()"],
+            "cpp" => &["clear_description3()"],
             _ => continue,
         };
         let files = client.emit(&service).unwrap();
@@ -103,6 +103,28 @@ fn clear_methods_keep_custom_input_type_names() {
             "{language}: expected {method} in {declaration}"
         );
     }
+}
+
+#[cfg(feature = "all-clients")]
+#[test]
+fn dart_clear_methods_keep_referenced_type_names() {
+    let service = common::load_with("clearable", |package| {
+        for file in &mut package.files {
+            file.text = file
+                .text
+                .replace("other?: string", "sibling?: clearDescription");
+            file.text
+                .push_str("\nstructure clearDescription { text: string }\n");
+        }
+    });
+    let (_, dart) = clients::clients()
+        .into_iter()
+        .find(|(language, _)| *language == "dart")
+        .unwrap();
+    assert!(dart.emit(&service).unwrap().iter().any(|file| {
+        file.contents.contains("clearDescription? get sibling")
+            && file.contents.contains("UpdateInput clearDescription2()")
+    }));
 }
 
 #[test]

@@ -149,6 +149,7 @@ pub fn emit(service: &Service) -> String {
                 out.push_str(&super::error_docs::accessor(service, id));
                 let mut params = Vec::new();
                 let mut initializers = Vec::new();
+                let mut used = BTreeSet::from([name.to_owned()]);
                 for member in &structure.members {
                     let field = field(&member.name);
                     let value = ty(service, &member.target);
@@ -159,23 +160,18 @@ pub fn emit(service: &Service) -> String {
                         params.push(format!("wire.Field<{value}>? {field}Presence"));
                         initializers.push(format!("_{field} = {field}"));
                         initializers.push(format!("_{field}Presence = {field}Presence"));
+                        used.insert(format!("{field}Presence"));
                     } else {
                         out.push_str(&format!("{member_docs}  final {value} {field};\n"));
                         params.push(format!("required this.{field}"));
                     }
+                    // A method can shadow an unqualified type used by this class.
+                    used.extend([field, value]);
                 }
                 if error { params.push("errors.ErrorMetadata metadata = const errors.ErrorMetadata()".into()); initializers.push("super(metadata)".into()); }
                 let params = if params.is_empty() {String::new()} else {format!("{{{}}}", params.join(", "))};
                 let initialization = if initializers.is_empty() { String::new() } else { format!(" : {}", initializers.join(", ")) };
                 out.push_str(&format!("  const {name}({params}){initialization};\n"));
-                let mut used = BTreeSet::from([name.to_owned()]);
-                for member in &structure.members {
-                    let field = field(&member.name);
-                    if member.optional_on_client() {
-                        used.insert(format!("{field}Presence"));
-                    }
-                    used.insert(field);
-                }
                 for member in structure.members.iter().filter(|m| m.clearable) {
                     let base = format!("clear{}", variant(&field(&member.name)));
                     let mut method = base.clone();

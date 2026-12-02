@@ -58,13 +58,17 @@ void main() {
   });
   test('clearing a member preserves required and optional siblings', () async {
     final fake = Fake((_, request, read) => response(204, ''));
-    final input = const UpdateClearableSiblingsInput(
-      id: 'note-1', description: 'old', other: 'keep',
-    ).clearDescription();
-    await client(fake).updateClearableSiblings(input);
-    expect(jsonDecode(utf8.decode(fake.requests.single.body!)), {
-      'id': 'note-1', 'description': null, 'other': 'keep',
-    });
+    final sdk = client(fake);
+    for (final input in [
+      const UpdateClearableSiblingsInput(id: 'note-1', description: 'old', other: 'keep'),
+      const UpdateClearableSiblingsInput(id: 'note-1', otherPresence: Field.nullValue()),
+    ]) {
+      await sdk.updateClearableSiblings(input.clearDescription());
+    }
+    expect(fake.requests.map((request) => jsonDecode(utf8.decode(request.body!))), [
+      {'id': 'note-1', 'description': null, 'other': 'keep'},
+      {'id': 'note-1', 'description': null, 'other': null},
+    ]);
   });
   test('public auth and dot labels', () async {
     final public = Fake((_, request, read) {
