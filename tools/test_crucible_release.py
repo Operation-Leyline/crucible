@@ -189,8 +189,14 @@ version = "0.1.0"
             )
             prepare(root, "0.2.0")
             self.assertEqual(readme.read_text().count("/releases/download/v0.2.0/"), 2)
-            readme.write_text(readme.read_text().replace("v0.2.0", "v0.1.0", 1))
-            with self.assertRaisesRegex(ValueError, "must use.*v0.2.0"):
+            current = readme.read_text()
+            for stale in ("v0.1.0", "v0.2.0-rc.1", "latest", "0.2.0"):
+                with self.subTest(stale=stale):
+                    readme.write_text(current.replace("v0.2.0", stale, 1))
+                    with self.assertRaisesRegex(ValueError, "must use version v0.2.0"):
+                        check(root, "0.2.0")
+            readme.write_text(current + "cargo install --git https://example.test/c --tag v0.2.0-rc.1 crucible-cli\n")
+            with self.assertRaisesRegex(ValueError, "must use version v0.2.0"):
                 check(root, "0.2.0")
 
     def test_prepare_updates_both_lockfiles_without_upgrading_dependencies_or_examples(self):

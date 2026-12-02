@@ -20,10 +20,9 @@ VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z
 # Docs whose ```toml install snippets pin the release tag. Crucible is installed
 # by git, not from a registry.
 VERSIONED_DOCS = ("crates/crucible-api/README.md", "docs/explorer.md", "docs/framework.md", "docs/json-schema.md")
-# Docs whose `cargo install --git ... --tag vX.Y.Z` commands name the release tag.
+# Docs with GitHub installer URLs or Cargo install commands pinned to a tag.
 COMMAND_DOCS = ("README.md", "docs/quickstart.md")
-INSTALL_TAG = re.compile(r"(?<=--tag v)[0-9]+\.[0-9]+\.[0-9]+(?![\w.-])"
-                         r"|(?<=/releases/download/v)[0-9]+\.[0-9]+\.[0-9]+(?=/)")
+INSTALL_TAG = re.compile(r"(?<=--tag )\S+|(?<=--tag=)\S+|(?<=/releases/download/)[^/\s]+(?=/)")
 TOML_FENCE = re.compile(r"```toml\n(.*?)```", re.DOTALL)
 
 
@@ -214,10 +213,10 @@ def versioned_docs(root, packages, current, replacement=None):
         tags = INSTALL_TAG.findall(content)
         if not tags:
             raise ValueError(f"{path} has no versioned CLI install command")
-        if any(tag != current for tag in tags):
+        if any(tag != f"v{current}" for tag in tags):
             raise ValueError(f"{path}: the install command must use version v{current}")
         if replacement is not None:
-            content = INSTALL_TAG.sub(replacement, content)
+            content = INSTALL_TAG.sub(f"v{replacement}", content)
         edits[path] = content
     return edits
 

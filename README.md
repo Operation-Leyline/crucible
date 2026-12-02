@@ -275,8 +275,8 @@ with a [migration](docs/migrating.md) entry and, for most changes, a
 [stability policy](docs/releases.md#stability-policy-for-0x). Pin the runtime
 and `crucible-build` to the same release and upgrade them together.
 
-Crucible's crates are not on crates.io; services depend on this repository by git,
-which `crucible new` sets up for you.
+Starting with 0.10.0, the library crates publish to crates.io. Services can also
+depend on a Git release tag. The `crucible new` starter sets up the Git pins.
 
 ## Contributing
 

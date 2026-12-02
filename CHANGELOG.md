@@ -392,9 +392,9 @@ version's section when it is prepared.
 
 - Publishable Rust crate packages include the repository NOTICE.
 
-- TypeScript SDK calls generate an idempotency token per invocation without
-  changing the caller’s input. Retries reuse the same token and serialized
-  body.
+- TypeScript SDK calls fill an omitted idempotency-token member per invocation
+  without changing the caller’s input. Retries reuse the same token and
+  serialized body.
 - TypeScript content digest middleware forwards a fresh request with the exact
   bytes it hashed, avoiding request body cancellation in Node.
 - TypeScript SDK outputs and modeled errors read header-bound fields only

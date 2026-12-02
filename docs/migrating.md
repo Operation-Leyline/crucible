@@ -101,10 +101,10 @@ roles::assign(PutRoleBinding::ASSIGNMENT, roles::replaced(&held, &[input.role.as
 A custom `Authorizer` that handles an assignment operation implements
 `Authorizer::may_assign`.
 
-TypeScript SDKs generate an idempotency token per invocation and leave the
-caller’s input unchanged. Retries reuse the invocation's token. If your code
-replays a request by calling the SDK again with the same input, generate the
-token before the first call and pass it explicitly on each replay.
+For operations with an idempotency-token member, the TypeScript SDK generates
+a token when the caller omits it and leaves the input unchanged. Retries reuse
+the invocation's token. If your code replays a request by calling the SDK
+again, generate the token before the first call and pass it on each replay.
 
 The TypeScript runtime removed `formatTimestamp` and `parseTimestamp`. Use
 `PreciseDate.fromRfc3339`, `PreciseDate.fromEpochMicros` or
