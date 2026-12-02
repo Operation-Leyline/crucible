@@ -6,6 +6,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.Json
@@ -23,7 +24,8 @@ class ResponseStream<T : Any> internal constructor(
     data class Metadata(val status: Int, val headers: Map<String, List<String>>)
 
     private val claimed = Mutex()
-    private val finished = Mutex()
+    private enum class End { Closed, Finished }
+    private val end = MutableStateFlow<End?>(null)
     private val demand = Channel<Unit>(Channel.CONFLATED)
     private val response = Channel<T>()
 
@@ -41,6 +43,7 @@ class ResponseStream<T : Any> internal constructor(
                 result.exceptionOrNull()?.let { throw it }
                 val value = result.getOrNull() ?: break
                 checkDeadline()
+                if (end.value == End.Closed) throw CancellationException("response stream closed")
                 emit(value)
             }
         } finally { close() }
@@ -48,7 +51,7 @@ class ResponseStream<T : Any> internal constructor(
 
     /** Releases the HTTP response and interrupts a pending collection. */
     override fun close() {
-        if (!finished.tryLock()) return
+        if (!end.compareAndSet(null, End.Closed)) return
         val error = CancellationException("response stream closed")
         // Channel cancellation may resume an unconfined collector inline.
         stopTransport()
@@ -57,7 +60,7 @@ class ResponseStream<T : Any> internal constructor(
     }
 
     internal fun finish(error: Throwable?) {
-        if (!finished.tryLock()) return
+        if (!end.compareAndSet(null, End.Finished)) return
         demand.close(error)
         response.close(error)
     }

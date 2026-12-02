@@ -1,5 +1,6 @@
 """Publish a generated KMP SDK, then test a separate package consumer on JVM, JS, and native hosts."""
 import argparse
+import gzip
 import os
 from pathlib import Path
 import platform
@@ -28,7 +29,23 @@ def combined_model(output):
             + "    }\n    output {\n" + members + "    }\n}\n\n"
             + 'anonymous operation AnonymousWrite {\n    http POST "/anonymous"\n}\n')
     (package / "echo.cru").write_text(echo, encoding="utf-8", newline="\n")
-    add_operations(package, "AnonymousWrite", "Read", "Echo", "Document", "Text")
+    (package / "stream.cru").write_text("""
+readonly operation StreamOptions {
+    http OPTIONS "/stream-options"
+    output stream StreamItem
+    errors [StreamOpenError]
+}
+
+structure StreamItem {
+    value: string
+}
+
+error StreamOpenError {
+    status 503
+    details: string
+}
+""", encoding="utf-8", newline="\n")
+    add_operations(package, "AnonymousWrite", "Read", "Echo", "Document", "Text", "StreamOptions")
     return package
 
 
@@ -104,6 +121,20 @@ def qualify(output, native=False):
     (consumer / "src/commonTest/kotlin/example/consumer/PolicyVectors.kt").write_text(
         "package example.consumer\n\n" + "\n".join(vectors), encoding="utf-8")
     class Handler(BaseHTTPRequestHandler):
+        def do_OPTIONS(self):
+            if self.path != "/stream-options" or self.headers.get("Authorization") != "Bearer local-token":
+                self.send_error(400)
+                return
+            body = gzip.compress(b'{"details":"try later"}')
+            self.send_response(503)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Crucible-Error", "StreamOpenError")
+            self.send_header("X-Request-Id", "options-fixture")
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_GET(self):
             if self.path != "/cities/platform%2Fengine" or self.headers.get("Authorization") != "Bearer local-token":
                 self.send_error(400)

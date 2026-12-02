@@ -16,6 +16,7 @@ import io.ktor.http.Url
 import io.ktor.http.content.OutgoingContent
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
+import kotlin.coroutines.CoroutineContext
 import kotlin.io.encoding.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -74,7 +75,12 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
     private class Prepared(val operation: JsonObject, val uri: Url, val headers: Map<String, String>, val body: ByteArray?,
         val endpoint: String, val displayPath: String, val sensitiveHeaders: Set<String>, val sensitiveQuery: Set<String>,
         val boundAccept: Boolean, val boundAcceptEncoding: Boolean)
-    private class RawStream(val headers: Headers, val body: ByteReadChannel)
+    private class RawStream(val body: ByteReadChannel, val context: CoroutineContext) {
+        fun cancel() {
+            body.cancel(null)
+            context.cancel()
+        }
+    }
     private class StreamOpening(private val timeout: Duration, private val started: TimeMark,
         val publish: (ResponseStream<Any>) -> Unit) {
         fun remaining(): Duration = timeout - started.elapsedNow()
@@ -91,6 +97,11 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         var bytes: Long? = null
         var opened = false
         var rawStream: RawStream? = null
+
+        fun received(status: Int, headers: Headers) {
+            this.status = status
+            this.headers = headers.entries().associate { it.key.lowercase() to it.value.toList() }
+        }
     }
     private class RetryDecision(val reason: String, val delay: Duration, val cost: Int?)
     private class WireResponse(val status: Int, val headers: Map<String, List<String>>, val body: ByteArray, val discarded: Boolean = false) {
@@ -298,6 +309,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                                 { name, status, fields -> decodeError(op, wire, name, status, fields) })
                         }
                     }
+                    opening?.checkDeadline()
                     response = exchange(request, finalHeaders, body, bindings.array("body").isNotEmpty() || payloadMember(bindings) != null, state, consume)
                 } catch (error: CancellationException) {
                     currentCoroutineContext().ensureActive()
@@ -306,6 +318,9 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                 } catch (error: Exception) {
                     if (state.opened || error is StreamProtocolError || opening != null && state.status?.let { it in 200..299 } == true) throw error
                     failure = error
+                } finally {
+                    // A receive plugin can fail before the scoped response handler runs.
+                    state.rawStream?.cancel()
                 }
                 if (state.opened) return Unit
                 val wire = response
@@ -348,9 +363,10 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             method = HttpMethod.parse(request.method)
             if (stream != null) {
                 expectSuccess = false
-                // Receive plugins can replace even HttpResponse.rawContent. Capture the engine body first.
-                attributes.put(ResponseAdapterAttributeKey, ResponseAdapter { _, _, headers, raw, _, _ ->
-                    state.rawStream = RawStream(headers, raw)
+                // Record successful headers before a receive plugin can replace the body or throw.
+                attributes.put(ResponseAdapterAttributeKey, ResponseAdapter { _, status, headers, raw, _, context ->
+                    state.received(status.value, headers)
+                    state.rawStream = RawStream(raw, context)
                     raw
                 })
             }
@@ -367,9 +383,8 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                 override val contentLength: Long = payload.size.toLong()
             })
         }.execute { response ->
-            val responseHeaders=(state.rawStream?.headers ?: response.headers).entries()
-                .associate { it.key.lowercase() to it.value.toList() }
-            state.status=response.status.value; state.headers=responseHeaders
+            if (state.rawStream == null) state.received(response.status.value, response.headers)
+            val responseHeaders = state.headers
             if (stream != null) {
                 val channel = state.rawStream?.body ?: response.rawContent
                 if (response.status.value in 200..299) {

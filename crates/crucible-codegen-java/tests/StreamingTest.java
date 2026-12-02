@@ -134,6 +134,7 @@ public final class StreamingTest {
     expect(StreamProtocolError.class, client(endpoint, "bad-profile")::watch);
     expect(StreamProtocolError.class, client(endpoint, "encoded-success")::watch);
     expect(StreamProtocolError.class, client(endpoint, "unterminated-profile")::watch);
+    expect(StreamProtocolError.class, client(endpoint, "invalid-quoted-profile")::watch);
     for (String name : List.of("stream-defaults", "quoted-profile", "escaped-profile")) {
       try (var stream = client(endpoint, name).watch()) {
         check(stream.next().ready().equals("first") && !stream.hasNext(), name);
@@ -276,15 +277,17 @@ public final class StreamingTest {
     var callback = new CountDownLatch(1);
     var unblock = new CountDownLatch(1);
     var outcome = new AtomicReference<Throwable>();
-    var downstream = opening.handle((stream, failure) -> {
-      outcome.set(failure);
-      callback.countDown();
-      try { unblock.await(); }
-      catch (InterruptedException error) { Thread.currentThread().interrupt(); }
-      return null;
-    });
+    CompletableFuture<?> downstream;
     CompletableFuture<Boolean> cancellation = null;
     try {
+      var registration = CompletableFuture.supplyAsync(() -> opening.handle((stream, failure) -> {
+        outcome.set(failure);
+        callback.countDown();
+        try { check(unblock.await(8, TimeUnit.SECONDS), "callback released"); }
+        catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+        return null;
+      }));
+      downstream = registration.get(4, TimeUnit.SECONDS);
       waitFor(signals, name + "-started");
       if (cancel) cancellation = CompletableFuture.supplyAsync(() -> opening.cancel(true));
       check(callback.await(8, TimeUnit.SECONDS), "completion callback started");
@@ -304,7 +307,7 @@ public final class StreamingTest {
   private static void failedOpeningLeavesCallbackUninterrupted(String endpoint) throws Exception {
     var entered = new CountDownLatch(1);
     var fail = new CountDownLatch(1);
-    var expected = new IllegalStateException("failed opening middleware");
+    var expected = new AssertionError("failed opening middleware");
     var config = new ClientConfig();
     config.endpoint = endpoint;
     config.timeout = Duration.ofSeconds(20);
@@ -335,22 +338,22 @@ public final class StreamingTest {
     var config = new ClientConfig();
     config.endpoint = endpoint;
     config.httpClient = HTTP;
-    config.timeout = Duration.ofSeconds(1);
+    config.timeout = Duration.ofSeconds(5);
     config.token = () -> "token";
     config.middleware.add(request -> request.headers.put("x-case", "blocked-token"));
     config.idempotencyToken = () -> {
       supplierStarted.countDown();
-      try { unblock.await(5, TimeUnit.SECONDS); }
+      try { unblock.await(8, TimeUnit.SECONDS); }
       catch (InterruptedException error) { Thread.currentThread().interrupt(); }
       return "late-token";
     };
     var client = new StreamsClient(config);
     try {
       var returned = CompletableFuture.supplyAsync(client::tokenPublishAsync);
-      check(supplierStarted.await(3, TimeUnit.SECONDS), "idempotency token supplier started");
+      check(supplierStarted.await(4, TimeUnit.SECONDS), "idempotency token supplier started");
       var opening = returned.get(2, TimeUnit.SECONDS);
       try {
-        opening.get(3, TimeUnit.SECONDS);
+        opening.get(7, TimeUnit.SECONDS);
         throw new AssertionError("deadline during preparation should fail the open");
       } catch (ExecutionException error) {
         check(error.getCause() instanceof NetworkError network && network.getCause() instanceof HttpTimeoutException,

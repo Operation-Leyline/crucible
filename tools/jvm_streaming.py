@@ -35,7 +35,7 @@ def fixture(signals, language):
     if language == "java":
         held.update({"opening-interrupted-race", "opening-error-timeout"})
     else:
-        held.update({"collector-close", "take-one"})
+        held.update({"collector-close", "take-one", "queued-close", "queued-deadline", "receive-rejected"})
     released = {name: threading.Event() for name in held}
     failures = []
     gzip_body = gzip.compress(OPEN_ERROR)
@@ -62,7 +62,8 @@ def fixture(signals, language):
         "heartbeat-crlf-over-limit",
     } | set(compressed) | held
     if language == "java":
-        extras.update({"retry-blocked-token", "retry-after-overflow", "escaped-profile", "unterminated-profile"})
+        extras.update({"retry-blocked-token", "retry-after-overflow", "escaped-profile",
+                       "unterminated-profile", "invalid-quoted-profile"})
     else:
         compressed["plugin-gzip"] = compressed["gzip"]
         compressed["plugin-wire-limit"] = compressed["gzip-wire-limit"]
@@ -134,6 +135,8 @@ def fixture(signals, language):
                     self.reply(200, ITEM + COMPLETE, r'text/event-stream; charset="UT\F-8"; crucible-stream="1"')
                 elif case == "unterminated-profile":
                     self.reply(200, COMPLETE, 'text/event-stream; crucible-stream=1; note="unterminated')
+                elif case == "invalid-quoted-profile":
+                    self.reply(200, COMPLETE, 'text/event-stream; crucible-stream=1; note="a"junk')
                 elif case == "duplicate-key":
                     self.reply(200, b'data: {"future":{"name":1,"na\\u006de":2}}\n\n' + COMPLETE, MEDIA)
                 elif case == "depth":

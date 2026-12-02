@@ -716,6 +716,7 @@ final class ClientRuntime {
       var task = new java.util.concurrent.FutureTask<Void>(() -> {
         OPENING_WORKER.set(this);
         try { action.run(); }
+        catch (Throwable failure) { completeExceptionally(failure); }
         finally { OPENING_WORKER.remove(); }
       }, null);
       track(task);

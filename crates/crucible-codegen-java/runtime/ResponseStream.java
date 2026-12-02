@@ -100,7 +100,7 @@ public final class ResponseStream<T> implements Iterator<T>, AutoCloseable {
   }
 
   static void closeBody(InputStream body) {
-    if (body != null) try { body.close(); } catch (IOException ignored) {}
+    if (body != null) try { body.close(); } catch (IOException | RuntimeException ignored) {}
   }
 
   static void requireProfile(HttpHeaders headers) {

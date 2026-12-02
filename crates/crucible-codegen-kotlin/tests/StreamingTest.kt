@@ -14,18 +14,23 @@ import example.streams.model.WorkFailed
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.compression.ContentEncoding
+import io.ktor.client.plugins.api.createClientPlugin
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.take
@@ -63,7 +68,7 @@ fun main(args: Array<String>) = runBlocking {
             telemetry: TelemetryHook? = null) = StreamsClient(
             ClientConfig(endpoint = args[0], httpClient = transport, token = { "token" }, runtimeClock = clock,
                 maxAttempts = if (name in setOf("bad-profile", "late", "retry-opening", "retry-opening-io",
-                    "unsafe-opening", "transport-failure")) 2 else 1,
+                    "unsafe-opening", "transport-failure", "receive-rejected")) 2 else 1,
                 maxStreamEventBytes = limit, timeout = timeout, telemetry = telemetry,
                 headers = if (name == "stream-defaults") mapOf("Accept" to "application/json", "Accept-Encoding" to "gzip") else emptyMap(),
                 middleware = listOf({
@@ -204,6 +209,41 @@ fun main(args: Array<String>) = runBlocking {
         val one = client("take-one").watch().items.take(1).toList().single()
         check((one as Progress.Ready).value == "first")
         awaitSignal("take-one-closed")
+        for (name in listOf("queued-close", "queued-deadline")) {
+            client(name, timeout = 5.seconds).watch().use { stream ->
+                val pending = Channel<Runnable>(Channel.UNLIMITED)
+                val dispatcher = object : CoroutineDispatcher() {
+                    override fun dispatch(context: CoroutineContext, block: Runnable) {
+                        if (!pending.trySend(block).isSuccess) Dispatchers.Default.dispatch(context, block)
+                    }
+                }
+                val collector = launch(dispatcher) {
+                    val collect: suspend () -> Unit = { stream.items.collect { error("an ended stream emitted an item") } }
+                    if (name == "queued-close") expect<CancellationException> { collect() }
+                    else expect<TimeoutCancellationException> { collect() }
+                }
+                try {
+                    withTimeout(4.seconds) { pending.receive() }.run()
+                    val handedOff = withTimeout(4.seconds) { pending.receive() }
+                    try {
+                        if (name == "queued-close") stream.close()
+                        awaitSignal("$name-closed", 8.seconds)
+                    } finally { handedOff.run() }
+                    withTimeout(4.seconds) { collector.join() }
+                } finally {
+                    collector.cancel()
+                    pending.close()
+                    while (true) (pending.tryReceive().getOrNull() ?: break).run()
+                }
+            }
+        }
+        val failure = IOException("receive plugin rejected the response")
+        val reject = createClientPlugin("RejectStream") { onResponse { throw failure } }
+        HttpClient(CIO) { install(reject) }.use { rejecting ->
+            val error = expect<IOException> { client("receive-rejected", transport = rejecting).watch() }
+            check(error === failure)
+            awaitSignal("receive-rejected-closed")
+        }
         client("deadline", timeout = 5.seconds).watch().use { stream ->
             val first = CompletableDeferred<Unit>()
             val resume = CompletableDeferred<Unit>()
