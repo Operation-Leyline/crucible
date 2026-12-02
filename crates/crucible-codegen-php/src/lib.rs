@@ -365,8 +365,8 @@ fn runtime(service: &Service, source: &str) -> String {
             "$validErrorObject = strspn($response->body, \" \\t\\r\\n\") === strlen($response->body);",
             "$emptyErrorBody = strspn($response->body, \" \\t\\r\\n\") === strlen($response->body);\n        $validErrorObject = $emptyErrorBody;",
         ).replace(
-            "$body = is_array($payload) ? new JsonObject([$payload[0]=>$this->payloadValue($target,$traits,$response->body)]) : $this->codec->document($target,$body,false);",
-            "$body = is_array($payload) ? ($traits->get('payloadKind') === 'document' && $emptyErrorBody ? new JsonObject() : new JsonObject([$payload[0]=>$this->payloadValue($target,$traits,$response->body)])) : $this->codec->document($target,$body,false);",
+            "if (is_array($payload)) $body = new JsonObject([$payload[0]=>$this->payloadValue($target,$traits,$response->body)]);",
+            "if (is_array($payload)) $body = $traits->get('payloadKind') === 'document' && $emptyErrorBody\n                    ? new JsonObject() : new JsonObject([$payload[0]=>$this->payloadValue($target,$traits,$response->body)]);",
         ).replace(
             "try { $body = WireCodec::object(ExactJson::decode($response->body)); }",
             "try { $body = WireCodec::object(ExactJson::decode($response->body)); $validErrorObject = true; }",
