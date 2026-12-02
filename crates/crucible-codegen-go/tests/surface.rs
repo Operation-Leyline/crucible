@@ -323,7 +323,17 @@ fn the_module_documents_itself() {
 fn git_tags_that_conflict_with_go_version_query_syntax_are_diagnosed() {
     let service = load("weather");
     let mut options = options(None);
-    for tag in ["sdk@v2.3.4", "<v2.3.4", ">v2.3.4"] {
+    for tag in [
+        "sdk@v2.3.4",
+        "<v2.3.4",
+        ">v2.3.4",
+        "latest",
+        "upgrade",
+        "patch",
+        "none",
+        "v2",
+        "v2.3",
+    ] {
         options.metadata.git = Some(crucible_codegen_common::GitRelease::new(
             "https://example.com/weather.git",
             tag,
