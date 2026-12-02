@@ -199,6 +199,16 @@ version = "0.1.0"
             with self.assertRaisesRegex(ValueError, "must use version v0.2.0"):
                 check(root, "0.2.0")
 
+    def test_prepare_updates_cargo_install_with_equals_tag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.fixture(root)
+            command = root / "docs/quickstart.md"
+            command.write_text(command.read_text().replace("--tag ", "--tag="))
+            prepare(root, "0.2.0")
+            self.assertIn("--tag=v0.2.0 crucible-cli", command.read_text())
+            check(root, "0.2.0")
+
     def test_prepare_updates_both_lockfiles_without_upgrading_dependencies_or_examples(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
