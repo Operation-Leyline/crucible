@@ -35,10 +35,11 @@ def fixture(signals, language):
     if language == "java":
         held.update({"opening-interrupted-race", "opening-error-timeout"})
     else:
-        held.add("take-one")
+        held.update({"collector-close", "take-one"})
     released = {name: threading.Event() for name in held}
     failures = []
     gzip_body = gzip.compress(OPEN_ERROR)
+    deflate_body = zlib.compress(OPEN_ERROR)
     compressed = {
         "gzip": (gzip_body, "GZip"),
         "gzip-concat": (gzip.compress(OPEN_ERROR[:30]) + gzip.compress(OPEN_ERROR[30:]) + b"\x00\x00", "gzip"),
@@ -49,20 +50,21 @@ def fixture(signals, language):
         "gzip-corrupt": (gzip_body[:-8] + bytes([gzip_body[-8] ^ 1]) + gzip_body[-7:], "gzip"),
         "gzip-stored": (gzip.compress(OPEN_ERROR, compresslevel=0), "gzip"),
         "gzip-dynamic": (gzip.compress(OPEN_ERROR[:-1] + b',"extra":"' + b'different repeated words ' * 100 + b'"}'), "gzip"),
-        "deflate": (zlib.compress(OPEN_ERROR), "deflate"),
+        "deflate": (deflate_body, "deflate"),
+        "deflate-corrupt": (deflate_body[:-1] + bytes([deflate_body[-1] ^ 1]), "deflate"),
     }
     extras = {
         "multi", "late", "bad-profile", "opening", "opening-unknown",
-        "retry-opening", "unsafe-opening", "duplicate-key", "depth",
+        "retry-opening", "retry-opening-io", "unsafe-opening", "duplicate-key", "depth",
         "opening-depth", "late-malformed", "crlf-over-limit", "bare-cr-at-limit", "crlf-at-limit",
-        "encoded-success", "bound-headers", "stream-defaults",
+        "encoded-success", "bound-headers", "stream-defaults", "quoted-profile", "transport-failure",
     } | set(compressed) | held
     if language == "java":
-        extras.update({"retry-opening-io", "retry-blocked-token"})
+        extras.update({"retry-blocked-token", "retry-after-overflow"})
     else:
         compressed["plugin-gzip"] = compressed["gzip"]
         compressed["plugin-wire-limit"] = compressed["gzip-wire-limit"]
-        extras.update({"plugin-gzip", "plugin-wire-limit", "opening-document-depth", "transport-failure"})
+        extras.update({"plugin-gzip", "plugin-wire-limit", "opening-document-depth", "slow-opening-telemetry"})
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -85,6 +87,8 @@ def fixture(signals, language):
                 assert self.headers.get("Authorization") == "Bearer token"
                 assert self.headers.get("Accept") == (ACCEPT if case == "bound-headers" else "text/event-stream")
                 assert self.headers.get("Accept-Encoding") == (ENCODING if case == "bound-headers" else "identity")
+                if case == "stream-defaults":
+                    assert self.headers.get("x-stream-signature") == "text/event-stream|identity"
                 if case in {"multi", "unsafe-opening"}:
                     assert self.command == "POST"
                     assert json.loads(self.rfile.read(int(self.headers["Content-Length"]))) == {"topic": "consumer"}
@@ -114,8 +118,10 @@ def fixture(signals, language):
                     self.reply(200, COMPLETE, "text/event-stream; crucible-stream=2")
                 elif case == "encoded-success":
                     self.reply(200, gzip.compress(COMPLETE), MEDIA, encoding="gzip")
-                elif case in {"bound-headers", "stream-defaults"}:
+                elif case in {"bound-headers", "stream-defaults", "slow-opening-telemetry"}:
                     self.reply(200, ITEM + COMPLETE, MEDIA)
+                elif case == "quoted-profile":
+                    self.reply(200, ITEM + COMPLETE, 'text/event-stream; note="a;b"; charset="UTF-8"; crucible-stream="1"')
                 elif case == "duplicate-key":
                     self.reply(200, b'data: {"future":{"name":1,"na\\u006de":2}}\n\n' + COMPLETE, MEDIA)
                 elif case == "depth":
@@ -127,11 +133,26 @@ def fixture(signals, language):
                         self.reply(200, ITEM + COMPLETE, MEDIA)
                 elif case == "retry-opening-io":
                     if observed[case] == 1:
-                        self.reply(503, OPEN_ERROR, "application/json", declared_length=len(OPEN_ERROR) + 1)
+                        if language == "java":
+                            self.reply(503, OPEN_ERROR, "application/json", declared_length=len(OPEN_ERROR) + 1)
+                        else:
+                            self.send_response(503)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Retry-After", "2")
+                            self.send_header("Transfer-Encoding", "chunked")
+                            self.end_headers()
+                            self.wfile.write(b"invalid-chunk-size\r\n")
+                            self.wfile.flush()
+                            self.close_connection = True
                     else:
                         self.reply(200, ITEM + COMPLETE, MEDIA)
                 elif case == "retry-blocked-token":
                     self.reply(503, OPEN_ERROR, "application/json", identity="WorkFailed")
+                elif case == "retry-after-overflow":
+                    if observed[case] == 1:
+                        self.reply(503, OPEN_ERROR, "application/json", identity="WorkFailed", retry_after="1e2147483647")
+                    else:
+                        self.reply(200, ITEM + COMPLETE, MEDIA)
                 elif case == "transport-failure":
                     self.broken_transport()
                 elif case == "late":
@@ -150,7 +171,7 @@ def fixture(signals, language):
                 failures.append(error)
                 self.close_connection = True
 
-        def reply(self, status, body, content_type, *, identity=None, encoding=None, declared_length=None):
+        def reply(self, status, body, content_type, *, identity=None, encoding=None, declared_length=None, retry_after=None):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body) if declared_length is None else declared_length))
@@ -160,6 +181,8 @@ def fixture(signals, language):
                 self.send_header("X-Crucible-Error", identity)
             if encoding:
                 self.send_header("Content-Encoding", encoding)
+            if retry_after:
+                self.send_header("Retry-After", retry_after)
             self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(body)
@@ -214,8 +237,9 @@ def fixture(signals, language):
         assert not failures, failures
         expected = Counter(set(vectors) | extras)
         expected["retry-opening"] = 2
+        expected["retry-opening-io"] = 2
         if language == "java":
-            expected["retry-opening-io"] = 2
+            expected["retry-after-overflow"] = 2
         assert observed == expected, observed
     finally:
         server.shutdown()

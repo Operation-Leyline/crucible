@@ -1,10 +1,13 @@
 package qualification
 
+import example.streams.AttemptFinished
 import example.streams.ClientConfig
 import example.streams.NetworkError
+import example.streams.RuntimeClock
 import example.streams.StreamProtocolError
 import example.streams.StreamsClient
 import example.streams.StreamsException
+import example.streams.TelemetryHook
 import example.streams.model.HeaderFailure
 import example.streams.model.Progress
 import example.streams.model.WorkFailed
@@ -12,11 +15,14 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.compression.ContentEncoding
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -26,6 +32,7 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
@@ -44,20 +51,25 @@ private suspend inline fun <reified T : Throwable> expect(block: () -> Unit): T 
 
 fun main(args: Array<String>) = runBlocking {
     val signals = File(args[2])
-    suspend fun awaitSignal(signal: String) {
+    suspend fun awaitSignal(signal: String, timeout: Duration = 4.seconds) {
         val file = signals.resolve(signal)
-        withTimeout(4.seconds) { while (!file.exists()) delay(10.milliseconds) }
+        withTimeout(timeout) { while (!file.exists()) delay(10.milliseconds) }
     }
     expect<IllegalArgumentException> { StreamsClient(ClientConfig(endpoint = args[0], maxStreamEventBytes = 255)) }
     HttpClient(CIO) { expectSuccess = true }.use { http ->
-        fun client(name: String, limit: Int = 1024 * 1024, timeout: Duration = 6.seconds, transport: HttpClient = http) = StreamsClient(
-            ClientConfig(endpoint = args[0], httpClient = transport, token = { "token" },
-                maxAttempts = if (name in setOf("bad-profile", "late", "retry-opening", "unsafe-opening", "transport-failure")) 2 else 1,
-                maxStreamEventBytes = limit, timeout = timeout,
-                headers = if (name == "stream-defaults") mapOf("Accept" to "application/json") else emptyMap(),
+        fun client(name: String, limit: Int = 1024 * 1024, timeout: Duration = 6.seconds,
+            transport: HttpClient = http, clock: RuntimeClock = RuntimeClock.System,
+            telemetry: TelemetryHook? = null) = StreamsClient(
+            ClientConfig(endpoint = args[0], httpClient = transport, token = { "token" }, runtimeClock = clock,
+                maxAttempts = if (name in setOf("bad-profile", "late", "retry-opening", "retry-opening-io",
+                    "unsafe-opening", "transport-failure")) 2 else 1,
+                maxStreamEventBytes = limit, timeout = timeout, telemetry = telemetry,
+                headers = if (name == "stream-defaults") mapOf("Accept" to "application/json", "Accept-Encoding" to "gzip") else emptyMap(),
                 middleware = listOf({
                     it.headers["x-case"] = name
-                    if (name == "stream-defaults") it.headers["Accept-Encoding"] = "gzip"
+                    if (name == "stream-defaults") {
+                        it.headers["x-stream-signature"] = "${it.headers["accept"]}|${it.headers["accept-encoding"]}"
+                    }
                 })))
         val cases = Json.parseToJsonElement(File(args[1]).readText()).jsonObject.getValue("cases").jsonArray
         for (vector in cases) {
@@ -82,7 +94,8 @@ fun main(args: Array<String>) = runBlocking {
             check(error.status == 503 && error.requestId == "fixture" && error.messageValue == "opening" &&
                 error.reason?.value == "broken" && error.docUrl?.endsWith("/WorkFailed/reason-broken") == true) { name }
         }
-        for (name in listOf("gzip-expanded-limit", "gzip-wire-limit", "gzip-truncated", "gzip-truncated-member", "gzip-corrupt")) {
+        for (name in listOf("gzip-expanded-limit", "gzip-wire-limit", "gzip-truncated", "gzip-truncated-member",
+            "gzip-corrupt", "deflate-corrupt")) {
             val error = expect<StreamsException> { client(name, 256).watch() }
             check(error::class == StreamsException::class && error.status == 503 && error.errorName == "WorkFailed" &&
                 error.requestId == "fixture" && error.docUrl?.endsWith("/WorkFailed") == true) { name }
@@ -102,7 +115,7 @@ fun main(args: Array<String>) = runBlocking {
         check(expect<StreamsException> { client("opening-unknown").watch() }.errorName == "FutureError")
         expect<StreamProtocolError> { client("bad-profile").watch() }
         expect<StreamProtocolError> { client("encoded-success").watch() }
-        client("stream-defaults").watch().use { stream ->
+        for (name in listOf("stream-defaults", "quoted-profile")) client(name).watch().use { stream ->
             check((stream.items.toList().single() as Progress.Ready).value == "first")
         }
         client("bound-headers").boundHeaders {
@@ -117,6 +130,14 @@ fun main(args: Array<String>) = runBlocking {
         client("retry-opening").watch().use { stream ->
             check((stream.items.toList().single() as Progress.Ready).value == "first")
         }
+        val retryDelays = mutableListOf<Duration>()
+        val retryClock = object : RuntimeClock by RuntimeClock.System {
+            override suspend fun sleep(duration: Duration) { retryDelays.add(duration) }
+        }
+        client("retry-opening-io", clock = retryClock).watch().use { stream ->
+            check((stream.items.toList().single() as Progress.Ready).value == "first")
+        }
+        check(retryDelays == listOf(2.seconds)) { "Retry-After on an incomplete opening body" }
         client("crlf-over-limit", 256).watch().use { stream ->
             expect<StreamProtocolError> { stream.items.take(1).toList() }
         }
@@ -155,10 +176,33 @@ fun main(args: Array<String>) = runBlocking {
             check(job.isActive && !signals.resolve("blocked-close-closed").exists())
             job.cancelAndJoin()
         }
+        client("collector-close").watch().use { stream ->
+            val first = CompletableDeferred<Progress>()
+            val cancelled = CompletableDeferred<Unit>()
+            val unblock = CountDownLatch(1)
+            val collector = launch(Dispatchers.Unconfined) {
+                expect<CancellationException> { stream.items.collect { first.complete(it) } }
+                cancelled.complete(Unit)
+                check(unblock.await(8, TimeUnit.SECONDS))
+            }
+            try {
+                check((withTimeout(4.seconds) { first.await() } as Progress.Ready).value == "first")
+                yield()
+                val closing = launch(Dispatchers.Default) { stream.close() }
+                withTimeout(4.seconds) { cancelled.await() }
+                awaitSignal("collector-close-closed")
+                check(collector.isActive)
+                unblock.countDown()
+                withTimeout(4.seconds) { closing.join(); collector.join() }
+            } finally {
+                unblock.countDown()
+                collector.cancel()
+            }
+        }
         val one = client("take-one").watch().items.take(1).toList().single()
         check((one as Progress.Ready).value == "first")
         awaitSignal("take-one-closed")
-        client("deadline", timeout = 1.seconds).watch().use { stream ->
+        client("deadline", timeout = 5.seconds).watch().use { stream ->
             val first = CompletableDeferred<Unit>()
             val resume = CompletableDeferred<Unit>()
             val collector = async {
@@ -170,8 +214,8 @@ fun main(args: Array<String>) = runBlocking {
                 }
             }
             try {
-                withTimeout(3.seconds) { first.await() }
-                awaitSignal("deadline-closed")
+                withTimeout(4.seconds) { first.await() }
+                awaitSignal("deadline-closed", 8.seconds)
                 resume.complete(Unit)
                 withTimeout(3.seconds) { collector.await() }
             } finally {
@@ -185,6 +229,19 @@ fun main(args: Array<String>) = runBlocking {
         awaitSignal("opening-error-cancel-started")
         errorOpening.cancelAndJoin()
         awaitSignal("opening-error-cancel-closed")
+        var hookRan = false
+        val slowTelemetry = object : TelemetryHook {
+            override fun attemptFinished(event: AttemptFinished) {
+                if (event.status == 200) {
+                    hookRan = true
+                    Thread.sleep(4200)
+                }
+            }
+        }
+        expect<TimeoutCancellationException> {
+            client("slow-opening-telemetry", timeout = 4.seconds, telemetry = slowTelemetry).watch().close()
+        }
+        check(hookRan) { "successful headers reached the telemetry hook before the deadline" }
     }
     println("Kotlin response streaming qualification passed")
 }

@@ -22,6 +22,7 @@ class ResponseStream<T : Any> internal constructor(
     data class Metadata(val status: Int, val headers: Map<String, List<String>>)
 
     private val claimed = Mutex()
+    private val finished = Mutex()
     private val demand = Channel<Unit>(Channel.CONFLATED)
     private val response = Channel<T>()
 
@@ -46,18 +47,18 @@ class ResponseStream<T : Any> internal constructor(
 
     /** Releases the HTTP response and interrupts a pending collection. */
     override fun close() {
+        if (!finished.tryLock()) return
         val error = CancellationException("response stream closed")
-        if (finish(error)) {
-            demand.cancel(error)
-            response.cancel(error)
-            stopTransport()
-        }
+        // Channel cancellation may resume an unconfined collector inline.
+        stopTransport()
+        demand.cancel(error)
+        response.cancel(error)
     }
 
-    internal fun finish(error: Throwable?): Boolean {
-        val first = response.close(error)
+    internal fun finish(error: Throwable?) {
+        if (!finished.tryLock()) return
         demand.close(error)
-        return first
+        response.close(error)
     }
 
     internal suspend fun consume(input: ByteReadChannel, limit: Int, parse: (String) -> JsonElement,

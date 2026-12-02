@@ -16,6 +16,7 @@ import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -105,11 +106,11 @@ public final class ResponseStream<T> implements Iterator<T>, AutoCloseable {
   static void requireProfile(HttpHeaders headers) {
     List<String> types = headers.allValues("content-type");
     if (types.size() != 1) throw protocol("expected Crucible SSE profile");
-    String[] parts = types.get(0).split(";", -1);
-    if (!parts[0].strip().equalsIgnoreCase("text/event-stream")) throw protocol("expected Crucible SSE profile");
+    List<String> parts = mediaParts(types.get(0));
+    if (!parts.get(0).strip().equalsIgnoreCase("text/event-stream")) throw protocol("expected Crucible SSE profile");
     boolean profile = false, charset = false;
-    for (int i = 1; i < parts.length; i++) {
-      String[] parameter = parts[i].split("=", 2);
+    for (int i = 1; i < parts.size(); i++) {
+      String[] parameter = parts.get(i).split("=", 2);
       if (parameter.length != 2) throw protocol("invalid stream media parameter");
       String key = parameter[0].strip(), value = parameter[1].strip();
       if (value.startsWith("\"") && value.endsWith("\"") && value.length() >= 2)
@@ -126,6 +127,26 @@ public final class ResponseStream<T> implements Iterator<T>, AutoCloseable {
     var encodings = headers.allValues("content-encoding");
     if (!encodings.isEmpty() && (encodings.size() != 1 || !encodings.get(0).equalsIgnoreCase("identity")))
       throw protocol("encoded response streams are unsupported");
+  }
+
+  private static List<String> mediaParts(String value) {
+    var parts = new ArrayList<String>();
+    int start = 0;
+    boolean quoted = false;
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (quoted && c == '\\') {
+        i++;
+      } else if (c == '"') {
+        quoted = !quoted;
+      } else if (!quoted && c == ';') {
+        parts.add(value.substring(start, i));
+        start = i + 1;
+      }
+    }
+    if (quoted) throw protocol("unterminated stream media parameter");
+    parts.add(value.substring(start));
+    return parts;
   }
 
   /** Discards malformed or oversized contents while leaving classification to HTTP metadata. */

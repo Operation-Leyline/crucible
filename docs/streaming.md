@@ -332,9 +332,10 @@ The total `ClientConfig.timeout` stays active through opening, iteration and
 idle time. Cancel Java's opening future before the response arrives or call
 `close()` on an opened stream to interrupt it. Both clients keep opening HTTP
 metadata, reuse eligible retries before successful headers, and require one
-terminal event followed by EOF. They send `Accept: text/event-stream` and
-`Accept-Encoding: identity` by default and preserve values supplied through
-modeled request members bound to those headers.
+terminal event followed by EOF. Before request middleware runs, the clients set
+`Accept: text/event-stream` and `Accept-Encoding: identity` unless the operation
+supplies those headers through bound request members. Middleware can sign or
+change the resulting headers.
 `maxStreamEventBytes` bounds each frame and
 the opening error body (default 1 MiB, minimum 256 bytes). When a frame ends
 with CR exactly at the byte limit, the reader waits for the next byte or EOF

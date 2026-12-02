@@ -20,6 +20,7 @@ import kotlin.io.encoding.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.network.sockets.SocketTimeoutException
 import io.ktor.client.plugins.HttpRequestTimeoutException
@@ -199,16 +200,20 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
     suspend fun <T : Any> openStream(name: String, input: Any?): ResponseStream<T> {
         val caller = currentCoroutineContext()
         caller.ensureActive()
+        val started = TimeSource.Monotonic.markNow()
         val opened = CompletableDeferred<ResponseStream<T>>()
         val worker = CoroutineScope(caller).launch {
             val trace = CallTrace(config.telemetry, clock, service, name)
             var stream: ResponseStream<Any>? = null
             var failure: Throwable? = null
             try {
-                withTimeout(config.timeout) {
+                withTimeout(config.timeout - started.elapsedNow()) {
                     val target = operation(name).text("input")
                     val prepared = prepare(name, codec.inputValues(target, input))
                     attempts(prepared, trace) {
+                        // A synchronous telemetry hook can delay delivery of the timeout.
+                        currentCoroutineContext().ensureActive()
+                        if (started.elapsedNow() >= config.timeout) withTimeout(Duration.ZERO) { }
                         stream = it
                         opened.complete(it as ResponseStream<T>)
                     }
@@ -234,7 +239,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                 throw error
             }
         }
-    private suspend fun attempts(prepared: Prepared, trace: CallTrace, publish: ((ResponseStream<Any>) -> Unit)? = null): Any {
+    private suspend fun attempts(prepared: Prepared, trace: CallTrace, publish: (suspend (ResponseStream<Any>) -> Unit)? = null): Any {
         val op = prepared.operation
         var lastCost: Int? = null
         for (attempt in 1..config.maxAttempts) {
@@ -242,6 +247,10 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             val wait = retry.sendDelay()
             if (wait.isPositive()) try { clock.sleep(wait) } catch (error: CancellationException) { retry.cancelSend(); throw error }
             val headers = prepared.headers.toMutableMap()
+            if (publish != null) {
+                if (!prepared.boundAccept || "accept" !in headers) headers["accept"] = "text/event-stream"
+                if (!prepared.boundAcceptEncoding || "accept-encoding" !in headers) headers["accept-encoding"] = "identity"
+            }
             val request = Request(prepared.uri, op.text("method")!!, headers, prepared.body?.copyOf())
             config.middleware.forEach { it(request) }
             require(valid(request.uri)) { "Invalid middleware URI" }
@@ -249,10 +258,6 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             val authenticated = applyAuth(config, op, request)
             val finalHeaders = request.headers.mapKeys { it.key.lowercase() }.toMutableMap()
             require(!(authenticated || finalHeaders.containsKey("authorization")) || secure(request.uri)) { "Credentials require HTTPS or loopback HTTP" }
-            if (publish != null) {
-                if (!prepared.boundAccept || "accept" !in finalHeaders) finalHeaders["accept"] = "text/event-stream"
-                if (!prepared.boundAcceptEncoding || "accept-encoding" !in finalHeaders) finalHeaders["accept-encoding"] = "identity"
-            }
             currentCoroutineContext().ensureActive()
             val query = request.uri.encodedQuery
             val requestBytes = (body ?: if (request.method in setOf("POST", "PUT", "PATCH")) byteArrayOf() else null)?.size?.toLong()
@@ -312,8 +317,12 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                 throw error
             }
             val error = failure!!
-            val decision = afterFailure(prepared, error, response, attempt)
-            trace.attemptFinished(response?.status, error, (error as? ServiceError)?.requestId ?: response?.let { requestId(it.headers) },
+            // Opening-body I/O can fail after an HTTP status and Retry-After arrived.
+            val retryResponse = response ?: state.status?.takeIf { publish != null }?.let {
+                WireResponse(it, state.headers, byteArrayOf())
+            }
+            val decision = afterFailure(prepared, error, retryResponse, attempt)
+            trace.attemptFinished(retryResponse?.status, error, (error as? ServiceError)?.requestId ?: retryResponse?.let { requestId(it.headers) },
                 state.bytes, decision?.reason, decision?.delay)
             if (decision == null) throw if (error is ServiceError) error else NetworkError(error)
             lastCost = decision.cost

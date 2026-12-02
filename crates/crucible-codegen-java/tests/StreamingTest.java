@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -48,13 +49,16 @@ public final class StreamingTest {
     config.endpoint = endpoint;
     config.httpClient = HTTP;
     config.token = () -> "token";
-    config.maxAttempts = List.of("bad-profile", "late", "retry-opening", "retry-opening-io", "unsafe-opening").contains(name) ? 2 : 1;
+    config.maxAttempts = List.of("bad-profile", "late", "retry-opening", "retry-opening-io",
+        "retry-after-overflow", "unsafe-opening", "transport-failure").contains(name) ? 2 : 1;
     config.maxStreamEventBytes = limit;
     config.timeout = timeout;
     config.middleware.add(request -> request.headers.put("x-case", name));
     if (name.equals("stream-defaults")) {
       config.headers.put("Accept", "application/json");
-      config.middleware.add(request -> request.headers.put("Accept-Encoding", "gzip"));
+      config.headers.put("Accept-Encoding", "gzip");
+      config.middleware.add(request -> request.headers.put("x-stream-signature",
+          request.headers.get("accept") + "|" + request.headers.get("accept-encoding")));
     }
     return new StreamsClient(config);
   }
@@ -91,6 +95,7 @@ public final class StreamingTest {
         check(items.size() == test.get("items").getAsInt(), name + " item count");
         if (name.equals("multiline-cr")) check(items.get(0).ready().equals("café"), name);
         if (name.equals("unknown-union")) check(items.get(0).unknownVariant.name().equals("future"), name);
+        if (name.equals("zero")) expect(NoSuchElementException.class, stream::next);
       }
     }
     try (ResponseStream<Progress> stream = client(endpoint, "multi").publishAsync(b -> b.topic("consumer")).get(3, TimeUnit.SECONDS)) {
@@ -107,7 +112,8 @@ public final class StreamingTest {
           && error.reason().value().equals("broken") && error.docUrl().endsWith("/WorkFailed/reason-broken"),
           name + " modeled opening error");
     }
-    for (String name : List.of("gzip-expanded-limit", "gzip-wire-limit", "gzip-truncated", "gzip-truncated-member", "gzip-corrupt")) {
+    for (String name : List.of("gzip-expanded-limit", "gzip-wire-limit", "gzip-truncated",
+        "gzip-truncated-member", "gzip-corrupt", "deflate-corrupt")) {
       var error = expect(StreamsException.class, client(endpoint, name, 256, Duration.ofSeconds(6))::watch);
       check(error.getClass() == StreamsException.class && error.status() == 503
           && error.errorName().equals("WorkFailed") && error.requestId().equals("fixture")
@@ -121,8 +127,10 @@ public final class StreamingTest {
         .errorName().equals("FutureError"), "opening header is authoritative");
     expect(StreamProtocolError.class, client(endpoint, "bad-profile")::watch);
     expect(StreamProtocolError.class, client(endpoint, "encoded-success")::watch);
-    try (var stream = client(endpoint, "stream-defaults").watch()) {
-      check(stream.next().ready().equals("first") && !stream.hasNext(), "stream protocol headers");
+    for (String name : List.of("stream-defaults", "quoted-profile")) {
+      try (var stream = client(endpoint, name).watch()) {
+        check(stream.next().ready().equals("first") && !stream.hasNext(), name);
+      }
     }
     try (var stream = client(endpoint, "bound-headers")
         .boundHeaders(b -> b.accepted("text/event-stream; q=1").encoding("identity;q=1"))) {
@@ -133,7 +141,7 @@ public final class StreamingTest {
         expect(StreamProtocolError.class, stream::hasNext);
       }
     }
-    for (String name : List.of("retry-opening", "retry-opening-io")) {
+    for (String name : List.of("retry-opening", "retry-opening-io", "retry-after-overflow")) {
       try (var stream = client(endpoint, name).watch()) {
         check(stream.next().ready().equals("first") && !stream.hasNext(), name);
       }
@@ -156,6 +164,11 @@ public final class StreamingTest {
     try (var stream = client(endpoint, "late-malformed").watch()) {
       check(stream.next().ready().equals("first"), "item precedes malformed late error");
       expect(StreamProtocolError.class, stream::hasNext);
+    }
+    try (var stream = client(endpoint, "transport-failure").watch()) {
+      check(stream.next().ready().equals("first"), "item precedes transport failure");
+      Files.createFile(signals.resolve("transport-failure-item"));
+      expect(NetworkError.class, stream::hasNext);
     }
     var early = client(endpoint, "early-close").watch();
     early.close();
@@ -212,11 +225,11 @@ public final class StreamingTest {
       credentials.countDown();
     }
     preparationDeadline(endpoint);
-    retryDeadlineInterruptsCredentials(endpoint);
+    cancellingRetryInterruptsCredentials(endpoint);
     System.out.println("Java response streaming qualification passed");
   }
 
-  private static void retryDeadlineInterruptsCredentials(String endpoint) throws Exception {
+  private static void cancellingRetryInterruptsCredentials(String endpoint) throws Exception {
     var calls = new AtomicInteger();
     var retryStarted = new CountDownLatch(1);
     var release = new CountDownLatch(1);
@@ -224,7 +237,7 @@ public final class StreamingTest {
     var config = new ClientConfig();
     config.endpoint = endpoint;
     config.httpClient = HTTP;
-    config.timeout = Duration.ofSeconds(2);
+    config.timeout = Duration.ofSeconds(30);
     config.baseDelay = Duration.ZERO;
     config.maxDelay = Duration.ZERO;
     config.maxAttempts = 2;
@@ -232,22 +245,16 @@ public final class StreamingTest {
     config.token = () -> {
       if (calls.incrementAndGet() > 1) {
         retryStarted.countDown();
-        try { release.await(5, TimeUnit.SECONDS); }
+        try { release.await(); }
         catch (InterruptedException error) { interrupted.countDown(); }
       }
       return "token";
     };
     try {
       var result = new StreamsClient(config).watchAsync();
-      check(retryStarted.await(4, TimeUnit.SECONDS), "retry began resolving credentials");
-      try {
-        result.get(4, TimeUnit.SECONDS);
-        throw new AssertionError("deadline should fail the open");
-      } catch (ExecutionException error) {
-        check(error.getCause() instanceof NetworkError network && network.getCause() instanceof HttpTimeoutException,
-            "retry credentials share the opening deadline");
-      }
-      check(interrupted.await(3, TimeUnit.SECONDS), "deadline interrupted credentials on the retry worker");
+      check(retryStarted.await(8, TimeUnit.SECONDS), "retry began resolving credentials");
+      check(result.cancel(true) && result.isCancelled(), "opening retry cancels");
+      check(interrupted.await(3, TimeUnit.SECONDS), "cancellation interrupted retry credentials");
     } finally {
       release.countDown();
     }

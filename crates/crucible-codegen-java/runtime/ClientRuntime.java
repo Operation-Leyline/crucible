@@ -833,6 +833,10 @@ final class ClientRuntime {
     long remaining = remaining(start);
     if (remaining <= 0) throw new HttpTimeoutException("request deadline exceeded");
     Map<String, String> headers = new LinkedHashMap<>(prepared.headers());
+    if (streaming) {
+      streamHeader(headers, "accept", "text/event-stream", prepared.boundAccept());
+      streamHeader(headers, "accept-encoding", "identity", prepared.boundAcceptEncoding());
+    }
     var request =
         new ClientConfig.Request(
             prepared.uri(),
@@ -849,8 +853,6 @@ final class ClientRuntime {
       throw new IllegalArgumentException(
           "refusing credentials over plaintext HTTP outside loopback");
     if (streaming) {
-      streamHeader(headers, "accept", "text/event-stream", prepared.boundAccept());
-      streamHeader(headers, "accept-encoding", "identity", prepared.boundAcceptEncoding());
       remaining = remaining(start);
       if (remaining <= 0) throw new HttpTimeoutException("request deadline exceeded");
     }
@@ -978,8 +980,8 @@ final class ClientRuntime {
       try {
         BigDecimal seconds = new BigDecimal(text);
         if (seconds.signum() >= 0)
-          return seconds.movePointRight(9).min(BigDecimal.valueOf(Long.MAX_VALUE)).longValue();
-      } catch (NumberFormatException ignored) {
+          return seconds.scaleByPowerOfTen(9).min(BigDecimal.valueOf(Long.MAX_VALUE)).longValue();
+      } catch (NumberFormatException | ArithmeticException ignored) {
       }
       try {
         long nanos =
