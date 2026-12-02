@@ -513,8 +513,8 @@ static status decode_failure(arena *storage, const yyjson_val *schema, const yyj
         if (!code) code = crucible_generated_json_own(storage, typed, &value, &ignored);
         if (!code) code = crucible_generated_model_decode_scoped(storage, descriptor, value, &result->modeled_error, scope, &ignored);
         if (!code) result->error_shape = descriptor;
-        else if (code == OOM || code == crucible_generated_cancelled || code == crucible_generated_deadline) { if (issue) *issue = ignored; return code; }
-        else if (late && code) { if (issue) *issue = ignored; return code; }
+        else if (code == OOM) { if (issue) *issue = ignored; return code; }
+        else if (late || code == crucible_generated_cancelled || code == crucible_generated_deadline) { if (issue) *issue = ignored; return code; }
     }
     return OK;
 }
