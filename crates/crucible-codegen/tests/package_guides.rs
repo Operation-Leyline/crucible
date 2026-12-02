@@ -201,6 +201,74 @@ fn a_git_release_is_installed_from_its_tag() {
 }
 
 #[test]
+fn go_and_swift_git_guides_use_the_selected_tag() {
+    let service = common::load("weather");
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("crucible-sdk.toml");
+    for (template, go_install, swift_requirement) in [
+        (
+            "v{version}",
+            "go get example.test/weather@v2.3.4",
+            r#"from: "2.3.4""#,
+        ),
+        (
+            "sdk-v{version}",
+            "go get example.test/weather@sdk-v2.3.4",
+            r#"revision: "sdk-v2.3.4""#,
+        ),
+        (
+            "{version}",
+            "go get example.test/weather@2.3.4",
+            r#"from: "2.3.4""#,
+        ),
+        (
+            "sdk-$'v{version}",
+            r#"go get 'example.test/weather@sdk-$'\''v2.3.4'"#,
+            r#"revision: "sdk-$'v2.3.4""#,
+        ),
+    ] {
+        std::fs::write(
+            &path,
+            format!(
+                r#"schema_version = 1
+model = "model"
+
+[sdk.go]
+package = "weather"
+module_path = "example.test/weather"
+out = "generated/go"
+channel = {{ git = "https://example.test/go.git", tag = "{template}" }}
+
+[sdk.swift]
+package = "WeatherSdk"
+module_name = "WeatherSdk"
+out = "generated/swift"
+channel = {{ git = "https://example.test/swift.git", install_url = "https://download.example/WeatherSdk.git", tag = "{template}" }}
+"#
+            ),
+        )
+        .unwrap();
+        let file = crucible_codegen::sdk::load(&path).unwrap();
+        let swift_install = format!(
+            r#".package(url: "https://download.example/WeatherSdk.git", {swift_requirement}),"#
+        );
+        for (language, expected) in [("go", go_install), ("swift", &swift_install)] {
+            let client = file.sdks[language].client(&file, Some("2.3.4")).unwrap();
+            let files = client.emit(&service).unwrap();
+            let (readme, agents) = guides(&files);
+            assert!(
+                readme.lines().any(|line| line == expected),
+                "{language} ({template}): expected {expected}\n{readme}"
+            );
+            assert!(
+                agents.contains(&format!("`{expected}`")),
+                "{language} ({template}): expected {expected}\n{agents}"
+            );
+        }
+    }
+}
+
+#[test]
 fn rust_git_guides_use_the_sdk_release_version_with_a_custom_readme() {
     let (_directory, file) =
         rust_sdk(r#"git = "https://github.com/example/weather-rs.git", tag = "sdk-v{version}""#);

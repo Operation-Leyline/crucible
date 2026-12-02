@@ -288,6 +288,14 @@ fn emit_package(
     {
         errors.push(&service.id, "Go module path contains invalid characters");
     }
+    if let Some(git) = &options.metadata.git
+        && (git.tag.contains('@') || git.tag.starts_with(['<', '>']))
+    {
+        errors.push(
+            &service.id,
+            format!("Go cannot install Git tag {:?}: `go get` uses `@` for version queries and leading `<` or `>` for version ranges", git.tag),
+        );
+    }
     let mut names: BTreeSet<String> = [
         "Config",
         "HTTPClient",

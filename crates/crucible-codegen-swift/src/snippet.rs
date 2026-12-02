@@ -421,30 +421,29 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
     guide.metadata = options.metadata.clone();
     let version = Some(options.package_version.clone()).filter(|v| !v.is_empty());
     let package = &options.package_name;
-    // SwiftPM installs from the Git repository the package is published
-    // to, which generation does not know: a repository named for the
-    // package gives the `package:` identity below.
-    // SwiftPM installs from the Git repository the package is released
-    // to: the channel's, else the configured repository. Without either
-    // the README names no URL rather than a made-up one.
-    let repository = options
-        .metadata
-        .git
-        .as_ref()
-        .map(|git| git.url.clone())
-        .or_else(|| options.metadata.repository.clone());
+    let git = options.metadata.git.as_ref();
+    let repository = git
+        .map(|git| git.url.as_str())
+        .or(options.metadata.repository.as_deref());
     match repository {
         Some(url) => {
+            // SwiftPM recognizes semantic version tags with or without a
+            // leading v. Select any other tag as an explicit Git revision.
+            let requirement = match (git, version.as_deref()) {
+                (Some(git), version)
+                    if version != Some(git.tag.strip_prefix('v').unwrap_or(&git.tag)) =>
+                {
+                    format!("revision: {}", literal(&git.tag))
+                }
+                (_, Some(version)) => format!("from: {}", literal(version)),
+                (_, None) => "branch: \"main\"".to_owned(),
+            };
             guide.manifest = Some((
                 "swift".to_owned(),
                 format!(
                     ".package(url: {url}, {requirement}),\n\
                      .product(name: {module}, package: {identity}), // in the dependencies of the target that calls the API\n",
-                    url = literal(&url),
-                    requirement = match &version {
-                        Some(version) => format!("from: {}", literal(version)),
-                        None => "branch: \"main\"".to_owned(),
-                    },
+                    url = literal(url),
                     module = literal(&options.module_name),
                     identity = literal(package),
                 ),
