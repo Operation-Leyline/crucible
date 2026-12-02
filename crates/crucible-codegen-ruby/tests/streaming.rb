@@ -46,17 +46,19 @@ sdk.publish(Streams::PublishInput.new(topic: 'test')) do |events|
 end
 sdk.close
 
-%w[opening gzip gzip-members deflate raw-deflate].each do |name|
+%w[opening gzip gzip-members gzip-padding deflate raw-deflate].each do |name|
   sdk = client(name, max_attempts: 1)
   error = raises(Streams::WorkFailed) { sdk.watch }
   raise 'Modeled opening error lost' unless error.metadata.status == 503 && error.message == 'open failed' && error.reason.value == 'broken'
   sdk.close
 end
-sdk = client('oversized-error', max_attempts: 1, max_stream_event_bytes: 256)
-error = raises(Streams::StreamsException) { sdk.watch }
-raise 'Oversized error lost headers or exposed its prefix' unless error.metadata.status == 503 &&
-  error.metadata.name == 'WorkFailed' && error.message != 'open failed'
-sdk.close
+%w[oversized-error gzip-truncated-member].each do |name|
+  sdk = client(name, max_attempts: 1, max_stream_event_bytes: 256)
+  error = raises(Streams::StreamsException) { sdk.watch }
+  raise 'Invalid error lost headers or exposed its prefix' unless error.metadata.status == 503 &&
+    error.metadata.name == 'WorkFailed' && error.message != 'open failed'
+  sdk.close
+end
 
 %w[retry retry-truncated-opening].each do |name|
   sdk = client(name)

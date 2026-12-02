@@ -475,7 +475,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
              throughout iteration. Malformed or truncated streams throw \
              `{namespace}\\Runtime\\StreamProtocolError`. Late modeled failures throw their generated \
              error class. A custom transport must implement `{namespace}\\Runtime\\StreamingHttpTransport` \
-             to open streams."
+             to open streams. The client never replays an opened stream."
         );
     }
     guide.retries = format!(

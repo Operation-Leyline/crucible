@@ -123,7 +123,10 @@ final class ResponseStream implements \IteratorAggregate
                 if ($consumed < 1) return null;
                 $offset += $consumed;
             } while (inflate_get_status($inflater) !== ZLIB_STREAM_END);
-            if (substr($bytes, $offset, 2) !== "\x1F\x8B") return $output;
+            if ($offset === $length) return $output;
+            if (substr($bytes, $offset, 2) !== "\x1F\x8B") {
+                return strspn($bytes, "\0", $offset) === $length - $offset ? $output : null;
+            }
         }
     }
 

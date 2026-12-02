@@ -415,7 +415,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
              The total timeout and cancellation apply throughout iteration. Malformed or truncated \
              streams raise `{module}::Runtime::StreamProtocolError`. Late modeled failures \
              raise their generated error class. A custom transport needs `open_stream(request, scope:)` \
-             to open streams."
+             to open streams. The client never replays an opened stream."
         );
     }
     guide.retries = format!(

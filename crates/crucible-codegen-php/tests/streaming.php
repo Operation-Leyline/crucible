@@ -62,16 +62,18 @@ check($events->metadata->status === 200 && $events->metadata->headers['x-request
 check($first instanceof ProgressReady && $first->value === 'first' && $second instanceof ProgressUpdate && $second->value->text === 'second', 'Missing modeled values');
 $sdk->close();
 
-foreach (['opening', 'gzip', 'gzip-members', 'deflate', 'raw-deflate'] as $name) {
+foreach (['opening', 'gzip', 'gzip-members', 'gzip-padding', 'deflate', 'raw-deflate'] as $name) {
     $sdk = client($name, maxAttempts: 1);
     $error = throws(WorkFailed::class, fn() => $sdk->watch());
     check($error->metadata->status === 503 && $error->getMessage() === 'open failed' && $error->reason->value === 'broken', 'Modeled opening error lost');
     $sdk->close();
 }
-$sdk = client('oversized-error', maxAttempts: 1, maxStreamEventBytes: 256);
-$error = throws(ServiceError::class, fn() => $sdk->watch());
-check($error->metadata->status === 503 && $error->metadata->name === 'WorkFailed' && $error->getMessage() !== 'open failed', 'Oversized error lost headers or exposed its prefix');
-$sdk->close();
+foreach (['oversized-error', 'gzip-truncated-member'] as $name) {
+    $sdk = client($name, maxAttempts: 1, maxStreamEventBytes: 256);
+    $error = throws(ServiceError::class, fn() => $sdk->watch());
+    check($error->metadata->status === 503 && $error->metadata->name === 'WorkFailed' && $error->getMessage() !== 'open failed', 'Invalid error lost headers or exposed its prefix');
+    $sdk->close();
+}
 foreach (['retry', 'retry-truncated-opening'] as $name) {
     $sdk = client($name);
     check(count(iterator_to_array($sdk->watch())) === 1, 'Retry failed');

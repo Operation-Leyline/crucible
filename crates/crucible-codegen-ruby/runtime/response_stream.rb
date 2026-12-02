@@ -114,7 +114,10 @@ module CrucibleGenerated
           end
           return output if offset == bytes.bytesize
           return nil unless multiple
-          return output if bytes.byteslice(offset, 2) != "\x1f\x8b".b
+          if bytes.byteslice(offset, 2) != "\x1f\x8b".b
+            return output if bytes.byteslice(offset..).each_byte.all?(&:zero?)
+            return nil
+          end
         end
       rescue ::Zlib::Error
         nil

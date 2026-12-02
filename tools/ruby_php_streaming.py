@@ -17,7 +17,8 @@ ITEM = b'data: {"ready":"first"}\n\n'
 COMPLETE = b'event: crucible.complete\ndata: {}\n\n'
 VECTORS = ROOT / "tests/conformance/response-stream.json"
 HELD = {"close-before", "cancel-before", "close-mid", "cancel-mid", "deadline"}
-OPENING_ERRORS = {"opening", "gzip", "gzip-members", "deflate", "raw-deflate", "oversized-error"}
+GZIP_ERRORS = {"gzip", "gzip-members", "gzip-padding", "gzip-truncated-member", "oversized-error"}
+OPENING_ERRORS = GZIP_ERRORS | {"opening", "deflate", "raw-deflate"}
 RETRIED = {"retry", "retry-truncated-opening"}
 
 
@@ -70,7 +71,7 @@ def server():
                 # The HTTP identity must outrank a legacy body discriminator.
                 wire = b'{"__type":"ValidationError","message":"open failed","reason":"broken"}'
                 extra = b"X-Crucible-Error: WorkFailed\r\n"
-                if name in {"gzip", "gzip-members", "oversized-error", "retry"}:
+                if name in GZIP_ERRORS or name == "retry":
                     extra += b"Content-Encoding: gzip\r\n"
                     if name == "oversized-error":
                         wire += b" " * 4096
@@ -78,6 +79,10 @@ def server():
                         wire = gzip.compress(wire[:22]) + gzip.compress(b"") * 64 + gzip.compress(wire[22:])
                     else:
                         wire = gzip.compress(wire)
+                    if name == "gzip-padding":
+                        wire += b"\x00\x00"
+                    if name == "gzip-truncated-member":
+                        wire += b"\x1f"
                     if name == "oversized-error" and not len(wire) < 256 < len(gzip.decompress(wire)):
                         raise AssertionError("oversized error must exceed the limit only after inflation")
                 elif name in {"deflate", "raw-deflate"}:
