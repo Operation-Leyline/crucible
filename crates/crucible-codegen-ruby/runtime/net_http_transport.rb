@@ -6,7 +6,10 @@ module CrucibleGenerated
     # The default transport, built on `Net::HTTP`: keeps one connection open
     # between calls, never follows redirects, and honors the call deadline and
     # cancellation. Implement `send_request(request, read_body:, scope:)`
-    # and `close` to plug in a different HTTP stack.
+    # and `close` to plug in a different HTTP stack. For streaming also
+    # implement `open_stream(request, scope:)`, returning a body with
+    # `metadata` (an HttpResponse), `next_chunk` (raw bytes or nil at EOF),
+    # and idempotent `close`.
     class NetHttpTransport
       def initialize
         @mutex, @http, @origin, @closed = ::Mutex.new, nil, nil, false
@@ -50,8 +53,15 @@ module CrucibleGenerated
         end
       end
       def open_stream(request, scope:)
-        raise ::IOError, 'Transport is closed' if @closed
-        NetHttpStream.new(request, scope)
+        scope.check
+        scope.wait(0.01) until @mutex.try_lock
+        begin
+          raise ::IOError, 'Transport is closed' if @closed
+          body = NetHttpStream.new(request, scope)
+        ensure
+          @mutex.unlock
+        end
+        body.open
       end
       private
       def disconnect

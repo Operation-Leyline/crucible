@@ -409,7 +409,14 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
          `timeout:` raises `{module}::Runtime::DeadlineError`."
     );
     if crate::has_streams(service) {
-        guide.errors.push_str(" A streaming call opens a single-use Runtime::ResponseStream. The block form closes it on exit. With the returned stream, use ensure and close. The total timeout and cancellation apply throughout iteration. Malformed or truncated streams raise Runtime::StreamProtocolError, and late modeled failures raise their generated error class. The client never replays an opened stream.");
+        guide.streaming = format!(
+            "A streaming call opens a single-use `{module}::Runtime::ResponseStream`. \
+             The block form closes it on exit. With the returned stream, call `close` in `ensure`. \
+             The total timeout and cancellation apply throughout iteration. Malformed or truncated \
+             streams raise `{module}::Runtime::StreamProtocolError`. Late modeled failures \
+             raise their generated error class. A custom transport needs `open_stream(request, scope:)` \
+             to open streams."
+        );
     }
     guide.retries = format!(
         "Set `max_attempts:` in `{module}::Runtime::ClientConfig` to change the attempt limit \

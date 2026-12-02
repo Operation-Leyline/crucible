@@ -26,6 +26,9 @@ module CrucibleGenerated
         output
       end
       def stream(name, input, cancellation: nil)
+        unless @transport.respond_to?(:open_stream)
+          raise ::ArgumentError, 'Streaming operations require a transport with open_stream(request, scope:)'
+        end
         scope = CallScope.new(@config.timeout, cancellation)
         scope.check
         op = operation(name)
@@ -177,8 +180,24 @@ module CrucibleGenerated
           request = Authentication.apply(request, op, @config, scope)
           begin
             if streaming
-              raise ::ArgumentError, 'Transport does not support streaming' unless @transport.respond_to?(:open_stream)
               body = @transport.open_stream(request, scope: scope)
+              stream = nil
+              begin
+                scope.check
+                if (200...300).cover?(body.metadata.status)
+                  target = op.fetch('output')
+                  stream = ResponseStream.new(body, scope, limit: @config.max_stream_event_bytes,
+                    item: ->(raw) { @codec.decode(@codec.document(target, raw, encode: false), @codec.context(target)) },
+                    failure: ->(name, status, fields, opening) {
+                      metadata = HttpResponse.new(status, headers: opening.headers.merge('x-crucible-error' => name))
+                      failure(op, metadata, late: fields)
+                    })
+                  return stream
+                end
+                response = ResponseStream.opening_error(body, @config.max_stream_event_bytes)
+              ensure
+                body.close unless stream
+              end
             else
               response = @transport.send_request(request, read_body: read_body, scope: scope)
             end
@@ -188,24 +207,7 @@ module CrucibleGenerated
             scope.wait(retry_delay(attempt, nil))
             next
           end
-          if streaming
-            begin
-              scope.check
-              if (200...300).cover?(body.metadata.status)
-                target = op.fetch('output')
-                return ResponseStream.new(body, scope, limit: @config.max_stream_event_bytes,
-                  item: ->(raw) { @codec.decode(@codec.document(target, raw, encode: false), @codec.context(target)) },
-                  failure: ->(name, status, fields, opening) {
-                    metadata = HttpResponse.new(status, headers: opening.headers.merge('x-crucible-error' => name))
-                    failure(op, metadata, late: fields)
-                  })
-              end
-              response = ResponseStream.opening_error(body, @config.max_stream_event_bytes)
-            rescue ::Exception
-              body.close
-              raise
-            end
-          else
+          unless streaming
             scope.check
             return success(op, response) if (200...300).cover?(response.status)
           end

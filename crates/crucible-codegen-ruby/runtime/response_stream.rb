@@ -92,15 +92,11 @@ module CrucibleGenerated
         when 'deflate' then inflate(bytes, limit, 15) || inflate(bytes, limit, -15)
         end
         HttpResponse.new(metadata.status, headers: metadata.headers, body: decoded || ''.b)
-      rescue NetworkError
-        metadata
-      ensure
-        body.close
       end
 
       def self.inflate(bytes, limit, window, multiple: false)
         output, offset = +''.b, 0
-        (multiple ? 64 : 1).times do
+        loop do
           inflater = ::Zlib::Inflate.new(window)
           begin
             until inflater.finished?
@@ -117,9 +113,9 @@ module CrucibleGenerated
             inflater.close
           end
           return output if offset == bytes.bytesize
-          return output if multiple && bytes.byteslice(offset, 2) != "\x1f\x8b".b
+          return nil unless multiple
+          return output if bytes.byteslice(offset, 2) != "\x1f\x8b".b
         end
-        nil
       rescue ::Zlib::Error
         nil
       end

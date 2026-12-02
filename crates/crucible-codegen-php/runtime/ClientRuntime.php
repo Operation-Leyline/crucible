@@ -42,6 +42,9 @@ final class ClientRuntime
     }
     public function stream(string $name, WireModel $input, ?CancellationToken $cancellation = null): ResponseStream
     {
+        if (!$this->transport instanceof StreamingHttpTransport) {
+            throw new \InvalidArgumentException('Streaming operations require a StreamingHttpTransport');
+        }
         $scope = new CallScope($this->config->timeout, $cancellation);
         $scope->check();
         $op = $this->operation($name);
@@ -182,8 +185,24 @@ final class ClientRuntime
             $readBody = $bindings->get('body') !== [] || $bindings->get('payload') !== null;
             try {
                 if ($streaming) {
-                    if (!is_callable([$this->transport, 'openStream'])) throw new \InvalidArgumentException('Transport does not support streaming');
                     $body = $this->transport->openStream($request, $scope);
+                    $stream = null;
+                    try {
+                        $scope->check();
+                        $metadata = $body->metadata();
+                        if ($metadata->status >= 200 && $metadata->status < 300) {
+                            $target = $op->get('output');
+                            $stream = new ResponseStream($body, $scope, $this->config->maxStreamEventBytes,
+                                fn(mixed $raw) => $this->codec->decode($this->codec->document($target, $raw, false), $this->codec->context($target)),
+                                fn(string $name, int $status, JsonObject $fields, HttpResponse $opening) =>
+                                    $this->failure($op, new HttpResponse($status, array_replace($opening->headers, ['x-crucible-error' => $name])), $fields),
+                            );
+                            return $stream;
+                        }
+                        $response = ResponseStream::openingError($body, $this->config->maxStreamEventBytes);
+                    } finally {
+                        if ($stream === null) $body->close();
+                    }
                 } else {
                     $response = $this->transport->send($request, $readBody, $scope);
                 }
@@ -194,23 +213,7 @@ final class ClientRuntime
                 $scope->sleep($this->retryDelay($attempt,null));
                 continue;
             }
-            if ($streaming) {
-                try {
-                    $scope->check();
-                    if ($body->metadata->status >= 200 && $body->metadata->status < 300) {
-                        $target = $op->get('output');
-                        return new ResponseStream($body, $scope, $this->config->maxStreamEventBytes,
-                            fn(mixed $raw) => $this->codec->decode($this->codec->document($target, $raw, false), $this->codec->context($target)),
-                            fn(string $name, int $status, JsonObject $fields, HttpResponse $opening) =>
-                                $this->failure($op, new HttpResponse($status, array_replace($opening->headers, ['x-crucible-error' => $name])), $fields),
-                        );
-                    }
-                    $response = ResponseStream::openingError($body, $this->config->maxStreamEventBytes);
-                } catch (\Throwable $error) {
-                    $body->close();
-                    throw $error;
-                }
-            } else {
+            if (!$streaming) {
                 $scope->check();
                 if ($response->status >= 200 && $response->status < 300) return $this->success($op,$response);
             }

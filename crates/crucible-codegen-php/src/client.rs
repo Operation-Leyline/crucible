@@ -79,6 +79,12 @@ fn operation_docs(
             .to_string(),
     );
     tags.push(format!("@return {output} the service's response"));
+    if op.response_mode == ResponseMode::ServerStream {
+        tags.push(
+            "@throws Runtime\\StreamProtocolError when opening or consuming an invalid stream"
+                .to_owned(),
+        );
+    }
     for name in docs::operation_errors(service, op) {
         tags.push(format!("@throws \\{namespace}\\{name}"));
     }

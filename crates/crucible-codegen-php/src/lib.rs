@@ -322,6 +322,14 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
                 "StreamProtocolError",
                 include_str!("../runtime/StreamProtocolError.php"),
             ),
+            (
+                "StreamingHttpTransport",
+                include_str!("../runtime/StreamingHttpTransport.php"),
+            ),
+            (
+                "StreamingResponseBody",
+                include_str!("../runtime/StreamingResponseBody.php"),
+            ),
         ] {
             files.push(File {
                 path: format!("src/Runtime/{name}.php"),
@@ -392,6 +400,12 @@ fn package_docs(service: &Service, options: &Options) -> Vec<File> {
 
 fn runtime(service: &Service, source: &str) -> String {
     let mut source = crucible_codegen_common::service_exception_runtime(service, source);
+    if has_streams(service) {
+        source = source.replace(
+            "implements HttpTransport",
+            "implements StreamingHttpTransport",
+        );
+    }
     if service.error_docs_base.is_some() {
         source = source.replace(
             "$validErrorObject = strspn($response->body, \" \\t\\r\\n\") === strlen($response->body);",
@@ -416,6 +430,8 @@ fn runtime(service: &Service, source: &str) -> String {
         match line.trim() {
             "// BEGIN ERROR DOCUMENTATION" => include = service.error_docs_base.is_some(),
             "// END ERROR DOCUMENTATION" => include = true,
+            "// BEGIN SERVER STREAMING" => include = has_streams(service),
+            "// END SERVER STREAMING" => include = true,
             _ if include => {
                 result.push_str(line);
                 result.push('\n');

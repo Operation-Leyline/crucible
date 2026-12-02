@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 use Streams\{HeaderFailure, ProgressReady, ProgressUnknownVariant, ProgressUpdate, PublishInput, StreamsClient, WorkFailed};
 use Streams\Runtime\{CancellationToken, CancelledException, ClientConfig, HttpRequest, ServiceError, StreamProtocolError, TimeoutException};
+use Streams\Runtime\{CallScope, CurlTransport, HttpResponse, StreamingHttpTransport, StreamingResponseBody};
 
 require getenv('CRUCIBLE_STREAM_PACKAGE') . '/vendor/autoload.php';
 
@@ -71,9 +72,32 @@ $sdk = client('oversized-error', maxAttempts: 1, maxStreamEventBytes: 256);
 $error = throws(ServiceError::class, fn() => $sdk->watch());
 check($error->metadata->status === 503 && $error->metadata->name === 'WorkFailed' && $error->getMessage() !== 'open failed', 'Oversized error lost headers or exposed its prefix');
 $sdk->close();
-$sdk = client('retry');
-check(count(iterator_to_array($sdk->watch())) === 1, 'Retry failed');
+foreach (['retry', 'retry-truncated-opening'] as $name) {
+    $sdk = client($name);
+    check(count(iterator_to_array($sdk->watch())) === 1, 'Retry failed');
+    $sdk->close();
+}
+
+$transport = new class implements StreamingHttpTransport {
+    public int $opened = 0;
+    private CurlTransport $native;
+    public function __construct() { $this->native = new CurlTransport(); }
+    public function openStream(HttpRequest $request, CallScope $scope): StreamingResponseBody
+    {
+        $this->opened++;
+        return $this->native->openStream($request, $scope);
+    }
+    public function send(HttpRequest $request, bool $readBody, CallScope $scope): HttpResponse
+    {
+        throw new LogicException('Unexpected unary request');
+    }
+    public function close(): void { $this->native->close(); }
+};
+$sdk = client('custom', transport: $transport);
+check(count(iterator_to_array($sdk->watch())) === 1 && $transport->opened === 1, 'Custom transport bypassed');
 $sdk->close();
+$transport->close();
+
 $sdk = client('late');
 $error = throws(HeaderFailure::class, fn() => iterator_to_array($sdk->watch()));
 check($error->reason->value === 'broken' && $error->metadata->status === 409, 'Late field decoded as a header');

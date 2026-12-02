@@ -434,7 +434,7 @@ clients cancel promptly.
 ## Current support
 
 Rust servers, Rust clients, TypeScript web/Node clients, Python sync/async clients,
-Go clients and C# clients implement profile 1. Other clients diagnose `server-streaming`
+and Go, C#, Ruby, and PHP clients implement profile 1. Other clients diagnose `server-streaming`
 instead of emitting a unary API. OpenAPI includes
 SSE and `x-crucible-stream` item/control metadata. Static references, explorer,
 MCP, and direct invocation still refuse streams.

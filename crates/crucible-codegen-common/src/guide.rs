@@ -71,6 +71,8 @@ pub struct Guide {
     pub auth: String,
     /// How a caller pages through a paginated operation.
     pub pagination: String,
+    /// How a caller consumes and closes a response stream.
+    pub streaming: String,
     /// How a caller tells the modelled errors apart.
     pub errors: String,
     /// The language's retry configuration, after the shared retry rules.
@@ -645,6 +647,13 @@ fn sections(service: &Service, surface: &Surface, guide: &Guide) -> Vec<Section>
         }
         out.push(section("pagination", "Pagination", pagination));
     }
+    if !guide.streaming.is_empty() {
+        out.push(section(
+            "streaming",
+            "Response streams",
+            guide.streaming.clone(),
+        ));
+    }
     if has_errors(service)
         && let Some(errors) = fill(&guide.errors, service, surface)
     {
@@ -836,6 +845,9 @@ pub fn agents(service: &Service, surface: &Surface, guide: &Guide) -> String {
     ));
     if let Some(pagination) = fill(&guide.pagination, service, surface) {
         out.push_str(&format!("- Pagination: {pagination}\n"));
+    }
+    if !guide.streaming.is_empty() {
+        out.push_str(&format!("- Response streams: {}\n", guide.streaming));
     }
     if has_errors(service)
         && let Some(errors) = fill(&guide.errors, service, surface)

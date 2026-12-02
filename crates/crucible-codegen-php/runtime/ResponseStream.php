@@ -16,13 +16,13 @@ final class ResponseStream implements \IteratorAggregate
 
     /** @param \Closure(mixed): T $item */
     public function __construct(
-        private readonly object $body,
+        private readonly StreamingResponseBody $body,
         private readonly CallScope $scope,
         private readonly int $limit,
         private readonly \Closure $item,
         private readonly \Closure $failure,
     ) {
-        $this->metadata = $body->metadata;
+        $this->metadata = $body->metadata();
         self::validateProfile($this->metadata->headers);
     }
 
@@ -76,54 +76,55 @@ final class ResponseStream implements \IteratorAggregate
         }
     }
 
-    public static function openingError(object $body, int $limit): HttpResponse
+    public static function openingError(StreamingResponseBody $body, int $limit): HttpResponse
     {
-        try {
-            $metadata = $body->metadata;
-            $encoded = '';
-            while (($chunk = $body->nextChunk()) !== null) {
-                // An oversized prefix must never be passed to the error decoder.
-                if (strlen($encoded) + strlen($chunk) > $limit) return $metadata;
-                $encoded .= $chunk;
-            }
-            $encoding = strtolower(trim($metadata->headers['content-encoding'] ?? 'identity'));
-            $decoded = match ($encoding) {
-                '', 'identity' => $encoded,
-                'gzip', 'x-gzip' => self::inflate($encoded, $limit, ZLIB_ENCODING_GZIP, true),
-                'deflate' => self::inflate($encoded, $limit, ZLIB_ENCODING_DEFLATE) ??
-                    self::inflate($encoded, $limit, ZLIB_ENCODING_RAW),
-                default => null,
-            };
-            return new HttpResponse($metadata->status, $metadata->headers, $decoded ?? '');
-        } catch (NetworkException) {
-            return $metadata;
-        } finally {
-            $body->close();
+        $metadata = $body->metadata();
+        $encoded = '';
+        while (($chunk = $body->nextChunk()) !== null) {
+            // An oversized prefix must never be passed to the error decoder.
+            if (strlen($encoded) + strlen($chunk) > $limit) return $metadata;
+            $encoded .= $chunk;
         }
+        $encoding = strtolower(trim($metadata->headers['content-encoding'] ?? 'identity'));
+        $decoded = match ($encoding) {
+            '', 'identity' => $encoded,
+            'gzip', 'x-gzip' => self::inflateGzip($encoded, $limit),
+            'deflate' => self::inflateDeflate($encoded, $limit),
+            default => null,
+        };
+        return new HttpResponse($metadata->status, $metadata->headers, is_string($decoded) ? $decoded : '');
     }
 
-    private static function inflate(string $bytes, int $limit, int $encoding, bool $multiple = false): ?string
+    private static function inflateDeflate(string $bytes, int $limit): string|false
+    {
+        $output = @gzuncompress($bytes, $limit);
+        return $output === false ? @gzinflate($bytes, $limit) : $output;
+    }
+
+    private static function inflateGzip(string $bytes, int $limit): ?string
     {
         $output = '';
         $offset = 0;
         $length = strlen($bytes);
-        for ($member = 0; $member < ($multiple ? 64 : 1); $member++) {
-            $inflater = inflate_init($encoding);
+        while (true) {
+            $inflater = inflate_init(ZLIB_ENCODING_GZIP);
             do {
                 if ($offset === $length) return null;
-                // Bound the expansion of each native call, as well as the total.
+                // DEFLATE can produce 258 bytes per two bits. Reserve one
+                // match for a code split across input chunks. Near the limit,
+                // feed a single byte, bounding temporary overflow to 1,290 bytes.
+                $remaining = $limit - strlen($output);
+                $size = max(1, min(512, intdiv($remaining - 258, 1032)));
                 $before = inflate_get_read_len($inflater);
-                $part = @inflate_add($inflater, substr($bytes, $offset, 512), ZLIB_SYNC_FLUSH);
+                $part = @inflate_add($inflater, substr($bytes, $offset, $size), ZLIB_SYNC_FLUSH);
                 if ($part === false || strlen($part) + strlen($output) > $limit) return null;
                 $output .= $part;
                 $consumed = inflate_get_read_len($inflater) - $before;
                 if ($consumed < 1) return null;
                 $offset += $consumed;
             } while (inflate_get_status($inflater) !== ZLIB_STREAM_END);
-            if ($offset === $length) return $output;
-            if ($multiple && substr($bytes, $offset, 2) !== "\x1F\x8B") return $output;
+            if (substr($bytes, $offset, 2) !== "\x1F\x8B") return $output;
         }
-        return null;
     }
 
     private static function validateProfile(array $headers): void

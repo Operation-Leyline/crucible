@@ -468,7 +468,15 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         exception = crucible_codegen_common::service_exception_name(service),
     );
     if crate::has_streams(service) {
-        guide.errors.push_str(" A streaming call opens a single-use Runtime\\ResponseStream. Use foreach and close in finally. The total timeout and cancellation apply throughout iteration. Malformed or truncated streams throw Runtime\\StreamProtocolError, and late modeled failures throw their generated error class. The client never replays an opened stream.");
+        let namespace = &options.namespace;
+        guide.streaming = format!(
+            "A streaming call opens a single-use `{namespace}\\Runtime\\ResponseStream`. \
+             Use `foreach` and call `close()` in `finally`. The total timeout and cancellation apply \
+             throughout iteration. Malformed or truncated streams throw \
+             `{namespace}\\Runtime\\StreamProtocolError`. Late modeled failures throw their generated \
+             error class. A custom transport must implement `{namespace}\\Runtime\\StreamingHttpTransport` \
+             to open streams."
+        );
     }
     guide.retries = format!(
         "Pass `maxAttempts` to {config} to change the attempt limit (3, the first included); \

@@ -72,6 +72,32 @@ fn streams_generate_a_native_iterator() {
         snapshot,
         fs::read_to_string(golden).expect("stream client golden")
     );
+    let mut no_modeled_errors = service.clone();
+    for operation in &mut no_modeled_errors.operations {
+        operation.errors.clear();
+    }
+    let files = emit(&no_modeled_errors, &options()).unwrap();
+    for path in ["README.md", "AGENTS.md"] {
+        let guide = files.iter().find(|file| file.path == path).unwrap();
+        assert!(
+            guide
+                .contents
+                .contains("Weather::Runtime::StreamProtocolError")
+        );
+    }
+    let surface = crucible_codegen_ruby::surface(&service, &options());
+    let watch = surface
+        .operations
+        .values()
+        .find(|op| op.method == "watch")
+        .unwrap();
+    let output = watch.output.as_ref().unwrap();
+    assert_eq!(
+        output.type_name,
+        "Weather::Runtime::ResponseStream<Weather::Progress>"
+    );
+    assert_eq!(output.style, "iterator");
+    assert!(output.members.is_empty());
 }
 
 #[test]

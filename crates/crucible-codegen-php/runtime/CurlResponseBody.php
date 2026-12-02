@@ -3,9 +3,9 @@ declare(strict_types=1);
 namespace CrucibleGenerated\Runtime;
 
 /** A dedicated cURL transfer driven only by opening and body reads. */
-final class CurlResponseBody
+final class CurlResponseBody implements StreamingResponseBody
 {
-    public readonly HttpResponse $metadata;
+    private readonly HttpResponse $metadata;
     private ?\CurlHandle $easy = null;
     private ?\CurlMultiHandle $multi = null;
     private bool $added = false;
@@ -82,6 +82,8 @@ final class CurlResponseBody
             throw $error;
         }
     }
+
+    public function metadata(): HttpResponse { return $this->metadata; }
 
     public function nextChunk(): ?string
     {

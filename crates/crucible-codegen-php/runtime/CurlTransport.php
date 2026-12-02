@@ -13,12 +13,14 @@ final class CurlTransport implements HttpTransport
     {
         if (!$this->closed) { curl_multi_close($this->multi); $this->closed = true; }
     }
-    public function openStream(HttpRequest $request, CallScope $scope): CurlResponseBody
+    // BEGIN SERVER STREAMING
+    public function openStream(HttpRequest $request, CallScope $scope): StreamingResponseBody
     {
         if ($this->closed) throw new \LogicException('Transport is closed');
         $request = $request->withHeaders(array_replace($request->headers, ['accept-encoding' => 'identity']));
         return new CurlResponseBody($request, self::requestHeaders($request), $scope);
     }
+    // END SERVER STREAMING
 
     /** @return list<string> */
     private static function requestHeaders(HttpRequest $request): array

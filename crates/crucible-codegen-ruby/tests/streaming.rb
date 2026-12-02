@@ -58,9 +58,35 @@ raise 'Oversized error lost headers or exposed its prefix' unless error.metadata
   error.metadata.name == 'WorkFailed' && error.message != 'open failed'
 sdk.close
 
-sdk = client('retry')
-raise 'Retry failed' unless sdk.watch { |events| events.to_a }.size == 1
+%w[retry retry-truncated-opening].each do |name|
+  sdk = client(name)
+  raise 'Retry failed' unless sdk.watch { |events| events.to_a }.size == 1
+  sdk.close
+end
+
+class CustomTransport
+  attr_reader :opened
+
+  def initialize
+    @native = Runtime::NetHttpTransport.new
+    @opened = 0
+  end
+
+  def open_stream(request, scope:)
+    @opened += 1
+    @native.open_stream(request, scope: scope)
+  end
+
+  def send_request(*, **) = raise('Unexpected unary request')
+  def close = @native.close
+end
+
+transport = CustomTransport.new
+sdk = client('custom', transport: transport)
+raise 'Custom transport bypassed' unless sdk.watch { |events| events.to_a }.size == 1 && transport.opened == 1
 sdk.close
+transport.close
+
 sdk = client('late')
 error = raises(Streams::HeaderFailure) { sdk.watch { |events| events.to_a } }
 raise 'Late field decoded as a header' unless error.reason.value == 'broken' && error.metadata.status == 409

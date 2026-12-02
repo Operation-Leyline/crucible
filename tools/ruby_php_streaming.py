@@ -16,6 +16,9 @@ PROFILE = b"text/event-stream; charset=utf-8; crucible-stream=1"
 ITEM = b'data: {"ready":"first"}\n\n'
 COMPLETE = b'event: crucible.complete\ndata: {}\n\n'
 VECTORS = ROOT / "tests/conformance/response-stream.json"
+HELD = {"close-before", "cancel-before", "close-mid", "cancel-mid", "deadline"}
+OPENING_ERRORS = {"opening", "gzip", "gzip-members", "deflate", "raw-deflate", "oversized-error"}
+RETRIED = {"retry", "retry-truncated-opening"}
 
 
 @contextmanager
@@ -62,7 +65,7 @@ def server():
             if name in cases:
                 case = cases[name]
                 wire = case["wire"].encode() if "wire" in case else bytes.fromhex(case["hex"])
-            elif name in {"opening", "gzip", "gzip-members", "deflate", "raw-deflate", "oversized-error", "retry"} and (name != "retry" or attempt == 1):
+            elif name in OPENING_ERRORS or (name == "retry" and attempt == 1):
                 status, content_type = 503, b"application/json"
                 # The HTTP identity must outrank a legacy body discriminator.
                 wire = b'{"__type":"ValidationError","message":"open failed","reason":"broken"}'
@@ -70,11 +73,13 @@ def server():
                 if name in {"gzip", "gzip-members", "oversized-error", "retry"}:
                     extra += b"Content-Encoding: gzip\r\n"
                     if name == "oversized-error":
-                        wire += b" " * (1024 * 1024)
+                        wire += b" " * 4096
                     if name == "gzip-members":
-                        wire = gzip.compress(wire[:22]) + gzip.compress(wire[22:])
+                        wire = gzip.compress(wire[:22]) + gzip.compress(b"") * 64 + gzip.compress(wire[22:])
                     else:
                         wire = gzip.compress(wire)
+                    if name == "oversized-error" and not len(wire) < 256 < len(gzip.decompress(wire)):
+                        raise AssertionError("oversized error must exceed the limit only after inflation")
                 elif name in {"deflate", "raw-deflate"}:
                     extra += b"Content-Encoding: deflate\r\n"
                     if name == "raw-deflate":
@@ -82,6 +87,8 @@ def server():
                         wire = compressor.compress(wire) + compressor.flush()
                     else:
                         wire = zlib.compress(wire)
+            elif name == "retry-truncated-opening" and attempt == 1:
+                status, content_type, wire = 400, b"application/json", b'{"message": "partial'
             elif name == "post":
                 wire = ITEM + b'data: {"update":{"text":"second"}}\n\n' + COMPLETE
             elif name == "late":
@@ -96,13 +103,14 @@ def server():
                 wire = gzip.compress(wire)
             elif name == "interrupted":
                 wire = ITEM
-            elif name in ("close-before", "cancel-before", "close-mid", "cancel-mid", "deadline"):
+            elif name in HELD:
                 # The server never sends the terminal. Its observed FIN proves
                 # the client released the response before the fallback timeout.
                 wire = ITEM.replace(b"\n", b"\r")
 
-            held = name in ("close-before", "cancel-before", "close-mid", "cancel-mid", "deadline")
-            length = len(wire) + (100 if held or name == "interrupted" else 0)
+            held = name in HELD
+            truncated = name == "interrupted" or (name == "retry-truncated-opening" and attempt == 1)
+            length = len(wire) + (100 if held or truncated else 0)
             self.connection.sendall(
                 f"HTTP/1.1 {status} Fixture\r\nContent-Length: {length}\r\n".encode()
                 + b"Connection: close\r\nX-Request-Id: fixture\r\nContent-Type: " + content_type + b"\r\n" + extra + b"\r\n"
@@ -135,12 +143,13 @@ def server():
             worker.join()
     if faults:
         raise ExceptionGroup("stream fixture failures", faults)
-    for name in cases | {"duplicate-json": None, "interrupted": None, "bad-profile": None, "encoded-success": None}:
-        if counts[name] != 1:
-            raise AssertionError(f"{name} opened {counts[name]} requests")
-    if counts["retry"] != 2:
-        raise AssertionError("eligible opening failure was not retried exactly once")
-    if closed != {"close-before", "cancel-before", "close-mid", "cancel-mid", "deadline"}:
+    once = set(cases) | HELD | OPENING_ERRORS | {
+        "post", "late", "duplicate-json", "interrupted", "bad-profile", "encoded-success", "custom",
+    }
+    expected = Counter({**dict.fromkeys(once, 1), **dict.fromkeys(RETRIED, 2)})
+    if counts != expected:
+        raise AssertionError(f"unexpected HTTP counts, extra {counts - expected}, missing {expected - counts}")
+    if closed != HELD:
         raise AssertionError(f"missing observed socket closure: {closed}")
 
 

@@ -23,7 +23,11 @@ module CrucibleGenerated
         ensure
           @events.close
         end
+      end
+
+      def open
         @metadata = receive || raise(NetworkError, 'No HTTP response')
+        self
       rescue ::Exception
         close
         raise
