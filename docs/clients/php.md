@@ -152,6 +152,8 @@ Its `openStream($request, $scope)` returns a `Runtime\StreamingResponseBody`
 after the final HTTP headers. The body exposes response metadata, raw body
 chunks, and an idempotent `close()`. The transport and body honor the call
 scope and throw `Runtime\NetworkException` on transport failure.
+The runtime checks deadlines while opening or advancing the iterator. Call
+`close()` on an idle stream to release its connection if iteration will stop.
 
 With a service `errorDocs` base, `$error->docUrl()` and
 `$error->metadata->docUrl` expose the static code page or the page for a known

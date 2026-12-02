@@ -52,6 +52,7 @@ module CrucibleGenerated
           @mutex.unlock
         end
       end
+      # BEGIN SERVER STREAMING
       def open_stream(request, scope:)
         scope.check
         scope.wait(0.01) until @mutex.try_lock
@@ -63,6 +64,7 @@ module CrucibleGenerated
           @mutex.unlock
         end
       end
+      # END SERVER STREAMING
       private
       def disconnect
         @http.finish if @http&.started?

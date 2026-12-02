@@ -17,7 +17,7 @@ PROFILE = b"text/event-stream; charset=utf-8; crucible-stream=1"
 ITEM = b'data: {"ready":"first"}\n\n'
 COMPLETE = b'event: crucible.complete\ndata: {}\n\n'
 VECTORS = ROOT / "tests/conformance/response-stream.json"
-HELD = {"close-before", "block-exit-before", "cancel-before", "close-mid", "cancel-mid", "deadline"}
+HELD = {"close-before", "block-exit-before", "cancel-before", "cancel-idle", "close-mid", "cancel-mid", "deadline"}
 GZIP_ERRORS = {"gzip", "gzip-members", "gzip-padding", "gzip-partial-header", "gzip-truncated-member", "oversized-error"}
 DEFLATE_ERRORS = {"deflate", "raw-deflate", "deflate-trailing", "raw-deflate-trailing"}
 OPENING_ERRORS = GZIP_ERRORS | DEFLATE_ERRORS | {"opening", "oversized-wire-error", "oversized-payload"}
@@ -32,6 +32,7 @@ def server():
     closed = set()
     faults = []
     lock = threading.Lock()
+    idle_cancelled = threading.Event()
 
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):
@@ -47,13 +48,18 @@ def server():
         def respond(self):
             self.connection.settimeout(5)
             method, path, _ = self.rfile.readline().split()
-            _, raw_name, route = path.split(b"/")
-            name = raw_name.decode()
             headers = {}
             while (line := self.rfile.readline()) not in (b"\r\n", b""):
                 key, value = line.split(b":", 1)
                 headers[key.lower()] = value.strip()
             body = self.rfile.read(int(headers.get(b"content-length", b"0")))
+            if path == b"/cancel-idle-observed":
+                if not idle_cancelled.wait(5):
+                    raise AssertionError("cancellation left the idle connection open")
+                self.connection.sendall(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                return
+            _, raw_name, route = path.split(b"/")
+            name = raw_name.decode()
             accept = b"text/event-stream; crucible-stream=1" if name == "post" else b"text/event-stream"
             if route != b"events" or headers.get(b"authorization") != b"Bearer test-token" or headers.get(b"x-fixture") != b"yes" or headers.get(b"accept") != accept:
                 raise AssertionError((route, headers))
@@ -183,6 +189,8 @@ def server():
                     raise AssertionError(f"{name} left its HTTP connection open") from None
                 with lock:
                     closed.add(name)
+                if name == "cancel-idle":
+                    idle_cancelled.set()
 
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler) as http:
         http.daemon_threads = False

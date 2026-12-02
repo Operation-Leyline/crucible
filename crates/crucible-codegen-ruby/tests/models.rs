@@ -58,6 +58,7 @@ fn streams_generate_a_native_iterator() {
                 "def watch(",
                 "@runtime.stream(",
                 "Runtime::ResponseStream<",
+                "@return [Object] the block's result",
             ]
             .into_iter()
             .any(|pattern| line.contains(pattern))
@@ -112,6 +113,11 @@ fn weather_models_generate() {
     };
     let files = emit(&service, &options).unwrap();
     let again = emit(&service, &options).unwrap();
+    let transport = files
+        .iter()
+        .find(|file| file.path == "lib/weather_client/runtime/net_http_transport.rb")
+        .unwrap();
+    assert!(!transport.contents.contains("def open_stream"));
     let snapshot = files
         .iter()
         .filter(|f| !f.path.contains("/runtime/"))

@@ -176,6 +176,7 @@ final class ClientRuntime
             }
             $scope->check();
             $headers = self::headers($request->headers);
+            if ($streaming) $headers['accept-encoding'] = 'identity';
             $url = self::url($request->url);
             if (isset($headers['authorization']) && strtolower($url['scheme']) !== 'https' && !in_array(strtolower(trim($url['host'],'[]')),['localhost','127.0.0.1','::1'],true)) {
                 throw new \InvalidArgumentException('Credentials require HTTPS or loopback HTTP');

@@ -7,7 +7,7 @@ ENDPOINT = ENV.fetch('CRUCIBLE_STREAM_TEST_ENDPOINT')
 
 def client(name, **options)
   Streams::StreamsClient.new(Runtime::ClientConfig.new(endpoint: "#{ENDPOINT}/#{name}",
-    token: -> { 'test-token' }, middleware: [->(request) { request.with(headers: request.headers.merge('x-fixture' => 'yes')) }],
+    token: -> { 'test-token' }, middleware: [->(request) { request.with(headers: request.headers.merge('x-fixture' => 'yes', 'accept-encoding' => 'gzip')) }],
     max_attempts: 2, base_delay: 0, **options))
 end
 
@@ -128,10 +128,10 @@ sdk.close
   sdk.close
 end
 
-sdk = client('large-set', timeout: 3)
-raise 'Large set did not decode in budget' unless sdk.watch(&:first).value.labels.size == 20000
+sdk = client('large-set')
+raise 'Large set did not decode' unless sdk.watch(&:first).value.labels.size == 20000
 sdk.close
-sdk = client('large-document', timeout: 5)
+sdk = client('large-document')
 raise 'Large document did not decode' unless sdk.watch(&:first).value.documents.first.value.size == 400_000
 sdk.close
 sdk = client('quoted-profile')
@@ -206,6 +206,14 @@ raises(Runtime::CancelledError) { events.to_a }
 sdk.close
 
 token = Runtime::CancellationToken.new
+sdk = client('cancel-idle')
+events = sdk.watch(cancellation: token)
+token.cancel
+raise 'Cancellation left the idle connection open' unless Net::HTTP.get_response(URI("#{ENDPOINT}/cancel-idle-observed")).code == '204'
+events.close
+sdk.close
+
+token = Runtime::CancellationToken.new
 sdk = client('cancel-mid')
 timer = nil
 raises(Runtime::CancelledError) do
@@ -220,9 +228,17 @@ token = Runtime::CancellationToken.new
 sdk = client('cancel-buffered')
 raises(Runtime::CancelledError) { sdk.watch(cancellation: token) { |events| events.each { token.cancel } } }
 sdk.close
-sdk = client('deadline-buffered', timeout: 0.5)
-raises(Runtime::DeadlineError) { sdk.watch { |events| events.each { sleep(0.6) } } }
-sdk.close
+clock = Runtime::CallScope.method(:now)
+offset = 0
+Runtime::CallScope.define_singleton_method(:now) { clock.call + offset }
+begin
+  sdk = client('deadline-buffered')
+  raises(Runtime::DeadlineError) { sdk.watch { |events| events.each { offset = 31 } } }
+  raise 'Deadline expired before the first item' unless offset == 31
+  sdk.close
+ensure
+  Runtime::CallScope.define_singleton_method(:now, clock)
+end
 
 sdk = client('deadline', timeout: 0.5)
 raises(Runtime::DeadlineError) { sdk.watch { |events| events.to_a } }

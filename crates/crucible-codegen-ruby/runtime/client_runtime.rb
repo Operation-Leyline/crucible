@@ -177,6 +177,7 @@ module CrucibleGenerated
           if request.headers.key?('authorization') && uri.scheme != 'https' && !%w[localhost 127.0.0.1 ::1].include?(uri.hostname.downcase)
             raise ::ArgumentError, 'Credentials require HTTPS or loopback HTTP'
           end
+          request = request.with(headers: request.headers.merge('accept-encoding' => 'identity')) if streaming
           request = Authentication.apply(request, op, @config, scope)
           discarded = false
           retry_after = nil

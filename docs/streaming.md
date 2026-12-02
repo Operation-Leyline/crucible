@@ -283,9 +283,12 @@ try {
 
 Both streams own their response and expose its opening HTTP metadata. The
 client timeout covers opening and iteration, and the operation's cancellation
-token remains active throughout the stream. Set `max_stream_event_bytes:` in
-Ruby or `maxStreamEventBytes` in PHP to change the 1 MiB ceiling for physical
-frames and opening error bodies. The minimum is 256 bytes.
+token remains active throughout the stream. PHP observes deadline expiry when
+opening or advancing the iterator. An idle PHP stream can stay connected past
+its deadline. Close it explicitly if you stop reading. Set
+`max_stream_event_bytes:` in Ruby or `maxStreamEventBytes` in PHP to change
+the 1 MiB ceiling for physical frames and opening error bodies. The minimum is
+256 bytes.
 
 Normal authentication, middleware, and eligible opening retries apply. Calls
 never replay after successful headers. Modeled failures retain their generated

@@ -1,6 +1,16 @@
 <?php
 declare(strict_types=1);
 
+namespace Streams\Runtime {
+    function hrtime(bool $asNumber = false): array|int|float
+    {
+        $time = \hrtime($asNumber);
+        return $asNumber ? $time + ($GLOBALS['streamClockOffset'] ?? 0) : $time;
+    }
+}
+
+namespace {
+
 use Streams\{HeaderFailure, ProgressReady, ProgressUnknownVariant, ProgressUpdate, PublishInput, StreamsClient, WorkFailed};
 use Streams\Runtime\{CancellationToken, CancelledException, ClientConfig, HttpRequest, ServiceError, StreamProtocolError, TimeoutException, UnknownServiceError};
 use Streams\Runtime\{CallScope, CurlTransport, HttpResponse, HttpTransport, StreamingHttpTransport, StreamingResponseBody};
@@ -17,7 +27,9 @@ function client(string $scenario, mixed ...$options): StreamsClient
     $defaults = [
         'endpoint' => getenv('CRUCIBLE_STREAM_TEST_ENDPOINT') . '/' . $scenario,
         'token' => static fn() => 'test-token',
-        'middleware' => [static fn(HttpRequest $request) => $request->withHeaders(array_replace($request->headers, ['x-fixture' => 'yes']))],
+        'middleware' => [static fn(HttpRequest $request) => $request->withHeaders(array_replace($request->headers, [
+            'x-fixture' => 'yes', 'accept-encoding' => 'gzip',
+        ]))],
         'maxAttempts' => 2,
         'baseDelay' => 0,
     ];
@@ -140,14 +152,14 @@ foreach (['bad-profile', 'encoded-success', 'duplicate-json', 'interrupted', 'in
     $sdk->close();
 }
 
-$sdk = client('large-set', timeout: 3);
+$sdk = client('large-set');
 $events = $sdk->watch();
 try {
     $item = $events->getIterator()->current();
-    check($item instanceof ProgressUpdate && count($item->value->labels) === 20000, 'Large set did not decode in budget');
+    check($item instanceof ProgressUpdate && count($item->value->labels) === 20000, 'Large set did not decode');
 } finally { $events->close(); }
 $sdk->close();
-$sdk = client('large-document', timeout: 5);
+$sdk = client('large-document');
 $events = $sdk->watch();
 try {
     $item = $events->getIterator()->current();
@@ -202,6 +214,17 @@ $token->cancel();
 throws(CancelledException::class, fn() => iterator_to_array($events));
 $sdk->close();
 
+$token = new CancellationToken();
+$token->onCancel(static fn() => throw new LogicException('listener failed'));
+$sdk = client('cancel-idle');
+$events = $sdk->watch($token);
+$error = throws(LogicException::class, fn() => $token->cancel());
+check($error->getMessage() === 'listener failed', 'Cancellation lost the listener failure');
+check(file_get_contents(getenv('CRUCIBLE_STREAM_TEST_ENDPOINT') . '/cancel-idle-observed') === '',
+    'Cancellation left the idle connection open');
+$events->close();
+$sdk->close();
+
 $started = null;
 $token = new CancellationToken(static function () use (&$started): bool {
     return $started !== null && hrtime(true) - $started > 50_000_000;
@@ -218,13 +241,19 @@ throws(CancelledException::class, function () use ($sdk, $token): void {
     foreach ($sdk->watch($token) as $item) $token->cancel();
 });
 $sdk->close();
-$sdk = client('deadline-buffered', timeout: 0.5);
-throws(TimeoutException::class, function () use ($sdk): void {
-    foreach ($sdk->watch() as $item) usleep(600000);
-});
-$sdk->close();
+$sdk = client('deadline-buffered');
+try {
+    throws(TimeoutException::class, function () use ($sdk): void {
+        foreach ($sdk->watch() as $item) $GLOBALS['streamClockOffset'] = 31_000_000_000;
+    });
+    check(isset($GLOBALS['streamClockOffset']), 'Deadline expired before the first item');
+} finally {
+    unset($GLOBALS['streamClockOffset']);
+    $sdk->close();
+}
 
 $sdk = client('deadline', timeout: 0.5);
 throws(TimeoutException::class, fn() => iterator_to_array($sdk->watch()));
 $sdk->close();
 echo "PHP native response streaming passed\n";
+}

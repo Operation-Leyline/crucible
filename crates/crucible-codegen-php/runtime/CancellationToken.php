@@ -23,7 +23,12 @@ final class CancellationToken
         $this->cancelled = true;
         $listeners = $this->listeners;
         $this->listeners = [];
-        foreach ($listeners as $listener) $listener();
+        $failure = null;
+        foreach ($listeners as $listener) {
+            try { $listener(); }
+            catch (\Throwable $error) { $failure ??= $error; }
+        }
+        if ($failure !== null) throw $failure;
     }
     /** Registers cleanup for an owned response and returns its unsubscribe callback. @internal */
     public function onCancel(\Closure $listener): \Closure
@@ -40,7 +45,8 @@ final class CancellationToken
     public function check(): void
     {
         if ($this->cancelled || ($this->requested !== null && ($this->requested)())) {
-            $this->cancel();
+            try { $this->cancel(); }
+            catch (\Throwable $error) { throw new CancelledException('Request cancelled', previous: $error); }
             throw new CancelledException('Request cancelled');
         }
     }

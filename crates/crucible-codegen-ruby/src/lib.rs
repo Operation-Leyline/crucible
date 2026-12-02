@@ -67,7 +67,8 @@ fn operation_docs(
         text.push_str("\n\n");
         text.push_str(&note);
     }
-    if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
+    let streaming = op.response_mode == crucible_ir::ir::ResponseMode::ServerStream;
+    if streaming {
         text.push_str("\n\nPass a block to close the stream on exit, or explicitly close the returned stream.");
     }
     if pages {
@@ -88,7 +89,13 @@ fn operation_docs(
     text.push_str(
         "\n@param cancellation [Runtime::CancellationToken, nil] cancels the call when cancelled",
     );
-    text.push_str(&format!("\n@return [{output}] the service's response"));
+    if streaming {
+        text.push_str(&format!(
+            "\n@yieldparam events [{output}] the opened stream\n@return [{output}] when called without a block\n@return [Object] the block's result when called with a block"
+        ));
+    } else {
+        text.push_str(&format!("\n@return [{output}] the service's response"));
+    }
     for name in docs::operation_errors(service, op) {
         text.push_str(&format!("\n@raise [{name}]"));
     }
@@ -521,7 +528,8 @@ fn runtime(service: &Service, source: &str) -> String {
     for line in source.lines() {
         match line.trim() {
             "# BEGIN ERROR DOCUMENTATION" => include = service.error_docs_base.is_some(),
-            "# END ERROR DOCUMENTATION" => include = true,
+            "# BEGIN SERVER STREAMING" => include = has_streams(service),
+            "# END ERROR DOCUMENTATION" | "# END SERVER STREAMING" => include = true,
             _ if include => {
                 result.push_str(line);
                 result.push('\n');
