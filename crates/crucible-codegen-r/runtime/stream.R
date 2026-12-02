@@ -92,15 +92,21 @@
   response <- list(status = status, headers = headers, body = raw(), body_discarded = TRUE)
   encoding <- headers[['content-encoding']]
   if (!is.null(encoding) && tolower(encoding) != 'identity') return(response)
-  chunks <- list()
-  bytes <- 0
-  repeat {
-    chunk <- lease$read(scope)
-    if (!length(chunk)) break
-    bytes <- bytes + length(chunk)
-    if (bytes > limit) return(response)
-    chunks[[length(chunks) + 1L]] <- chunk
-  }
+  chunks <- tryCatch({
+    parts <- list()
+    bytes <- 0
+    repeat {
+      chunk <- lease$read(scope)
+      if (!length(chunk)) break
+      bytes <- bytes + length(chunk)
+      if (bytes > limit) return(response)
+      parts[[length(parts) + 1L]] <- chunk
+    }
+    parts
+  }, crucible_network = function(error) {
+    error$retry_after <- headers[['retry-after']]
+    stop(error)
+  })
   response$body <- if (length(chunks)) unlist(chunks, use.names = FALSE) else raw()
   response$body_discarded <- FALSE
   response

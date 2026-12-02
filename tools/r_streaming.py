@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 
 from sdk_cru_packages import replace_once
 from sdk_test_support import ROOT, run
@@ -44,6 +45,7 @@ def profile_fixture():
         "bulk": b"".join(f'data: {{"ready":"{i}"}}\n\n'.encode() for i in range(3000)) + COMPLETE,
     })
     attempts = Counter()
+    cut_times = []
     lock = threading.Lock()
     held_disconnected = threading.Event()
     errors = []
@@ -65,6 +67,8 @@ def profile_fixture():
             with lock:
                 attempts[name] += 1
                 attempt = attempts[name]
+                if name == "retry-cut":
+                    cut_times.append(time.monotonic())
             if any(self.headers.get(key) != value for key, value in {
                 "Authorization": "Bearer stream-token",
                 "X-Stream-Middleware": "yes",
@@ -82,7 +86,7 @@ def profile_fixture():
             media = PROFILE
             body = wire.get(name, ITEM + COMPLETE)
             error = None
-            if name == "opening" or (name == "retry" and attempt == 1):
+            if name == "opening" or (name in {"retry", "retry-cut"} and attempt == 1):
                 status, media, error = (400, "application/json", "ValidationError") if name == "opening" else (503, "application/json", "WorkFailed")
                 body = b'{"message":"opening failed"}'
             elif name == "error-limit":
@@ -102,10 +106,13 @@ def profile_fixture():
             self.send_header("X-Request-Id", "profile-fixture")
             if error:
                 self.send_header("X-Crucible-Error", error)
+            cut_error = name == "retry-cut" and attempt == 1
+            if cut_error:
+                self.send_header("Retry-After", "1")
             if name == "multiline-cr":
                 self.send_header("Transfer-Encoding", "chunked")
             else:
-                self.send_header("Content-Length", str(len(body) + (name in {"raw-cut", "held-terminal"})))
+                self.send_header("Content-Length", str(len(body) + (cut_error or name in {"raw-cut", "held-terminal"})))
             self.end_headers()
             try:
                 if name == "multiline-cr":
@@ -140,10 +147,12 @@ def profile_fixture():
     if errors:
         raise RuntimeError("; ".join(errors))
     expected = Counter(dict.fromkeys(wire, 1))
-    expected.update({"opening": 1, "retry": 2, "post": 1, "error-limit": 1,
+    expected.update({"opening": 1, "retry": 2, "retry-cut": 2, "post": 1, "error-limit": 1,
                      "invalid-profile": 1, "quoted-profile": 1, "interim": 1})
     if attempts != expected:
         raise RuntimeError(f"R stream request counts differ: {attempts - expected=} {expected - attempts=}")
+    if cut_times[1] - cut_times[0] < 0.95:
+        raise RuntimeError("R retried a cut opening error before its Retry-After delay")
 
 
 @contextmanager

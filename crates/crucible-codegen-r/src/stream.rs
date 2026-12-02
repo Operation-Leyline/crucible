@@ -8,7 +8,7 @@ pub(crate) const NATIVE_SYMBOLS: [&str; 3] = [
     "C_crucible_stream_close",
 ];
 
-pub(crate) const CONTRACT: &str = "Streaming methods return a stream with opening HTTP metadata in `stream$metadata`. Call `stream$next_item()` for each typed event. It returns `NULL` after the terminal event and body EOF. Use `stream$close()` when you stop reading. The total timeout and cancellation apply throughout the stream. Set `max_stream_event_bytes` in `client_config()` to bound each frame and opening error body (default 1 MiB, minimum 256 bytes). Streams use the default HTTP transport and never replay after successful opening.";
+pub(crate) const CONTRACT: &str = "Streaming methods return a stream with opening HTTP metadata in `stream$metadata`. Call `stream$next_item()` for each typed event. After body EOF, it returns `NULL` for a successful terminal or raises the decoded late error. Use `stream$close()` when you stop reading. The total timeout and cancellation apply throughout the stream. Set `max_stream_event_bytes` in `client_config()` to bound each frame and opening error body (default 1 MiB, minimum 256 bytes). Streams use the default HTTP transport and never replay after successful opening.";
 
 pub(crate) fn supported(service: &Service) -> bool {
     service

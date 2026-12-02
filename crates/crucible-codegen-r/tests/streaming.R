@@ -63,7 +63,7 @@ with_profile('error-limit', function(client) {
   stopifnot(is.null(error$model), identical(error$metadata$status, 400L), identical(error$metadata$name, 'ValidationError'))
 }, 256L)
 with_profile('invalid-profile', function(client) read_error(client$watch(), 'crucible_stream_protocol'))
-for (name in c('quoted-profile', 'interim', 'retry', 'post')) with_profile(name, function(client) {
+for (name in c('quoted-profile', 'interim', 'retry', 'retry-cut', 'post')) with_profile(name, function(client) {
   stream <- if (name == 'post') client$publish(PublishInput(topic = 'fixture', stream_accept = 'text/event-stream; q=1')) else client$watch()
   stopifnot(identical(stream$next_item()$value, 'first'), is.null(stream$next_item()))
 })

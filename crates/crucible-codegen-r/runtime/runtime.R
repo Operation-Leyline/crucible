@@ -305,7 +305,8 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
       scope$check()
       if (inherits(response, 'crucible_network')) {
         if (!isTRUE(op$safe) || attempt >= config$max_attempts) stop(response)
-        scope$wait(.crucible_retry_delay(config, attempt, NULL)); next
+        retry_after <- if (stream) response$retry_after else NULL
+        scope$wait(.crucible_retry_delay(config, attempt, retry_after)); next
       }
       response$headers <- .crucible_headers(response$headers)
       if (response$status >= 200 && response$status < 300) {
