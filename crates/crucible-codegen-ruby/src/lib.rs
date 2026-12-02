@@ -144,6 +144,7 @@ pub struct File {
 
 fn diagnose(service: &Service, options: &Options) -> Diagnostics {
     let mut diagnostics = Diagnostics::default();
+    crucible_codegen_common::check_streaming_encoding_bindings(service, &mut diagnostics);
     if !options
         .package_name
         .starts_with(|c: char| c.is_ascii_lowercase())

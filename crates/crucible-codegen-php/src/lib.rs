@@ -48,6 +48,7 @@ pub struct File {
 
 fn diagnose(service: &Service, options: &Options) -> Diagnostics {
     let mut result = Diagnostics::default();
+    crucible_codegen_common::check_streaming_encoding_bindings(service, &mut result);
     let package: Vec<_> = options.package_name.split('/').collect();
     if package.len() != 2
         || package.iter().any(|part| {

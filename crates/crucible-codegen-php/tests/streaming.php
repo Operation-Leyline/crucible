@@ -7,13 +7,24 @@ namespace Streams\Runtime {
         $time = \hrtime($asNumber);
         return $asNumber ? $time + ($GLOBALS['streamClockOffset'] ?? 0) : $time;
     }
+
+    function usleep(int $microseconds): void
+    {
+        if (isset($GLOBALS['streamRetryProbe'])) {
+            $caller = debug_backtrace(0, 2)[1];
+            if (($caller['class'] ?? null) === CallScope::class && $caller['function'] === 'sleep') {
+                ($GLOBALS['streamRetryProbe'])($caller['args'][0]);
+            }
+        }
+        \usleep($microseconds);
+    }
 }
 
 namespace {
 
 use Streams\{HeaderFailure, ProgressReady, ProgressUnknownVariant, ProgressUpdate, PublishInput, StreamsClient, WorkFailed};
 use Streams\Runtime\{CancellationToken, CancelledException, ClientConfig, HttpRequest, ServiceError, StreamProtocolError, TimeoutException, UnknownServiceError};
-use Streams\Runtime\{CallScope, CurlTransport, HttpResponse, HttpTransport, StreamingHttpTransport, StreamingResponseBody};
+use Streams\Runtime\{CallScope, CurlTransport, HttpResponse, HttpTransport, NetworkException, StreamingHttpTransport, StreamingResponseBody};
 
 require getenv('CRUCIBLE_STREAM_PACKAGE') . '/vendor/autoload.php';
 
@@ -104,9 +115,20 @@ foreach (['retry', 'retry-truncated-opening'] as $name) {
     check(count(iterator_to_array($sdk->watch())) === 1, 'Retry failed');
     $sdk->close();
 }
-$sdk = client('retry-after-truncated-opening', timeout: 0.5);
-throws(TimeoutException::class, fn() => $sdk->watch());
-$sdk->close();
+$sdk = client('retry-after-truncated-opening');
+$delay = null;
+$sentinel = new LogicException('retry delay observed');
+$GLOBALS['streamRetryProbe'] = static function (float $seconds) use (&$delay, $sentinel): never {
+    $delay = $seconds;
+    throw $sentinel;
+};
+try {
+    check(throws(LogicException::class, fn() => $sdk->watch()) === $sentinel && $delay === 60.0,
+        'Retry did not use the opening Retry-After');
+} finally {
+    unset($GLOBALS['streamRetryProbe']);
+    $sdk->close();
+}
 
 $transport = new class implements StreamingHttpTransport {
     public int $opened = 0;
@@ -128,6 +150,31 @@ $sdk = client('custom', transport: $transport, headers: ['Accept-Encoding' => 'g
 check(count(iterator_to_array($sdk->watch())) === 1 && $transport->opened === 1, 'Custom transport bypassed');
 $sdk->close();
 $transport->close();
+
+$badTransport = new class implements StreamingHttpTransport, StreamingResponseBody {
+    public int $opened = 0;
+    public int $closed = 0;
+    public function openStream(HttpRequest $request, CallScope $scope): StreamingResponseBody
+    {
+        $this->opened++;
+        return $this;
+    }
+    public function send(HttpRequest $request, bool $readBody, CallScope $scope): HttpResponse
+    {
+        throw new LogicException('Unexpected unary request');
+    }
+    public function metadata(): HttpResponse { return new HttpResponse(200); }
+    public function nextChunk(): ?string { throw new LogicException('Unexpected body read'); }
+    public function close(): void
+    {
+        $this->closed++;
+        throw new NetworkException('cleanup failed');
+    }
+};
+$sdk = client('unread-profile', transport: $badTransport);
+throws(StreamProtocolError::class, fn() => $sdk->watch());
+check($badTransport->opened === 1 && $badTransport->closed === 1, 'Rejected successful headers triggered a retry');
+$sdk->close();
 
 $unaryTransport = new class implements HttpTransport {
     public function send(HttpRequest $request, bool $readBody, CallScope $scope): HttpResponse
@@ -224,6 +271,12 @@ check(file_get_contents(getenv('CRUCIBLE_STREAM_TEST_ENDPOINT') . '/cancel-idle-
     'Cancellation left the idle connection open');
 $events->close();
 $sdk->close();
+
+$sentinel = new LogicException('poll listener failed');
+$token = new CancellationToken(static fn() => true);
+$token->onCancel(static fn() => throw $sentinel);
+check(throws(CancelledException::class, fn() => $token->check())->getPrevious() === $sentinel,
+    'Polling cancellation lost the listener failure');
 
 $started = null;
 $token = new CancellationToken(static function () use (&$started): bool {

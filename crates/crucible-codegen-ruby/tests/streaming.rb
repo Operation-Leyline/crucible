@@ -81,9 +81,24 @@ sdk.close
   raise 'Retry failed' unless sdk.watch { |events| events.to_a }.size == 1
   sdk.close
 end
-sdk = client('retry-after-truncated-opening', timeout: 0.5)
-raises(Runtime::DeadlineError) { sdk.watch }
-sdk.close
+sdk = client('retry-after-truncated-opening')
+wait = Runtime::CallScope.instance_method(:wait)
+delay = nil
+sentinel = Class.new(StandardError)
+Runtime::CallScope.define_method(:wait) do |seconds|
+  if seconds > 1
+    delay = seconds
+    raise sentinel
+  end
+  wait.bind_call(self, seconds)
+end
+begin
+  raises(sentinel) { sdk.watch }
+  raise 'Retry did not use the opening Retry-After' unless delay == 60
+ensure
+  Runtime::CallScope.define_method(:wait, wait)
+  sdk.close
+end
 
 class CustomTransport
   attr_reader :opened
@@ -108,6 +123,24 @@ sdk = client('custom', transport: transport, headers: {'Accept-Encoding' => 'gzi
 raise 'Custom transport bypassed' unless sdk.watch { |events| events.to_a }.size == 1 && transport.opened == 1
 sdk.close
 transport.close
+
+bad_body = Object.new
+def bad_body.metadata = Runtime::HttpResponse.new(200)
+closed = 0
+bad_body.define_singleton_method(:close) do
+  closed += 1
+  raise Runtime::NetworkError, 'cleanup failed'
+end
+bad_transport = Object.new
+opened = 0
+bad_transport.define_singleton_method(:open_stream) do |_, scope:|
+  opened += 1
+  bad_body
+end
+sdk = client('unread-profile', transport: bad_transport)
+raises(Runtime::StreamProtocolError) { sdk.watch }
+raise 'Rejected successful headers retried or skipped cleanup' unless opened == 1 && closed == 1
+sdk.close
 
 unary_transport = Object.new
 def unary_transport.send_request(*, **) = raise('Unexpected unary request')
@@ -163,22 +196,31 @@ body.instance_variable_set(:@events, queue)
 body.instance_variable_set(:@scope, Runtime::CallScope.new(1, nil))
 raises(Runtime::NetworkError) { body.send(:receive) }
 
-TCPServer.open('127.0.0.1', 0) do |listener|
-  transport = Runtime::NetHttpTransport.new
-  request = Runtime::HttpRequest.new(url: "http://127.0.0.1:#{listener.addr[1]}/events", method: 'GET')
-  opening = Thread.new { transport.open_stream(request, scope: Runtime::CallScope.new(5, nil)) }
-  socket = listener.accept
-  begin
-    socket.gets("\r\n\r\n")
-    closing = Thread.new { transport.close }
-    Thread.pass until closing.stop?
-    closed_early = !closing.alive?
-    socket.write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
-    opening.value.close
-    closing.value
-    raise 'Transport closed before stream headers arrived' if closed_early
-  ensure
-    socket.close
+[false, true].each do |close_in_predicate|
+  TCPServer.open('127.0.0.1', 0) do |listener|
+    transport = Runtime::NetHttpTransport.new
+    request = Runtime::HttpRequest.new(url: "http://127.0.0.1:#{listener.addr[1]}/events", method: 'GET')
+    shutdown = Queue.new
+    token = if close_in_predicate
+      Runtime::CancellationToken.new do
+        next false if shutdown.empty?
+        transport.close
+        true
+      end
+    end
+    expected = token ? Runtime::CancelledError : IOError
+    opening = Thread.new do
+      raises(expected) { transport.open_stream(request, scope: Runtime::CallScope.new(5, token)) }
+    end
+    socket = listener.accept
+    begin
+      socket.gets("\r\n\r\n")
+      token ? shutdown << true : transport.close
+      opening.value
+      raise 'Closing the transport left the opening socket open' unless socket.read(1).nil?
+    ensure
+      socket.close
+    end
   end
 end
 

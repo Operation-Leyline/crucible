@@ -122,6 +122,28 @@ pub fn check_service_exception_name(service: &Service) -> Result<(), crucible_ir
     }
 }
 
+/// Validate bindings for streaming transports that require identity encoding.
+pub fn check_streaming_encoding_bindings(
+    service: &Service,
+    diagnostics: &mut crucible_ir::Diagnostics,
+) {
+    for op in &service.operations {
+        if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
+            for binding in &op.request.headers {
+                if binding.name.eq_ignore_ascii_case("accept-encoding") {
+                    diagnostics.push(
+                        op.input.as_ref().unwrap_or(&op.id),
+                        format!(
+                            "streaming operation `{}` requires identity encoding and cannot bind input member `{}` to Accept-Encoding",
+                            op.name(), binding.member
+                        ),
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn member(service: &Service, m: &Member, field: &impl Fn(&str) -> String) -> Value {
     let mut value = json!({"target": m.target.to_string(), "attribute": field(&m.name),
         "required": m.required, "default": service.document_wire_default(m), "optional": m.optional_on_client(),

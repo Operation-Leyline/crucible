@@ -26,7 +26,9 @@ module CrucibleGenerated
       end
 
       def open
-        @metadata = receive || raise(NetworkError, 'No HTTP response')
+        response = receive
+        raise ::IOError, 'Transport is closed' if @closed
+        @metadata = response || raise(NetworkError, 'No HTTP response')
         self
       rescue ::Exception
         close
@@ -49,6 +51,7 @@ module CrucibleGenerated
           @demand.close
           @worker&.kill
           @worker&.join
+          @events.close
         end
       end
 

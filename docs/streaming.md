@@ -296,6 +296,9 @@ types, including late errors whose members arrive as document fields.
 Malformed frames, invalid values, or incomplete termination raise
 `StreamProtocolError`.
 
+Ruby and PHP request identity encoding for streams. Their generators reject
+streaming operations that bind an input member to `Accept-Encoding`.
+
 ## Wire contract
 
 Successful responses use `Content-Type: text/event-stream; charset=utf-8;

@@ -106,6 +106,16 @@ fn streams_generate_a_native_iterator() {
 }
 
 #[test]
+fn streaming_refuses_modeled_accept_encoding() {
+    let service = load("stream-accept-encoding");
+    let diagnostics = emit(&service, &options())
+        .err()
+        .expect("a conflicting streaming header is diagnosed")
+        .to_string();
+    assert!(diagnostics.contains("cannot bind input member `encoding` to Accept-Encoding"));
+}
+
+#[test]
 fn weather_models_generate() {
     let service = weather();
     let options = Options {

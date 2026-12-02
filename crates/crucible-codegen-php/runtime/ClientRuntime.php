@@ -186,28 +186,22 @@ final class ClientRuntime
             $readBody = $bindings->get('body') !== [] || $bindings->get('payload') !== null;
             $discarded = false;
             $retryAfter = null;
+            $successful = false;
             try {
                 if ($streaming) {
                     $body = $this->transport->openStream($request, $scope);
-                    $stream = null;
                     try {
-                        $scope->check();
                         $metadata = $body->metadata();
-                        if ($metadata->status >= 200 && $metadata->status < 300) {
-                            $target = $op->get('output');
-                            $stream = new ResponseStream($body, $scope, $this->config->maxStreamEventBytes,
-                                fn(mixed $raw) => $this->codec->decode($this->codec->document($target, $raw, false), $this->codec->context($target)),
-                                fn(string $name, int $status, JsonObject $fields, HttpResponse $opening) =>
-                                    $this->failure($op, new HttpResponse($status, array_replace($opening->headers, ['x-crucible-error' => $name])), $fields),
-                            );
-                            return $stream;
+                        $successful = $metadata->status >= 200 && $metadata->status < 300;
+                        if (!$successful) {
+                            $scope->check();
+                            $retryAfter = $metadata->headers['retry-after'] ?? null;
+                            $response = ResponseStream::openingError($body, $this->config->maxStreamEventBytes);
+                            $discarded = $response === null;
+                            $response ??= new HttpResponse($metadata->status, $metadata->headers);
                         }
-                        $retryAfter = $metadata->headers['retry-after'] ?? null;
-                        $response = ResponseStream::openingError($body, $this->config->maxStreamEventBytes);
-                        $discarded = $response === null;
-                        $response ??= new HttpResponse($metadata->status, $metadata->headers);
                     } finally {
-                        if ($stream === null) $body->close();
+                        if (!$successful) $body->close();
                     }
                 } else {
                     $response = $this->transport->send($request, $readBody, $scope);
@@ -219,6 +213,7 @@ final class ClientRuntime
                 $scope->sleep($this->retryDelay($attempt,$retryAfter));
                 continue;
             }
+            if ($successful) return $this->openedStream($op, $body, $scope);
             if (!$streaming) {
                 $scope->check();
                 if ($response->status >= 200 && $response->status < 300) return $this->success($op,$response);
@@ -230,6 +225,22 @@ final class ClientRuntime
             $scope->sleep($this->retryDelay($attempt,$response->headers['retry-after'] ?? null));
         }
         throw new \LogicException('No request attempt');
+    }
+    private function openedStream(JsonObject $op, StreamingResponseBody $body, CallScope $scope): ResponseStream
+    {
+        try {
+            $scope->check();
+            $target = $op->get('output');
+            return new ResponseStream($body, $scope, $this->config->maxStreamEventBytes,
+                fn(mixed $raw) => $this->codec->decode($this->codec->document($target, $raw, false), $this->codec->context($target)),
+                fn(string $name, int $status, JsonObject $fields, HttpResponse $opening) =>
+                    $this->failure($op, new HttpResponse($status, array_replace($opening->headers, ['x-crucible-error' => $name])), $fields),
+            );
+        } catch (\Throwable $error) {
+            try { $body->close(); }
+            catch (\Throwable) { /* Preserve the validation or scope failure. */ }
+            throw $error;
+        }
     }
     private function success(JsonObject $op,HttpResponse $response): JsonObject
     {

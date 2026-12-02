@@ -181,29 +181,22 @@ module CrucibleGenerated
           request = Authentication.apply(request, op, @config, scope)
           discarded = false
           retry_after = nil
+          successful = false
           begin
             if streaming
               body = @transport.open_stream(request, scope: scope)
-              stream = nil
               begin
-                scope.check
                 metadata = body.metadata
-                if (200...300).cover?(metadata.status)
-                  target = op.fetch('output')
-                  stream = ResponseStream.new(body, scope, limit: @config.max_stream_event_bytes,
-                    item: ->(raw) { @codec.decode(@codec.document(target, raw, encode: false), @codec.context(target)) },
-                    failure: ->(name, status, fields, opening) {
-                      metadata = HttpResponse.new(status, headers: opening.headers.merge('x-crucible-error' => name))
-                      failure(op, metadata, late: fields)
-                    })
-                  return stream
+                successful = (200...300).cover?(metadata.status)
+                unless successful
+                  scope.check
+                  retry_after = metadata.headers['retry-after']
+                  response = ResponseStream.opening_error(body, @config.max_stream_event_bytes)
+                  discarded = response.nil?
+                  response ||= HttpResponse.new(metadata.status, headers: metadata.headers)
                 end
-                retry_after = metadata.headers['retry-after']
-                response = ResponseStream.opening_error(body, @config.max_stream_event_bytes)
-                discarded = response.nil?
-                response ||= HttpResponse.new(metadata.status, headers: metadata.headers)
               ensure
-                body.close unless stream
+                body.close unless successful
               end
             else
               response = @transport.send_request(request, read_body: read_body, scope: scope)
@@ -214,6 +207,7 @@ module CrucibleGenerated
             scope.wait(retry_delay(attempt, retry_after))
             next
           end
+          return opened_stream(op, body, scope) if successful
           unless streaming
             scope.check
             return success(op, response) if (200...300).cover?(response.status)
@@ -225,6 +219,23 @@ module CrucibleGenerated
           scope.wait(retry_delay(attempt, response.headers['retry-after']))
         end
         raise 'No request attempt'
+      end
+      def opened_stream(op, body, scope)
+        scope.check
+        target = op.fetch('output')
+        ResponseStream.new(body, scope, limit: @config.max_stream_event_bytes,
+          item: ->(raw) { @codec.decode(@codec.document(target, raw, encode: false), @codec.context(target)) },
+          failure: ->(name, status, fields, opening) {
+            metadata = HttpResponse.new(status, headers: opening.headers.merge('x-crucible-error' => name))
+            failure(op, metadata, late: fields)
+          })
+      rescue ::Exception
+        begin
+          body.close
+        rescue ::StandardError
+          # Preserve the validation or scope failure.
+        end
+        raise
       end
       def success(op, response)
         bindings = op.fetch('response')
@@ -303,7 +314,9 @@ module CrucibleGenerated
             if late
               object = @codec.document(target, body, encode: false)
             else
-              body = {payload[0] => payload_value(target, traits, response.body)} if payload
+              body = if payload then {payload[0] => payload_value(target, traits, response.body)}
+              else body
+              end
               object = apply_headers!(target, traits, response, body)
             end
             return @codec.error(target, object, metadata)

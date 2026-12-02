@@ -13,11 +13,18 @@ module CrucibleGenerated
     class NetHttpTransport
       def initialize
         @mutex, @http, @origin, @closed = ::Mutex.new, nil, nil, false
+        # BEGIN SERVER STREAMING
+        @opening = []
+        # END SERVER STREAMING
       end
       # Closes the connection; later calls fail.
       def close
         @mutex.synchronize do
           @closed = true
+          # BEGIN SERVER STREAMING
+          @opening.each(&:close)
+          @opening.clear
+          # END SERVER STREAMING
           disconnect
         end
       end
@@ -58,11 +65,22 @@ module CrucibleGenerated
         scope.wait(0.01) until @mutex.try_lock
         begin
           raise ::IOError, 'Transport is closed' if @closed
-          # Serialize header opening with close before handing the body to its owner.
-          NetHttpStream.new(request, scope).open
+          body = NetHttpStream.new(request, scope)
+          @opening << body
         ensure
           @mutex.unlock
         end
+        # Opening calls the cancellation predicate, which can close the client.
+        begin
+          body.open
+        ensure
+          closed = @mutex.synchronize do
+            @opening.delete(body)
+            @closed
+          end
+        end
+        raise ::IOError, 'Transport is closed' if closed
+        body
       end
       # END SERVER STREAMING
       private
