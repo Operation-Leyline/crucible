@@ -330,7 +330,8 @@ client.watch().use { events ->
 
 The total `ClientConfig.timeout` stays active through opening, iteration and
 idle time. Cancel Java's opening future before the response arrives or call
-`close()` on an opened stream to interrupt it. Both clients keep opening HTTP
+`close()` on an opened stream to interrupt it. Keep Java request inputs unchanged
+until their opening futures complete. Both clients keep opening HTTP
 metadata, reuse eligible retries before successful headers, and require one
 terminal event followed by EOF. Before request middleware runs, the clients set
 `Accept: text/event-stream` and `Accept-Encoding: identity` unless the operation

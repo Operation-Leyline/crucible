@@ -876,14 +876,10 @@ final class ClientRuntime {
     long start = System.nanoTime();
     var result = this.<ResponseStream<T>>newCall(start, true);
     try {
-      JsonObject op = schema.getAsJsonObject("operations").getAsJsonObject(name);
-      JsonObject values = inputValues(op, input);
       result.start(() -> {
-        try {
-          streamAttempt(prepare(name, values), item, result, 1, start);
-        } catch (RuntimeException error) {
-          result.completeExceptionally(error);
-        }
+        if (result.stopped()) return;
+        JsonObject op = schema.getAsJsonObject("operations").getAsJsonObject(name);
+        streamAttempt(prepare(name, inputValues(op, input)), item, result, 1, start);
       });
     } catch (RuntimeException error) {
       result.completeExceptionally(error);
@@ -899,14 +895,14 @@ final class ClientRuntime {
       if (result.stopped()) return;
       var sent = http.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
       result.track(sent);
-      sent.whenCompleteAsync((response, error) -> {
+      sent.handleAsync((response, error) -> {
         Throwable failure = unwrap(error);
         boolean opened = false;
         if (response != null) {
           InputStream body = response.body();
           result.body.set(body);
           try {
-            if (result.stopped()) return;
+            if (result.stopped()) return null;
             opened = response.statusCode() >= 200 && response.statusCode() < 300;
             if (opened) {
               long budget = remaining(start);
@@ -921,10 +917,10 @@ final class ClientRuntime {
                   stream.close();
                   throw new HttpTimeoutException("request deadline exceeded");
                 }
-                if (result.complete(stream)) return;
+                if (result.complete(stream)) return null;
               }
               stream.close();
-              return;
+              return null;
             }
             byte[] bytes = ResponseStream.openingBody(body, response.headers(), config.maxStreamEventBytes);
             failure = decodeError(prepared.operation(), response, bytes, null, response.statusCode(), null);
@@ -934,7 +930,7 @@ final class ClientRuntime {
             if (result.body.compareAndSet(body, null)) ResponseStream.closeBody(body);
           }
         }
-        if (result.stopped()) return;
+        if (result.stopped()) return null;
         boolean safe = flag(prepared.operation(), "safe");
         boolean retry = !opened && (failure instanceof ServiceError modeled
             ? canRetry(safe, modeled) : failure instanceof IOException && safe);
@@ -943,7 +939,11 @@ final class ClientRuntime {
         } else {
           result.completeExceptionally(failure instanceof IOException ? new NetworkError(failure) : failure);
         }
-      }, WORKERS);
+        return null;
+      }, WORKERS).exceptionally(error -> {
+        result.completeExceptionally(unwrap(error));
+        return null;
+      });
     } catch (Exception error) {
       result.completeExceptionally(error instanceof IOException ? new NetworkError(error) : error);
     }

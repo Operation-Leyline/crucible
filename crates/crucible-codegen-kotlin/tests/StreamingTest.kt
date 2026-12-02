@@ -1,8 +1,10 @@
 package qualification
 
 import example.streams.AttemptFinished
+import example.streams.AttemptStarted
 import example.streams.ClientConfig
 import example.streams.NetworkError
+import example.streams.ResponseStream
 import example.streams.RuntimeClock
 import example.streams.StreamProtocolError
 import example.streams.StreamsClient
@@ -29,6 +31,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -57,6 +60,12 @@ private suspend inline fun <reified T : Throwable> expect(block: () -> Unit): T 
 
 fun main(args: Array<String>) = runBlocking {
     val signals = File(args[2])
+    val legacy = Class.forName("qualification.LegacyConfigCaller")
+    val defaults = legacy.getMethod("defaultConfig").invoke(null) as ClientConfig
+    check(defaults.maxAttempts == 3 && defaults.maxStreamEventBytes == null)
+    val copied = legacy.getMethod("copyWithRetries", ClientConfig::class.java)
+        .invoke(null, ClientConfig(maxStreamEventBytes = 256)) as ClientConfig
+    check(copied.maxAttempts == 2 && copied.maxStreamEventBytes == 256)
     suspend fun awaitSignal(signal: String, timeout: Duration = 4.seconds) {
         val file = signals.resolve(signal)
         withTimeout(timeout) { while (!file.exists()) delay(10.milliseconds) }
@@ -131,7 +140,7 @@ fun main(args: Array<String>) = runBlocking {
         }.use { stream ->
             check((stream.items.toList().single() as Progress.Ready).value == "first")
         }
-        for (name in listOf("duplicate-key", "depth")) client(name).watch().use { stream ->
+        for (name in listOf("duplicate-key", "depth", "control-without-data")) client(name).watch().use { stream ->
             expect<StreamProtocolError> { stream.items.toList() }
         }
         client("retry-opening").watch().use { stream ->
@@ -209,8 +218,15 @@ fun main(args: Array<String>) = runBlocking {
         val one = client("take-one").watch().items.take(1).toList().single()
         check((one as Progress.Ready).value == "first")
         awaitSignal("take-one-closed")
-        for (name in listOf("queued-close", "queued-deadline")) {
-            client(name, timeout = 5.seconds).watch().use { stream ->
+        for (name in listOf("queued-close", "queued-deadline", "queued-owner-cancel")) {
+            val case = client(name, timeout = if (name == "queued-deadline") 5.seconds else 30.seconds)
+            val opened = CompletableDeferred<ResponseStream<Progress>>()
+            val owner = if (name == "queued-owner-cancel") launch {
+                opened.complete(case.watch())
+                awaitCancellation()
+            } else null
+            val ownerCause = CancellationException("fixture cancelled the opening scope")
+            (if (owner != null) withTimeout(6.seconds) { opened.await() } else case.watch()).use { stream ->
                 val pending = Channel<Runnable>(Channel.UNLIMITED)
                 val dispatcher = object : CoroutineDispatcher() {
                     override fun dispatch(context: CoroutineContext, block: Runnable) {
@@ -219,14 +235,22 @@ fun main(args: Array<String>) = runBlocking {
                 }
                 val collector = launch(dispatcher) {
                     val collect: suspend () -> Unit = { stream.items.collect { error("an ended stream emitted an item") } }
-                    if (name == "queued-close") expect<CancellationException> { collect() }
-                    else expect<TimeoutCancellationException> { collect() }
+                    if (name == "queued-deadline") expect<TimeoutCancellationException> { collect() }
+                    else {
+                        val error = expect<CancellationException> { collect() }
+                        val message = if (owner == null) "response stream closed" else ownerCause.message
+                        check(error !is TimeoutCancellationException && error.message == message)
+                    }
                 }
                 try {
                     withTimeout(4.seconds) { pending.receive() }.run()
                     val handedOff = withTimeout(4.seconds) { pending.receive() }
                     try {
                         if (name == "queued-close") stream.close()
+                        if (owner != null) {
+                            owner.cancel(ownerCause)
+                            withTimeout(4.seconds) { owner.join() }
+                        }
                         awaitSignal("$name-closed", 8.seconds)
                     } finally { handedOff.run() }
                     withTimeout(4.seconds) { collector.join() }
@@ -234,6 +258,7 @@ fun main(args: Array<String>) = runBlocking {
                     collector.cancel()
                     pending.close()
                     while (true) (pending.tryReceive().getOrNull() ?: break).run()
+                    owner?.cancel()
                 }
             }
         }
@@ -283,30 +308,48 @@ fun main(args: Array<String>) = runBlocking {
             }
             check(error === clockError)
         }
-        val hookEntered = CompletableDeferred<Unit>()
-        val releaseHook = CountDownLatch(1)
-        val timeout = 8.seconds
-        val slowTelemetry = object : TelemetryHook {
-            override fun attemptFinished(event: AttemptFinished) {
-                if (event.status == 200) {
-                    hookEntered.complete(Unit)
-                    check(releaseHook.await(16, TimeUnit.SECONDS))
+        var sentAfterDeadline = 0
+        val observeSend = createClientPlugin("ObserveSend") { onRequest { _, _ -> sentAfterDeadline++ } }
+        HttpClient(CIO) { install(observeSend) }.use { observed ->
+            var hookRan = false
+            val hook = object : TelemetryHook {
+                override fun attemptStarted(event: AttemptStarted) {
+                    hookRan = true
+                    // This runBlocking event loop cannot deliver the timeout during the hook.
+                    Thread.sleep(2200)
                 }
             }
-        }
-        val release = launch(Dispatchers.Default) {
-            hookEntered.await()
-            delay(timeout + 100.milliseconds)
-            releaseHook.countDown()
-        }
-        try {
             expect<TimeoutCancellationException> {
-                client("slow-opening-telemetry", timeout = timeout, telemetry = slowTelemetry).watch().close()
+                client("expired-before-send", timeout = 2.seconds, transport = observed, telemetry = hook).watch()
             }
-            check(hookEntered.isCompleted)
-        } finally {
-            releaseHook.countDown()
-            release.cancelAndJoin()
+            check(hookRan && sentAfterDeadline == 0) { "deadline expired before entering the send pipeline" }
+        }
+        for ((name, status) in listOf("slow-opening-telemetry" to 200, "slow-failed-telemetry" to 503)) {
+            val hookEntered = CompletableDeferred<Unit>()
+            val releaseHook = CountDownLatch(1)
+            val timeout = 8.seconds
+            val slowTelemetry = object : TelemetryHook {
+                override fun attemptFinished(event: AttemptFinished) {
+                    if (event.status == status) {
+                        hookEntered.complete(Unit)
+                        check(releaseHook.await(16, TimeUnit.SECONDS))
+                    }
+                }
+            }
+            val release = launch(Dispatchers.Default) {
+                hookEntered.await()
+                delay(timeout + 100.milliseconds)
+                releaseHook.countDown()
+            }
+            try {
+                expect<TimeoutCancellationException> {
+                    client(name, timeout = timeout, telemetry = slowTelemetry).watch().close()
+                }
+                check(hookEntered.isCompleted)
+            } finally {
+                releaseHook.countDown()
+                release.cancelAndJoin()
+            }
         }
     }
     println("Kotlin response streaming qualification passed")

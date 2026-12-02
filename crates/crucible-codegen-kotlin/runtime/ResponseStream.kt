@@ -24,7 +24,7 @@ class ResponseStream<T : Any> internal constructor(
     data class Metadata(val status: Int, val headers: Map<String, List<String>>)
 
     private val claimed = Mutex()
-    private enum class End { Closed, Finished }
+    private class End(val cancellation: CancellationException?)
     private val end = MutableStateFlow<End?>(null)
     private val demand = Channel<Unit>(Channel.CONFLATED)
     private val response = Channel<T>()
@@ -43,7 +43,7 @@ class ResponseStream<T : Any> internal constructor(
                 result.exceptionOrNull()?.let { throw it }
                 val value = result.getOrNull() ?: break
                 checkDeadline()
-                if (end.value == End.Closed) throw CancellationException("response stream closed")
+                end.value?.cancellation?.let { throw it }
                 emit(value)
             }
         } finally { close() }
@@ -51,8 +51,8 @@ class ResponseStream<T : Any> internal constructor(
 
     /** Releases the HTTP response and interrupts a pending collection. */
     override fun close() {
-        if (!end.compareAndSet(null, End.Closed)) return
         val error = CancellationException("response stream closed")
+        if (!end.compareAndSet(null, End(error))) return
         // Channel cancellation may resume an unconfined collector inline.
         stopTransport()
         demand.cancel(error)
@@ -60,7 +60,7 @@ class ResponseStream<T : Any> internal constructor(
     }
 
     internal fun finish(error: Throwable?) {
-        if (!end.compareAndSet(null, End.Finished)) return
+        if (!end.compareAndSet(null, End(error as? CancellationException))) return
         demand.close(error)
         response.close(error)
     }

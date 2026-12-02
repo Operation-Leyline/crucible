@@ -35,7 +35,8 @@ def fixture(signals, language):
     if language == "java":
         held.update({"opening-interrupted-race", "opening-error-timeout"})
     else:
-        held.update({"collector-close", "take-one", "queued-close", "queued-deadline", "receive-rejected"})
+        held.update({"collector-close", "take-one", "queued-close", "queued-deadline",
+                     "queued-owner-cancel", "receive-rejected"})
     released = {name: threading.Event() for name in held}
     failures = []
     gzip_body = gzip.compress(OPEN_ERROR)
@@ -59,7 +60,7 @@ def fixture(signals, language):
         "retry-opening", "retry-opening-io", "unsafe-opening", "duplicate-key", "depth",
         "opening-depth", "late-malformed", "crlf-over-limit", "bare-cr-at-limit", "crlf-at-limit",
         "encoded-success", "bound-headers", "stream-defaults", "quoted-profile", "transport-failure",
-        "heartbeat-crlf-over-limit",
+        "heartbeat-crlf-over-limit", "control-without-data",
     } | set(compressed) | held
     if language == "java":
         extras.update({"retry-blocked-token", "retry-after-overflow", "escaped-profile",
@@ -67,7 +68,8 @@ def fixture(signals, language):
     else:
         compressed["plugin-gzip"] = compressed["gzip"]
         compressed["plugin-wire-limit"] = compressed["gzip-wire-limit"]
-        extras.update({"plugin-gzip", "plugin-wire-limit", "opening-document-depth", "slow-opening-telemetry"})
+        extras.update({"plugin-gzip", "plugin-wire-limit", "opening-document-depth",
+                       "slow-opening-telemetry", "slow-failed-telemetry"})
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -112,8 +114,8 @@ def fixture(signals, language):
                 elif case in compressed:
                     body, encoding = compressed[case]
                     self.reply(503, body, "application/json", identity="WorkFailed", encoding=encoding)
-                elif case in {"opening", "opening-unknown"}:
-                    identity = "WorkFailed" if case == "opening" else "FutureError"
+                elif case in {"opening", "opening-unknown", "slow-failed-telemetry"}:
+                    identity = "FutureError" if case == "opening-unknown" else "WorkFailed"
                     self.reply(503, OPEN_ERROR, "application/json", identity=identity)
                 elif case == "opening-depth":
                     body = b'{"detail":' + b"[" * 4096 + b"0" + b"]" * 4096 + b"}"
@@ -141,6 +143,8 @@ def fixture(signals, language):
                     self.reply(200, b'data: {"future":{"name":1,"na\\u006de":2}}\n\n' + COMPLETE, MEDIA)
                 elif case == "depth":
                     self.reply(200, b'data: {"future":' + b"[" * 300 + b"0" + b"]" * 300 + b"}\n\n" + COMPLETE, MEDIA)
+                elif case == "control-without-data":
+                    self.reply(200, b"event: crucible.complete\n\n" + COMPLETE, MEDIA)
                 elif case == "retry-opening":
                     if observed[case] == 1:
                         self.reply(503, OPEN_ERROR, "application/json", identity="WorkFailed")
@@ -273,7 +277,7 @@ def qualify_streaming(language, output):
     source_model = model / "model.cru"
     source = source_model.read_text(encoding="utf-8")
     source = source.replace("operations [Watch, Publish, Read]",
-                            "operations [Watch, Publish, Read, BoundHeaders, TokenPublish, OptionsWatch]")
+                            "operations [Watch, Publish, Read, BoundHeaders, TokenPublish, OptionsWatch, EncodePublish]")
     source = source.replace("DefaultEmptyReason]", "DefaultEmptyReason, DocumentFailure]")
     source_model.write_text(source + """
 readonly operation BoundHeaders {
@@ -299,6 +303,14 @@ readonly operation OptionsWatch {
     output stream Progress
 }
 
+operation EncodePublish {
+    http POST "/encode-events"
+    input { items: EncodingItems }
+    output stream Progress
+}
+
+list EncodingItems: string
+
 error DocumentFailure {
     status 421
     @payload
@@ -318,7 +330,7 @@ error DocumentFailure {
     consumer = output / "stream-consumer"
     consumer.mkdir()
     if language == "java":
-        run("javac", "--release", "17", "-Xlint:all", "-Werror", "-d", str(consumer), "-cp", classpath,
+        run("javac", "--release", "17", "-encoding", "UTF-8", "-Xlint:all", "-Werror", "-d", str(consumer), "-cp", classpath,
             str(test / "StreamingTest.java"))
         classpath = os.pathsep.join([str(consumer), classpath])
         main = "qualification.StreamingTest"
@@ -344,6 +356,17 @@ error DocumentFailure {
                 ET.SubElement(dependency, ns + key).text = value
         pom.write(consumer / "pom.xml", encoding="utf-8", xml_declaration=True)
         run(maven, "-q", repo, "package", "dependency:copy-dependencies", cwd=consumer)
+        legacy = output / "legacy-config-consumer"
+        old_source = legacy / "src/main/kotlin"
+        old_source.mkdir(parents=True)
+        for name in ("LegacyClientConfig.kt", "LegacyConfigCaller.kt"):
+            shutil.copyfile(test / name, old_source / name)
+        project.find(ns + "artifactId").text = "legacy-config-consumer"
+        pom.write(legacy / "pom.xml", encoding="utf-8", xml_declaration=True)
+        run(maven, "-q", repo, "package", cwd=legacy)
+        # Load only the already-compiled caller with the current SDK at runtime.
+        caller = Path("target/classes/qualification/LegacyConfigCaller.class")
+        shutil.copyfile(legacy / caller, consumer / caller)
         classpath = os.pathsep.join([str(consumer / "target/classes"), str(consumer / "target/dependency/*")])
         main = "qualification.StreamingTestKt"
     signals = consumer / "signals"

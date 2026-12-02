@@ -17,6 +17,7 @@ import java.net.http.HttpTimeoutException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -144,7 +145,7 @@ public final class StreamingTest {
         .boundHeaders(b -> b.accepted("text/event-stream; q=1").encoding("identity;q=1"))) {
       check(stream.next().ready().equals("first") && !stream.hasNext(), "modeled stream request headers");
     }
-    for (String name : List.of("duplicate-key", "depth")) {
+    for (String name : List.of("duplicate-key", "depth", "control-without-data")) {
       try (var stream = client(endpoint, name).watch()) {
         expect(StreamProtocolError.class, stream::hasNext);
       }
@@ -235,6 +236,7 @@ public final class StreamingTest {
       credentials.countDown();
     }
     preparationDeadline(endpoint);
+    encodingDeadline(endpoint);
     cancellingRetryInterruptsCredentials(endpoint);
     failedOpeningLeavesCallbackUninterrupted(endpoint);
     System.out.println("Java response streaming qualification passed");
@@ -358,6 +360,38 @@ public final class StreamingTest {
       } catch (ExecutionException error) {
         check(error.getCause() instanceof NetworkError network && network.getCause() instanceof HttpTimeoutException,
             "deadline includes idempotency token preparation");
+      }
+    } finally {
+      unblock.countDown();
+    }
+  }
+
+  private static void encodingDeadline(String endpoint) throws Exception {
+    var entered = new CountDownLatch(1);
+    var unblock = new CountDownLatch(1);
+    var input = new AbstractList<String>() {
+      @Override public int size() { return 1; }
+      @Override public String get(int index) {
+        entered.countDown();
+        try { unblock.await(); }
+        catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+        return "late";
+      }
+    };
+    var config = new ClientConfig();
+    config.endpoint = endpoint;
+    config.timeout = Duration.ofSeconds(5);
+    var client = new StreamsClient(config);
+    try {
+      var returned = CompletableFuture.supplyAsync(() -> client.encodePublishAsync(b -> b.items(input)));
+      check(entered.await(4, TimeUnit.SECONDS), "input encoding started");
+      var opening = returned.get(2, TimeUnit.SECONDS);
+      try {
+        opening.get(7, TimeUnit.SECONDS);
+        throw new AssertionError("deadline during input encoding should fail the open");
+      } catch (ExecutionException error) {
+        check(error.getCause() instanceof NetworkError network && network.getCause() instanceof HttpTimeoutException,
+            "deadline includes input encoding");
       }
     } finally {
       unblock.countDown();

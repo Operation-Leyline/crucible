@@ -340,6 +340,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                     if (state.status != null) retry.afterAttempt(false)
                     trace.attemptFinished(state.status, error, requestId(state.headers), state.bytes)
                 }
+                if (error !is CancellationException) opening?.checkDeadline()
                 throw error
             }
             val error = failure!!
@@ -350,6 +351,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             val decision = afterFailure(prepared, error, retryResponse, attempt)
             trace.attemptFinished(retryResponse?.status, error, (error as? ServiceError)?.requestId ?: retryResponse?.let { requestId(it.headers) },
                 state.bytes, decision?.reason, decision?.delay)
+            opening?.checkDeadline()
             if (decision == null) throw if (error is ServiceError) error else NetworkError(error)
             lastCost = decision.cost
             clock.sleep(decision.delay)

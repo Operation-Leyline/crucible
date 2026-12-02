@@ -1196,7 +1196,11 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
             (
                 format!("{package}.ResponseStream<{output}>"),
                 "openStream",
-                "Opens the response asynchronously. Close the returned stream even when it is never consumed.",
+                if input.is_some() {
+                    "Opens the response asynchronously. Keep the input unchanged until the future completes. Close the returned stream even when it is never consumed."
+                } else {
+                    "Opens the response asynchronously. Close the returned stream even when it is never consumed."
+                },
                 "the owned response stream",
                 "Opens the response. Read items on demand and close the stream with try-with-resources.",
             )
