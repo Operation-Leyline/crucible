@@ -81,7 +81,7 @@ module CrucibleGenerated
         http.use_ssl = uri.scheme == 'https'
         http.max_retries = 0
         http.open_timeout = http.read_timeout = http.write_timeout = @scope.remaining
-        headers = {'accept-encoding' => 'identity'}.merge(request.headers, 'connection' => 'close')
+        headers = request.headers.merge('accept-encoding' => 'identity', 'connection' => 'close')
         message = ::Net::HTTPGenericRequest.new(request.method, !request.body.nil?, true, uri.request_uri, headers)
         message.body = request.body unless request.body.nil?
         http.start do |connection|

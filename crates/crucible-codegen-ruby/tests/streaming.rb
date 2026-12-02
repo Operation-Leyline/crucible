@@ -37,7 +37,7 @@ vectors.each do |vector|
   end
 end
 
-sdk = client('post')
+sdk = client('post', headers: {'Accept-Encoding' => 'gzip'})
 sdk.publish(Streams::PublishInput.new(topic: 'test', accept: 'text/event-stream; crucible-stream=1')) do |events|
   raise 'Opening metadata lost' unless events.metadata.status == 200 && events.metadata.headers['x-request-id'] == 'fixture'
   first, second = events.to_a
@@ -90,6 +90,7 @@ class CustomTransport
   end
 
   def open_stream(request, scope:)
+    raise 'Non-identity encoding reached the transport' unless request.headers['accept-encoding'] == 'identity'
     @opened += 1
     @native.open_stream(request, scope: scope)
   end
@@ -99,7 +100,7 @@ class CustomTransport
 end
 
 transport = CustomTransport.new
-sdk = client('custom', transport: transport)
+sdk = client('custom', transport: transport, headers: {'Accept-Encoding' => 'gzip'})
 raise 'Custom transport bypassed' unless sdk.watch { |events| events.to_a }.size == 1 && transport.opened == 1
 sdk.close
 transport.close

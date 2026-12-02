@@ -49,9 +49,9 @@ final class ClientRuntime
         $scope->check();
         $op = $this->operation($name);
         $request = $this->prepare($op, $this->values($op, $input));
-        $request = $request->withHeaders($request->headers + [
-            'accept' => 'text/event-stream', 'accept-encoding' => 'identity',
-        ]);
+        $headers = $request->headers + ['accept' => 'text/event-stream'];
+        $headers['accept-encoding'] = 'identity';
+        $request = $request->withHeaders($headers);
         return $this->send($op, $request, $scope, streaming: true);
     }
     public function pages(string $name, WireModel $input, ?CancellationToken $cancellation = null): \Generator

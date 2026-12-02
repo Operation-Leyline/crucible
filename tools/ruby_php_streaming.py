@@ -57,6 +57,8 @@ def server():
             accept = b"text/event-stream; crucible-stream=1" if name == "post" else b"text/event-stream"
             if route != b"events" or headers.get(b"authorization") != b"Bearer test-token" or headers.get(b"x-fixture") != b"yes" or headers.get(b"accept") != accept:
                 raise AssertionError((route, headers))
+            if headers.get(b"accept-encoding") != b"identity":
+                raise AssertionError((name, headers.get(b"accept-encoding")))
             if name in POSTS and (method != b"POST" or json.loads(body) != {"topic": "test"}):
                 raise AssertionError((method, body))
             if name not in POSTS and method != b"GET":
@@ -144,6 +146,7 @@ def server():
                 labels = [str(i) for i in range(20000)] if name == "large-set" else ["repeated", "repeated"]
                 wire = b"data: " + json.dumps({"update": {"text": "set", "labels": labels}}).encode() + b"\n\n" + COMPLETE
             elif name == "large-document":
+                # The set has one document, an array of 400,000 numbers.
                 document = b"[" + b"0," * 399_999 + b"0]"
                 wire = b'data: {"update":{"text":"document","documents":[' + document + b"]}}\n\n" + COMPLETE
             elif name in {"cancel-buffered", "deadline-buffered"}:

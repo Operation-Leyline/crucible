@@ -17,7 +17,7 @@ final class CurlTransport implements HttpTransport
     public function openStream(HttpRequest $request, CallScope $scope): StreamingResponseBody
     {
         if ($this->closed) throw new \LogicException('Transport is closed');
-        $request = $request->withHeaders($request->headers + ['accept-encoding' => 'identity']);
+        $request = $request->withHeaders(array_replace($request->headers, ['accept-encoding' => 'identity']));
         return new CurlResponseBody($request, self::requestHeaders($request), $scope);
     }
     // END SERVER STREAMING

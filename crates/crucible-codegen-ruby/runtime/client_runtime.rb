@@ -34,7 +34,7 @@ module CrucibleGenerated
         op = operation(name)
         values = op['input'] ? @codec.encode(input, @codec.context(op['input'])) : {}
         request = prepare(op, values)
-        request = request.with(headers: {'accept' => 'text/event-stream', 'accept-encoding' => 'identity'}.merge(request.headers))
+        request = request.with(headers: {'accept' => 'text/event-stream'}.merge(request.headers, 'accept-encoding' => 'identity'))
         stream = send_request(op, request, scope, streaming: true)
         return stream unless block_given?
         begin

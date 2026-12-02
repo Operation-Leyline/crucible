@@ -55,7 +55,7 @@ foreach ($vectors['cases'] as $case) {
     if ($case['name'] === 'unknown-union') check($items[0] instanceof ProgressUnknownVariant && $items[0]->name === 'future', 'Unknown union not preserved');
 }
 
-$sdk = client('post');
+$sdk = client('post', headers: ['Accept-Encoding' => 'gzip']);
 $events = $sdk->publish(new PublishInput(topic: 'test', accept: 'text/event-stream; crucible-stream=1'));
 check($events->metadata->status === 200 && $events->metadata->headers['x-request-id'] === 'fixture', 'Opening metadata lost');
 [$first, $second] = iterator_to_array($events);
@@ -99,6 +99,7 @@ $transport = new class implements StreamingHttpTransport {
     public function __construct() { $this->native = new CurlTransport(); }
     public function openStream(HttpRequest $request, CallScope $scope): StreamingResponseBody
     {
+        check($request->headers['accept-encoding'] === 'identity', 'Non-identity encoding reached the transport');
         $this->opened++;
         return $this->native->openStream($request, $scope);
     }
@@ -108,7 +109,7 @@ $transport = new class implements StreamingHttpTransport {
     }
     public function close(): void { $this->native->close(); }
 };
-$sdk = client('custom', transport: $transport);
+$sdk = client('custom', transport: $transport, headers: ['Accept-Encoding' => 'gzip']);
 check(count(iterator_to_array($sdk->watch())) === 1 && $transport->opened === 1, 'Custom transport bypassed');
 $sdk->close();
 $transport->close();
