@@ -2270,6 +2270,45 @@ fn an_enum_retype_leaves_other_enum_breaks_undeclared() {
 }
 
 #[test]
+fn an_input_enum_retype_covers_only_the_hooked_member() {
+    let baseline = r#"service Independent {
+        version "v1"
+        protocol json
+        operations [Submit]
+        errors [ValidationException, InternalServerException]
+    }
+    operation Submit {
+        http POST "/submit"
+        input {
+            detail?: OldReason
+            secondary?: OldReason
+            alternate?: Reason
+        }
+        output {}
+    }
+    enum OldReason { OLD = "old" }
+    enum Reason { NEW = "new" }"#;
+    let current = baseline.replace("detail?: OldReason", "detail?: Reason");
+    let migration = r#"migration "v2" from "v1" {
+        retype Submit.input.detail -> Reason by hook
+    }"#;
+    let dir = package_from("input-enum-retype", baseline, &current, migration);
+    crucible_lang::load_versioned_service(&dir).unwrap_or_else(|error| panic!("{error}"));
+
+    let dir = package_from(
+        "input-enum-retype-unhooked",
+        baseline,
+        &current.replace("secondary?: OldReason", "secondary?: Reason"),
+        migration,
+    );
+    let error = crucible_lang::load_versioned_service(&dir).unwrap_err();
+    assert!(
+        error.contains("error[compatibility.enum] example.shop#OldReason"),
+        "{error}"
+    );
+}
+
+#[test]
 fn error_documentation_changes_require_no_wire_migration() {
     let baseline = "service Errors { version \"v1\" protocol json errors [Problem] } error Problem { status 400 reason?: Reason } enum Reason { FIRST = \"first\" }";
     let current = baseline
