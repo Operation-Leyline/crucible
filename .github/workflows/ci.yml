@@ -451,7 +451,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.full == 'true' && '[{"os":"ubuntu-latest","flags":""},{"os":"macos-14","flags":"--native"},{"os":"windows-latest","flags":"--native"}]' || '[{"os":"ubuntu-latest","flags":""}]') }}
+        include: ${{ fromJSON(needs.plan.outputs.full == 'true' && '[{"os":"ubuntu-latest","flags":""},{"os":"macos-15","flags":"--native"},{"os":"windows-latest","flags":"--native"}]' || '[{"os":"ubuntu-latest","flags":""}]') }}
     runs-on: ${{ matrix.os == 'ubuntu-latest' && (vars.LINUX_RUNNER || 'ubuntu-latest') || matrix.os }}
     timeout-minutes: 90
     steps:
