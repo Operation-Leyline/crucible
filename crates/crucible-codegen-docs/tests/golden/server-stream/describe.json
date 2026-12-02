@@ -221,7 +221,8 @@
             "update": {
               "text": "text"
             }
-          }
+          },
+          "itemJson": "{\"update\":{\"text\":\"text\"}}"
         }
       },
       "status": 200,
@@ -403,7 +404,8 @@
             },
             "item": {
               "ready": "ready"
-            }
+            },
+            "itemJson": "{\"ready\":\"ready\"}"
           },
           "title": "Ready"
         }
@@ -570,7 +572,8 @@
             "update": {
               "text": "text"
             }
-          }
+          },
+          "itemJson": "{\"update\":{\"text\":\"text\"}}"
         }
       },
       "status": 200,

@@ -117,6 +117,7 @@ adds each JSON item as it arrives. It keeps at most the latest 100 items and
 1 MiB of item text. The viewer reports completion or a late error after it sees
 the terminal event and the response closes. EOF without a terminal event is
 reported as truncation. Each SSE event has a 1 MiB limit in the Explorer.
+The viewer also limits the preview of a stream's opening error to 1 MiB.
 **Cancel stream** aborts the request and keeps the items already displayed.
 Leaving the operation page also aborts the request. The service deadline
 remains active, and the Explorer never reconnects or replays the request.

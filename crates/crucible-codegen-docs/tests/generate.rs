@@ -198,10 +198,16 @@ fn stream_item_schema_follows_reference_schema_modes() {
 fn a_named_structure_stream_preserves_a_modeled_accept_header() {
     let mut package = crucible_lang::load_package(&package_dir("server-stream")).unwrap();
     for file in &mut package.files {
-        file.text = file.text.replace(
-            "input { topic: string { length 1..64 } }\n    output stream Progress",
-            "input { @header(\"Accept\") accept: string }\n    output stream Update",
-        );
+        file.text = file.text
+            .replace(
+                "input { topic: string { length 1..64 } }\n    output stream Progress",
+                "input { @header(\"Accept\") accept: string }\n    output stream Update\n    example \"Request only\" { input { accept: \"custom\" } }",
+            )
+            .replace(
+                "example \"Ready\" { output { ready: \"ready\" } }",
+                "example \"Precise\" { output { update: { text: \"progress\", count: 9007199254740993 } } }",
+            )
+            .replace("text: string { length 1..64 }", "text: string { length 1..64 }\n    count: long");
     }
     let compiled = crucible_lang::compile(&package, None);
     let diagnostics = compiled.render();
@@ -214,8 +220,22 @@ fn a_named_structure_stream_preserves_a_modeled_accept_header() {
         .contents;
     assert!(page.contains("[Update](../shapes/Update.md)"), "{page}");
     assert!(page.contains("Accept: {accept}"), "{page}");
-    assert!(page.contains("data: {\"text\":"), "{page}");
+    assert!(page.contains("Accept: custom"), "{page}");
+    assert!(page.contains("Generated response stream"), "{page}");
+    assert!(page.contains("data: {\"count\":"), "{page}");
     assert!(!page.contains("Accept: text/event-stream"), "{page}");
+    let description: Value = serde_json::from_str(
+        &generated
+            .iter()
+            .find(|file| file.path == "describe.json")
+            .unwrap()
+            .contents,
+    )
+    .unwrap();
+    assert_eq!(
+        description["operations"]["example.streams#Watch"]["examples"][0]["output"]["itemJson"],
+        r#"{"update":{"count":9007199254740993,"text":"progress"}}"#
+    );
 }
 #[test]
 fn doc_links_match_reviewed_goldens() {

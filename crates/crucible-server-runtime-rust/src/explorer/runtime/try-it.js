@@ -154,7 +154,7 @@
     return parts.join(" ");
   }
 
-  function errorName(description, operation, response, body) {
+  function errorName(description, operation, response, body, matchStatus = true) {
     if (response.status < 400) return null;
     const errors = (operation.errors || []).map((id) => description.shapes[id]).filter(Boolean);
     let code = response.headers.get("X-Crucible-Error") || body && (body.__type || body.code);
@@ -163,6 +163,7 @@
       const match = errors.find((shape) => shape.name === code || shape.error && shape.error.wireCode.split("#").at(-1) === code);
       return match ? match.name : code;
     }
+    if (!matchStatus) return null;
     const matches = errors.filter((shape) => shape.error && shape.error.status === response.status);
     return matches.length === 1 ? matches[0].name : null;
   }
@@ -170,13 +171,13 @@
   const jsonObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
   const malformed = (reason) => new Error(`Malformed stream: ${reason}`);
 
-  function streamEvent(kind, data, frameBytes, stream, onItem) {
+  function streamEvent({ kind, data, bytes }, stream, onItem) {
     let value;
     try { value = JSON.parse(data); } catch (_) { throw malformed("invalid JSON"); }
     if (kind === (stream.itemEvent ?? "message")) {
       if (!jsonObject(value)) throw malformed("expected a JSON object for the stream item");
       // Keep the wire text so the viewer preserves numbers beyond JS precision.
-      onItem(data, frameBytes);
+      onItem(data, bytes);
       return null;
     }
     if (kind === (stream.completeEvent ?? "crucible.complete")) {
@@ -193,6 +194,41 @@
     throw malformed(`unsupported event ${kind}`);
   }
 
+  function openReader(body, signal) {
+    const reader = body.getReader();
+    const cancel = () => { void reader.cancel().catch(() => {}); };
+    signal.addEventListener("abort", cancel, { once: true });
+    return {
+      read() {
+        signal.throwIfAborted();
+        return reader.read();
+      },
+      close() {
+        signal.removeEventListener("abort", cancel);
+        cancel();
+        reader.releaseLock();
+      },
+    };
+  }
+
+  async function readOpeningError(body, signal) {
+    if (!body) return { text: "", limited: false };
+    const reader = openReader(body, signal);
+    const decoder = new TextDecoder();
+    let remaining = MAX_STREAM_EVENT_BYTES, text = "";
+    try {
+      while (remaining > 0) {
+        const chunk = await reader.read();
+        signal.throwIfAborted();
+        if (chunk.done) return { text: text + decoder.decode(), limited: false };
+        const bytes = chunk.value.subarray(0, remaining);
+        remaining -= bytes.length;
+        text += decoder.decode(bytes, { stream: true });
+      }
+      return { text, limited: true };
+    } finally { reader.close(); }
+  }
+
   async function readStream(response, stream, signal, onItem) {
     const contentType = response.headers.get("Content-Type") || "";
     if (!response.body || contentType.split(";", 1)[0].trim().toLowerCase() !== "text/event-stream" ||
@@ -200,15 +236,13 @@
       response.body?.cancel().catch(() => {});
       throw malformed("expected text/event-stream with Crucible profile 1");
     }
-    const reader = response.body.getReader();
-    const cancelReader = () => { void reader.cancel().catch(() => {}); };
-    signal.addEventListener("abort", cancelReader, { once: true });
+    const reader = openReader(response.body, signal);
     const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     const lineBytes = new Uint8Array(MAX_STREAM_EVENT_BYTES);
     let lineLength = 0, frameBytes = 0, afterCR = null;
     let firstLine = true, event = "", data = [], terminal = null;
+    let pendingFrame = null;
     try {
-      signal.throwIfAborted();
       for (;;) {
         let chunk;
         try { chunk = await reader.read(); } catch (error) { throw new Error(`Stream interrupted: ${error.message}`); }
@@ -225,6 +259,10 @@
               if (frameBytes) frameBytes++;
               continue;
             }
+            if (pendingFrame) {
+              terminal = streamEvent(pendingFrame, stream, onItem);
+              pendingFrame = null;
+            }
           }
           if (terminal) throw malformed("data after terminal event");
           if (++frameBytes > MAX_STREAM_EVENT_BYTES) throw malformed("event exceeds 1 MiB");
@@ -240,7 +278,12 @@
           if (firstLine && line.startsWith("\uFEFF")) line = line.slice(1);
           firstLine = false;
           if (!line) {
-            if (data.length) terminal = streamEvent(event || "message", data.join("\n"), frameBytes, stream, onItem);
+            if (data.length) {
+              const frame = { kind: event || "message", data: data.join("\n"), bytes: frameBytes };
+              // At the limit, a CR only ends a valid frame if no LF follows it.
+              if (byte === 13 && frameBytes === MAX_STREAM_EVENT_BYTES) pendingFrame = frame;
+              else terminal = streamEvent(frame, stream, onItem);
+            }
             event = "";
             data = [];
             frameBytes = 0;
@@ -253,13 +296,10 @@
           }
         }
       }
+      if (pendingFrame) terminal = streamEvent(pendingFrame, stream, onItem);
       if (!terminal) throw new Error("Stream truncated: EOF without a terminal event.");
       return terminal;
-    } finally {
-      signal.removeEventListener("abort", cancelReader);
-      cancelReader();
-      reader.releaseLock();
-    }
+    } finally { reader.close(); }
   }
 
   function resolveSchema(schema, rootSchema) {
@@ -483,16 +523,31 @@
           }
           return;
         }
+        if (streaming) {
+          const headline = `HTTP ${response.status} ${response.statusText}`;
+          const headers = Array.from(response.headers, ([k, v]) => `${k}: ${v}`).join("\n");
+          responseView.textContent = `${headline}\n${headers}`;
+          streamState.textContent = `Stream opening failed (HTTP ${response.status}).`;
+          const preview = await readOpeningError(response.body, options.signal);
+          let body = null;
+          if (!preview.limited) {
+            try { body = JSON.parse(preview.text); } catch (_) { /* Show the raw preview. */ }
+          }
+          const name = errorName(description, operation, response, body, false);
+          const modeled = (operation.errors || []).some((id) => description.shapes[id]?.name === name);
+          const label = name ? `\n${modeled ? "Modeled error" : "Error code"}: ${name}` : "";
+          const limitNote = preview.limited ? "\n\nResponse preview limited to 1 MiB." : "";
+          responseView.textContent = `${headline}${label}\n${headers}\n\n${preview.text}${limitNote}`;
+          return;
+        }
         const text = await response.text();
-        options.signal?.throwIfAborted();
         let body;
         try { body = JSON.parse(text); } catch (_) { body = null; }
         const name = errorName(description, operation, response, body);
         responseView.textContent = `HTTP ${response.status} ${response.statusText}${name ? `\nModeled error: ${name}` : ""}\n${Array.from(response.headers, ([k, v]) => `${k}: ${v}`).join("\n")}\n\n${body == null ? text : JSON.stringify(body, null, 2)}`;
         pageInput = response.ok ? nextInput(operation, body, input, description) : null;
         next.disabled = !pageInput;
-        if (streaming) streamState.textContent = `Stream opening failed (HTTP ${response.status}).`;
-        else status.textContent = `HTTP ${response.status}`;
+        status.textContent = `HTTP ${response.status}`;
       } catch (error) {
         if (streaming) streamState.textContent = activeStream.signal.aborted ? "Stream cancelled." : error.message;
         else status.textContent = error.message;

@@ -367,8 +367,10 @@ fn stream_accept(op: &Operation) -> Option<&'static str> {
 
 fn response_example(service: &Service, op: &Operation, value: &Value) -> Value {
     let mut message = if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
-        let item = op.output.as_ref().expect("stream item root");
-        json!({"headers": {}, "item": service.wire_shape_example(item, value)})
+        let id = op.output.as_ref().expect("stream item root");
+        let mut item = service.wire_shape_example(id, value);
+        sort_objects(&mut item);
+        json!({"headers": {}, "item": item, "itemJson": item.to_string()})
     } else {
         wire_message(service, op.output.as_ref(), &op.response, value)
     };

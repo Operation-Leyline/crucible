@@ -586,9 +586,11 @@ behavior, effective constraints, and documentation notes reuse the shared schema
 implementation.
 
 On a streaming operation, `output` and `outputSchema` describe one stream
-item. An example or sample's `output` holds `headers` for the opening response
-and `item` for the JSON value of one event. Modeled error examples use the
-ordinary opening response format.
+item. An example or sample's `output` holds `headers` for the opening response,
+`item` for the JSON value of one event, and `itemJson` for the same value as
+serialized text. Renderers use `itemJson` to preserve numeric precision when
+displaying wire examples. Modeled error examples use the ordinary opening
+response format.
 
 ### Roles
 

@@ -669,7 +669,7 @@
     const lines = [request ? `${message.method} ${message.uri} HTTP/1.1` : `HTTP/1.1 ${status}`];
     for (const [name, value] of Object.entries(message.headers || {})) lines.push(`${name}: ${value}`);
     let out = lines.join("\n");
-    if (stream) return `${out}\n\nevent: ${stream.itemEvent}\ndata: ${JSON.stringify(message.item)}\n\nevent: ${stream.completeEvent}\ndata: {}\n\n`;
+    if (stream && typeof message.itemJson === "string") return `${out}\n\nevent: ${stream.itemEvent}\ndata: ${message.itemJson}\n\nevent: ${stream.completeEvent}\ndata: {}\n\n`;
     if (message.body != null) out += `\n\n${pretty(message.body)}`;
     const p = message.payload;
     if (p != null) {
@@ -711,6 +711,11 @@
         out.push(codeBlock(label.toLowerCase(), exampleMessage(message, key === "input", status, key === "output" ? op.stream : null), "http"));
       }
     });
+    if (op.stream && examples.every((e) => e.output == null) && op.sample?.output) {
+      out.push(h("h3", {}, "Generated response stream"),
+        h("p", { class: "cx-muted" }, "The item comes from the model's types and constraints."),
+        codeBlock("generated sample response stream", exampleMessage(op.sample.output, false, op.status, op.stream), "http"));
+    }
     return h("section", { id: sectionId("examples") }, out);
   }
 
@@ -1150,7 +1155,7 @@
     }
 
     let rendered = null;
-    const navigate = () => {
+    const navigate = (force = false) => {
       // A plain fragment (a documentation link such as `#limits`) is an in-page
       // target, not a route: keep the current view instead of "Not found".
       const hash = String(win.location.hash || "");
@@ -1167,8 +1172,7 @@
       }
       const previous = rendered;
       const next = parseRoute(hash);
-      if (previous?.kind === "op" && next.kind === "op" && previous.id === next.id &&
-          previous.section !== next.section && m.operations[next.id]?.stream) {
+      if (!force && previous?.kind === "op" && next.kind === "op" && previous.id === next.id && m.operations[next.id]?.stream) {
         // Section links must retain the Try it panel and its open response.
         rendered = next;
         scrollRoute(next);
@@ -1182,7 +1186,7 @@
       }
     };
 
-    win.addEventListener("hashchange", navigate);
+    win.addEventListener("hashchange", () => navigate());
     search.addEventListener("input", () => {
       query = search.value;
       drawNav();
@@ -1228,9 +1232,10 @@
       timer = win.setTimeout(() => (button.textContent = "Copy"), 1500);
     }
 
-    running = { render: navigate, container };
+    const redraw = () => navigate(true);
+    running = { render: redraw, container };
     navigate();
-    return { render: navigate, description };
+    return { render: redraw, description };
   }
 
   // Resolve the description: embedded script first (works from file://), then

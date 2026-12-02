@@ -1376,7 +1376,7 @@ fn operation_example(op: &Value, key: &str, message: &Value, status: &Value) -> 
         wire.push_str(&format!(
             "\n\nevent: {}\ndata: {}\n\nevent: {}\ndata: {{}}\n",
             string(&op["stream"]["itemEvent"]),
-            message["item"],
+            string(&message["itemJson"]),
             string(&op["stream"]["completeEvent"]),
         ));
         return fence("http", &wire);
@@ -1461,9 +1461,10 @@ fn operation(d: &Description, op: &Value) -> String {
             "\nFollow the output token until absent or empty; reject repeated tokens.\n\n",
         );
     }
-    if !list(&op["examples"]).is_empty() {
+    let examples = list(&op["examples"]);
+    if !examples.is_empty() {
         out.push_str("## Examples\n\n");
-        for e in list(&op["examples"]) {
+        for e in examples {
             out.push_str(&format!(
                 "### {}\n\n{}",
                 heading(string(&e["title"])),
@@ -1501,6 +1502,15 @@ fn operation(d: &Description, op: &Value) -> String {
                     out.push_str(&operation_example(op, key, message, status));
                 }
             }
+        }
+        if streaming && examples.iter().all(|example| example["output"].is_null()) {
+            out.push_str("### Generated response stream\n\nThe item comes from the model's types and constraints.\n\n");
+            out.push_str(&operation_example(
+                op,
+                "output",
+                &op["sample"]["output"],
+                &op["status"],
+            ));
         }
     } else if !op["sample"].is_null() {
         // Without an example, the sample the model implies, marked as such.

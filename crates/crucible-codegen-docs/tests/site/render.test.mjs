@@ -85,6 +85,20 @@ test("stream references link the item and late error shapes and show SSE example
   assert.doesNotMatch(unary, /text\/event-stream|Late stream errors|Stream item schema/);
 });
 
+test("stream wire examples preserve integer precision and fall back for request-only examples", () => {
+  const description = structuredClone(STREAMS);
+  const id = "example.streams#Watch";
+  const watch = description.operations[id];
+  watch.sample.output.item = JSON.parse('{"update":{"count":9007199254740993}}');
+  watch.sample.output.itemJson = '{"update":{"count":9007199254740993}}';
+  watch.examples = [{ title: "Request only", input: watch.sample.input }];
+  const view = x.operationView(x.index(description), id);
+  assert.match(textOf(view), /Request only/);
+  assert.match(textOf(view), /Generated response stream/);
+  const wire = elements(view, "button").map((b) => b.attrs["data-copy"]).find((copy) => copy?.includes("event: message"));
+  assert.match(wire, /9007199254740993/);
+});
+
 // ---- every page renders ---------------------------------------------------
 
 for (const [name, description] of Object.entries(DESCRIPTIONS)) {

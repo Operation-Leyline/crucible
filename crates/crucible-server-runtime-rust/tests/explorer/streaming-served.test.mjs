@@ -60,7 +60,7 @@ async function until(check, message) {
   }
 }
 
-function streamingBody() {
+function streamingBody(options = { headers: { "content-type": contentType } }) {
   let controller;
   let cancelled = 0;
   const body = new ReadableStream({
@@ -68,9 +68,10 @@ function streamingBody() {
     cancel() { cancelled++; },
   });
   return {
-    response: new Response(body, { headers: { "content-type": contentType } }),
+    response: new Response(body, options),
     write(data) { controller.enqueue(typeof data === "string" ? new TextEncoder().encode(data) : data); },
     close() { controller.close(); },
+    fail(error) { controller.error(error); },
     get cancelled() { return cancelled; },
   };
 }
@@ -97,6 +98,8 @@ test("items render before EOF across split UTF-8, CRLF and multiline SSE data", 
   assert.deepEqual(items(app), ['{\n"ready": "☀", "large": 9007199254740993}']);
   assert.equal(state(app), "Streaming…");
   win.setHash(`${route("Watch")}/response`);
+  win.setHash("#cx-response");
+  win.setHash(`${route("Watch")}/response`);
   assert.equal(signal.aborted, false);
   assert.equal(items(app).length, 1);
   stream.write("\nevent: crucible.complete\r\ndata: {}\r\n\r");
@@ -108,6 +111,50 @@ test("items render before EOF across split UTF-8, CRLF and multiline SSE data", 
   assert.equal(state(app), "Stream completed.");
   assert.equal(button(app, "Cancel stream").disabled, true);
   assert.equal(button(app, "Send request").disabled, false);
+  assert.equal(stream.response.body.locked, false);
+});
+
+test("a connection failure keeps displayed items and releases the reader", async () => {
+  const stream = streamingBody();
+  const { app } = await local("Watch", async () => stream.response);
+  const done = send(app);
+  stream.write('data: {"ready":"first"}\n\n');
+  await until(() => items(app).length === 1, "the first item did not arrive");
+  stream.fail(new Error("connection reset"));
+  await done;
+  assert.deepEqual(items(app), ['{"ready":"first"}']);
+  assert.equal(state(app), "Stream interrupted: connection reset");
+  assert.equal(stream.response.body.locked, false);
+});
+
+test("an oversized opening error shows its HTTP status and stops reading at the preview limit", async () => {
+  const stream = streamingBody({ status: 400, headers: { "x-crucible-error": "GatewayFailure" } });
+  const { app } = await local("Watch", async () => stream.response);
+  const done = send(app);
+  const preview = app.querySelector(".cx-try-response");
+  await until(() => preview.textContent.includes("HTTP 400"), "opening headers were not displayed");
+  stream.write(`${"x".repeat(1024 * 1024)}outside-the-limit`);
+  await done;
+  assert.equal(state(app), "Stream opening failed (HTTP 400).");
+  assert.match(preview.textContent, /Error code: GatewayFailure/);
+  assert.match(preview.textContent, /Response preview limited to 1 MiB/);
+  assert.doesNotMatch(preview.textContent, /Modeled error|outside-the-limit/);
+  assert.equal(stream.cancelled, 1);
+  assert.equal(stream.response.body.locked, false);
+});
+
+test("an optional LF at the byte limit cannot publish an oversized item", async () => {
+  const stream = streamingBody();
+  const { app } = await local("Watch", async () => stream.response);
+  const done = send(app);
+  stream.write('data: {"ready":"first"}\n\n');
+  await until(() => items(app).length === 1, "the first item did not arrive");
+  const data = "x".repeat(1024 * 1024 - 'data: {"ready":""}\r\r'.length);
+  stream.write(`data: {"ready":"${data}"}\r\r`);
+  stream.write("\n");
+  await done;
+  assert.match(state(app), /event exceeds 1 MiB/);
+  assert.deepEqual(items(app), ['{"ready":"first"}']);
   assert.equal(stream.response.body.locked, false);
 });
 
@@ -177,9 +224,11 @@ test("a late terminal waits for EOF and the viewer bounds retained items", async
 test("malformed or interrupted streams fail explicitly and release the reader", async (t) => {
   const complete = "event: crucible.complete\ndata: {}\n\n";
   const fullSizeFrame = `data: {"ready":"${"x".repeat(1024 * 1024 - 'data: {"ready":""}\r\n\r\n'.length)}"}\r\n\r\n`;
+  const fullSizeBareCR = `data: {"ready":"${"x".repeat(1024 * 1024 - 'data: {"ready":""}\r\r'.length)}"}\r\r`;
   for (const [name, body, expected, type] of [
     ["zero-item success", complete, /Stream completed/],
     ["inclusive frame size", fullSizeFrame + complete, /Stream completed/],
+    ["inclusive bare CR frame size", fullSizeBareCR + complete, /Stream completed/],
     ["no terminal", 'data: {"ready":"first"}\n\n', /Stream truncated/],
     ["partial terminal", complete.slice(0, -1), /Stream truncated/],
     ["duplicate terminal", complete.repeat(2), /data after terminal event/],
