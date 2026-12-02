@@ -17,6 +17,7 @@ version's section when it is prepared.
 
 ### Fixed
 
+- Prefer the `X-Crucible-Error` header when Java and Kotlin SDKs identify service errors. (#418)
 - Preserve Python task cancellation during response stream opening and cleanup. (#438)
 
 ## [0.10.1] - 2026-12-02

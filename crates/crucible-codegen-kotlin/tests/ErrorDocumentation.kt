@@ -3,9 +3,20 @@ package example.error_docs
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 
-private data class Case(val status: Int, val identity: String?, val body: String, val header: String?, val page: String?, val typed: Boolean = true)
+private data class Case(val status: Int, val identity: String?, val body: String, val header: String?, val page: String?,
+                        val typed: Boolean = true, val expectedName: String? = null)
+
+private fun identityCase(status: Int, header: String?, bodyType: String, expectedName: String): Case {
+    val body = """{"__type":$bodyType,"message":"denied","detail":"access/needed"}"""
+    val typed = expectedName == "Denied"
+    return Case(status, header, body, null, if (typed) "Denied/reason-access%2Fneeded" else null, typed, expectedName)
+}
+
+private suspend fun inspectFailure(client: TroubleshootingClient): ServiceError =
+    try { client.inspect(); error("expected service error") } catch (error: ServiceError) { error }
 
 fun main() = runBlocking {
     fun denied(reason: String, suffix: String) = Case(403, "Denied", "{\"message\":\"denied\",\"detail\":$reason}", null, "Denied$suffix")
@@ -69,6 +80,13 @@ fun main() = runBlocking {
         Case(403, "Denied", "{\"detail\":\"access/needed\"}", null, "Denied", false),
         Case(403, "Denied", "{\"message\":\"denied\",\"detail\":{}}", null, "Denied", false),
         Case(403, "UnknownFuture", "{\"message\":\"denied\",\"detail\":\"access/needed\"}", null, null, false),
+        identityCase(403, "UnknownFuture", "\"Denied\"", "UnknownFuture"),
+        identityCase(400, "Denied", "\"PlainError\"", "Denied"),
+        identityCase(403, "UnknownFuture", "null", "UnknownFuture"),
+        identityCase(409, null, "\"Denied\"", "Denied"),
+        identityCase(403, "UnknownFuture", "\"OtherFuture\"", "UnknownFuture"),
+        identityCase(403, null, "\"OtherFuture\"", "OtherFuture"),
+        identityCase(403, "", "\"Denied\"", ""),
         Case(403, null, "{\"message\":\"denied\",\"detail\":\"access/needed\"}", null, "Denied/reason-access%2Fneeded"),
         Case(599, null, "{}", null, null, false),
         Case(403, "Denied", "{\"message\":\"denied\",\"docUrl\":\"https://evil.test/\"}", null, "Denied"),
@@ -94,15 +112,20 @@ fun main() = runBlocking {
     server.start()
     val client = TroubleshootingClient(ClientConfig(endpoint = "http://127.0.0.1:${server.address.port}", maxAttempts = 1))
     try {
-        for (case in cases) {
+        for (case in cases) for (asynchronous in listOf(false, true)) {
             selected.set(case)
-            val actual = try { client.inspect(); error("expected service error") } catch (error: ServiceError) { error }
+            val actual = if (asynchronous) async { inspectFailure(client) }.await() else inspectFailure(client)
             val expected = case.page?.let { "https://docs.example.test/errors/$it" }
-            check(actual.docUrl == expected) { "$case URL=${actual.docUrl}" }
+            check(actual.docUrl == expected) { "$case async=$asynchronous URL=${actual.docUrl}" }
             check((actual::class != TroubleshootingException::class) == case.typed) { "$case type=${actual::class}" }
             check(actual.status == case.status && actual.requestId == "documentation-consumer")
+            if (case.expectedName != null) {
+                check(actual.errorName == case.expectedName && actual.headers["x-crucible-error"]?.singleOrNull() == case.identity) {
+                    "$case async=$asynchronous identity/metadata=${actual.errorName}"
+                }
+            }
         }
         failure.get()?.let { throw AssertionError(it) }
     } finally { client.close(); server.stop(0) }
-    println("Kotlin error documentation: ${cases.size} real HTTP cases passed")
+    println("Kotlin error documentation: ${cases.size * 2} real HTTP cases passed")
 }
