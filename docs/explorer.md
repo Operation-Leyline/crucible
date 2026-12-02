@@ -11,10 +11,10 @@ default; keep the runtime and build dependency pinned to the same revision.
 
 ```toml
 [dependencies]
-crucible-server-runtime-rust = { git = "https://github.com/Operation-Leyline/crucible", tag = "v0.10.0", features = ["explorer"] }
+crucible-server-runtime-rust = { git = "https://github.com/Operation-Leyline/crucible", tag = "v0.10.1", features = ["explorer"] }
 
 [build-dependencies]
-crucible-build = { git = "https://github.com/Operation-Leyline/crucible", tag = "v0.10.0" }
+crucible-build = { git = "https://github.com/Operation-Leyline/crucible", tag = "v0.10.1" }
 ```
 
 Generate the embedded description in `build.rs`:

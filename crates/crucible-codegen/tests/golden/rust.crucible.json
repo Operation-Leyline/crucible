@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generator": "crucible",
-  "generatorVersion": "0.10.0",
+  "generatorVersion": "0.10.1",
   "generatorChanges": 32,
   "language": "rust",
   "package": "weather-sdk",
@@ -10,5 +10,5 @@
   "service": "example.weather#Weather",
   "serviceVersion": "2026-10-01",
   "schemaSha256": "6d506a25de4e9c3af9b17009affa51c3276c279f661dab02af48cd85ed34f4fb",
-  "contentDigest": "crucible-content-1:sha256:6f842834d821f6eaaf13e17f2f3bf2f693fd1dd0c34c677e8fd32c549bb4c25f"
+  "contentDigest": "crucible-content-1:sha256:3160ec27688acdf17067812efa88e41fe738e5227c105117c1960d905085af88"
 }

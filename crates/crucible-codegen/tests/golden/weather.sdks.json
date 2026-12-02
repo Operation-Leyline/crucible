@@ -4128,12 +4128,12 @@
         "fence": "rust",
         "install": {
           "commands": [
-            "cargo add weather-sdk@0.10.0",
+            "cargo add weather-sdk@0.10.1",
             "cargo add tokio --features macros,rt-multi-thread"
           ],
           "manifest": {
             "fence": "toml",
-            "text": "[dependencies]\nweather-sdk = \"0.10.0\"\ntokio = { version = \"1\", features = [\"macros\", \"rt-multi-thread\"] }"
+            "text": "[dependencies]\nweather-sdk = \"0.10.1\"\ntokio = { version = \"1\", features = [\"macros\", \"rt-multi-thread\"] }"
           },
           "note": null,
           "noteHtml": null
@@ -4184,7 +4184,7 @@
             "title": "Links"
           }
         ],
-        "version": "0.10.0"
+        "version": "0.10.1"
       },
       "language": "rust",
       "middleware": [],

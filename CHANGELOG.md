@@ -15,12 +15,15 @@ version's section when it is prepared.
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-02
+
 ### Fixed
 
-- Omit links to the Crucible repository and client guides from generated SDK
-  documentation and API references that use minimal provenance.
+- Omit links to the private Crucible repository and client guides from SDK
+  documentation and API references that use `provenance = "minimal"`. (#519)
 - Pin the Rust runtime to the exact crates.io version by default when
-  `sdk generate` exports a Rust SDK configured for a Cargo registry.
+  `crucible sdk generate` exports a registry-channel Rust SDK. (#519)
+- Run Kotlin Multiplatform native qualification on `macos-15`. (#518)
 
 ## [0.10.0] - 2026-12-02
 
