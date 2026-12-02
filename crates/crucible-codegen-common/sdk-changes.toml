@@ -250,3 +250,9 @@ id = 39
 languages = ["php", "ruby"]
 kind = "additive"
 summary = "PHP and Ruby SDKs expose typed response streams with native iteration, modeled errors, cancellation, and explicit cleanup."
+
+[[change]]
+id = 40
+languages = ["java", "kotlin"]
+kind = "additive"
+summary = "Java and Kotlin SDKs expose typed server-response streams with bounded opening errors, cancellation, and total deadlines."
