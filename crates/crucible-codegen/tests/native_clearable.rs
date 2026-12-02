@@ -34,10 +34,11 @@ fn native_generators_expose_clearing_only_on_clearable_members() {
 #[test]
 fn clear_methods_keep_existing_model_member_names() {
     let service = common::load_with("clearable", |package| {
+        // The first clear method takes the natural name of the method for description3.
         for file in &mut package.files {
             file.text = file.text.replace(
                 "other?: string",
-                "clearDescription?: string\n        clearDescription2?: string\n        clearable titlePresence?: string\n        clearTitle?: string",
+                "clearDescription?: string\n        clearDescription2?: string\n        clearable description3?: string\n        clearable titlePresence?: string\n        clearTitle?: string",
             );
         }
     });
@@ -45,15 +46,17 @@ fn clear_methods_keep_existing_model_member_names() {
         let expected: &[&str] = match language {
             "dart" => &[
                 "clearDescription3()",
+                "clearDescription32()",
                 "get clearTitlePresence =>",
                 "clearTitlePresence2()",
             ],
             "swift" => &[
                 "clearDescription3()",
+                "clearDescription32()",
                 "var `clearTitlePresence`:",
                 "clearTitlePresence2()",
             ],
-            "cpp" => &["clear_description3()"],
+            "cpp" => &["clear_description3()", "clear_description32()"],
             _ => continue,
         };
         let files = client.emit(&service).unwrap();
