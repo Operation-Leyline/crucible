@@ -548,6 +548,7 @@ internal sealed partial class ClientRuntime : IDisposable
         else { var matches = candidates.Where(id => Shape(id)["error"]!["status"]!.GetValue<int>() == status).ToList(); target = matches.Count == 1 ? matches[0] : null; }
         ServiceError error = new ServiceException();
         var metadata = target is null ? null : Shape(target)["error"];
+        string? bodyRequestId = null, bodyMessage = null;
         // BEGIN ERROR DOCUMENTATION
         var documentation = metadata?["documentation"] as JsonObject;
         var documentationUrl = Text(documentation?["url"]);
@@ -566,6 +567,8 @@ internal sealed partial class ClientRuntime : IDisposable
                     // END ERROR DOCUMENTATION
                 )
                     body = new JsonObject { [Text(payload[0])!] = PayloadValue(Text(metadata["payloadKind"]), bytes) };
+                bodyRequestId = StringValue(body["requestId"]);
+                bodyMessage = StringValue(body["message"]);
                 ResponseBindings(target, metadata!, headers, body);
                 error = (ServiceError)Decode(target, body)!;
                 // BEGIN ERROR DOCUMENTATION
@@ -581,8 +584,8 @@ internal sealed partial class ClientRuntime : IDisposable
             }
         }
         name ??= target is null ? "UnknownError" : ErrorCode(target);
-        var requestId = headers.GetValueOrDefault("x-request-id") ?? StringValue(body["requestId"]);
-        error.Initialize(name, StringValue(body["message"]) ?? $"HTTP {status}", status, requestId, headers, Flag(metadata?["retryable"]), Flag(metadata?["throttling"]));
+        var requestId = headers.GetValueOrDefault("x-request-id") ?? StringValue(body["requestId"]) ?? bodyRequestId;
+        error.Initialize(name, StringValue(body["message"]) ?? bodyMessage ?? $"HTTP {status}", status, requestId, headers, Flag(metadata?["retryable"]), Flag(metadata?["throttling"]));
         // BEGIN ERROR DOCUMENTATION
         error.DocUrl = documentationUrl;
         // END ERROR DOCUMENTATION

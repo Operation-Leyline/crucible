@@ -91,6 +91,8 @@ def error_docs_fixture(output, *, root=None, required_document=False):
                     self.send_header("X-Crucible-Error", case["identity"])
                 if case["header"] is not None:
                     self.send_header("X-Error-Reason", case["header"])
+                if case.get("labelsHeader") is not None:
+                    self.send_header("X-Labels", case["labelsHeader"])
                 self.end_headers()
                 self.wfile.write(body)
             except Exception as error:

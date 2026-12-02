@@ -382,7 +382,18 @@ public struct Unit: Swift.Sendable, WireCodable, ModelDescription {
         public var docURL: Swift.String? {
             return "https://docs.example.test/errors/PlainError"
         }
-        public var `message`: Swift.String
+        /// Whether `message` was omitted, set to null, or given a value.
+        public var `messagePresence`: OptionalValue<Swift.String>
+        public var `message`: Swift.String? {
+            get { `messagePresence`.value }
+            set { `messagePresence` = newValue.map { .value($0) } ?? .null }
+        }
+        /// Whether `requestId` was omitted, set to null, or given a value.
+        public var `requestIdPresence`: OptionalValue<Swift.String>
+        public var `requestId`: Swift.String? {
+            get { `requestIdPresence`.value }
+            set { `requestIdPresence` = newValue.map { .value($0) } ?? .null }
+        }
         /// Whether `reason` was omitted, set to null, or given a value.
         public var `reasonPresence`: OptionalValue<`Reason`>
         public var `reason`: `Reason`? {
@@ -391,22 +402,25 @@ public struct Unit: Swift.Sendable, WireCodable, ModelDescription {
         }
         /// Status, request ID and retry classification of the failed response.
         public var metadata: ErrorMetadata
-        public var description: Swift.String { Describe.format("PlainError", [("message", `message`), ("reason", `reason`), ("metadata", metadata)]) }
-        public init(`message`: Swift.String, `reason`: `Reason`? = nil, `reasonPresence`: OptionalValue<`Reason`>? = nil, metadata: ErrorMetadata = ErrorMetadata()) {
-            self.`message` = `message`
+        public var description: Swift.String { Describe.format("PlainError", [("message", `message`), ("requestId", `requestId`), ("reason", `reason`), ("metadata", metadata)]) }
+        public init(`message`: Swift.String? = nil, `messagePresence`: OptionalValue<Swift.String>? = nil, `requestId`: Swift.String? = nil, `requestIdPresence`: OptionalValue<Swift.String>? = nil, `reason`: `Reason`? = nil, `reasonPresence`: OptionalValue<`Reason`>? = nil, metadata: ErrorMetadata = ErrorMetadata()) {
+            self.`messagePresence` = `messagePresence` ?? (`message`.map { .value($0) } ?? .unset)
+            self.`requestIdPresence` = `requestIdPresence` ?? (`requestId`.map { .value($0) } ?? .unset)
             self.`reasonPresence` = `reasonPresence` ?? (`reason`.map { .value($0) } ?? .unset)
             self.metadata = metadata
         }
         static func fromWire(_ value: JSONValue, _ context: WireContext) throws -> Self {
             let object = try value.object
             return try Self(
-                message: context.codec.read(context.target, "message", object, as: Swift.String.self),
+                messagePresence: context.codec.optional(context.target, "message", object, as: Swift.String.self),
+                requestIdPresence: context.codec.optional(context.target, "requestId", object, as: Swift.String.self),
                 reasonPresence: context.codec.optional(context.target, "reason", object, as: `Reason`.self)
             )
         }
         func toWire(_ context: WireContext) throws -> JSONValue {
             var object: [Swift.String: JSONValue] = [:]
-            try context.codec.put(context.target, "message", self.`message`, into: &object)
+            try context.codec.put(context.target, "message", self.`messagePresence`, into: &object)
+            try context.codec.put(context.target, "requestId", self.`requestIdPresence`, into: &object)
             try context.codec.put(context.target, "reason", self.`reasonPresence`, into: &object)
             return .object(object)
         }

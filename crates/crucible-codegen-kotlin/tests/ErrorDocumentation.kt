@@ -2,6 +2,7 @@ package example.error_docs
 
 import com.sun.net.httpserver.HttpServer
 import example.error_docs.model.HeaderError
+import example.error_docs.model.PlainError
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.async
@@ -79,7 +80,7 @@ fun main() = runBlocking {
         Case(422, "PayloadError", "access/needed", null, "PayloadError/reason-access%2Fneeded"),
         Case(422, "PayloadError", "", null, "PayloadError/reason-"),
         Case(422, "PayloadError", "future", null, "PayloadError"),
-        Case(400, "PlainError", "{\"message\":\"denied\",\"reason\":\"access/needed\"}", null, "PlainError"),
+        Case(400, "PlainError", "{\"message\":\"denied\",\"requestId\":\"body-request\",\"reason\":\"access/needed\"}", null, "PlainError"),
         Case(402, "RequiredReason", "{\"reason\":\"access/needed\"}", null, "RequiredReason/reason-access%2Fneeded"),
         Case(402, "RequiredReason", "{}", null, "RequiredReason", false),
         Case(402, "RequiredReason", "{\"reason\":null}", null, "RequiredReason", false),
@@ -108,7 +109,7 @@ fun main() = runBlocking {
             val case = selected.get()
             case.identity?.let { exchange.responseHeaders.add("x-crucible-error", it) }
             case.header?.let { exchange.responseHeaders.add("X-Error-Reason", it) }
-            exchange.responseHeaders.add("x-request-id", "documentation-consumer")
+            if (case.identity != "PlainError") exchange.responseHeaders.add("x-request-id", "documentation-consumer")
             val bytes = case.body.toByteArray(Charsets.UTF_8)
             exchange.sendResponseHeaders(case.status, bytes.size.toLong())
             exchange.responseBody.write(bytes)
@@ -130,7 +131,11 @@ fun main() = runBlocking {
             val expected = case.page?.let { "https://docs.example.test/errors/$it" }
             check(actual.docUrl == expected) { "$case async=$asynchronous URL=${actual.docUrl}" }
             check((actual::class != TroubleshootingException::class) == case.typed) { "$case type=${actual::class}" }
-            check(actual.status == case.status && actual.requestId == "documentation-consumer")
+            val expectedRequestId = if (case.identity == "PlainError") "body-request" else "documentation-consumer"
+            check(actual.status == case.status && actual.requestId == expectedRequestId) { "$case request ID=${actual.requestId}" }
+            if (actual is PlainError) {
+                check(actual.message == "denied" && !actual.hasMessageValue() && !actual.hasRequestIdValue()) { "$case modeled fields=$actual" }
+            }
             if (actual is HeaderError) {
                 check(actual.hasReason() == (case.header != null) && actual.reason?.value == case.header) { "$case error reason=${actual.reason}" }
             }

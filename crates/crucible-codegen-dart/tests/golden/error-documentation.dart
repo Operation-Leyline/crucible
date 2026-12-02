@@ -358,17 +358,27 @@ final class PlainError extends errors.TroubleshootingException implements wire.W
   core.String get docUrl {
     return "https://docs.example.test/errors/PlainError";
   }
-  final core.String message;
+  final core.String? _message;
+  final wire.Field<core.String>? _messagePresence;
+  core.String? get message => _messagePresence != null ? _messagePresence.value : _message;
+  /// Whether `message` was omitted, set to null, or given a value.
+  wire.Field<core.String> get messagePresence => _messagePresence ?? (_message == null ? const wire.Field.unset() : wire.Field.value(_message));
+  final core.String? _requestId;
+  final wire.Field<core.String>? _requestIdPresence;
+  core.String? get requestId => _requestIdPresence != null ? _requestIdPresence.value : _requestId;
+  /// Whether `requestId` was omitted, set to null, or given a value.
+  wire.Field<core.String> get requestIdPresence => _requestIdPresence ?? (_requestId == null ? const wire.Field.unset() : wire.Field.value(_requestId));
   final Reason? _reason;
   final wire.Field<Reason>? _reasonPresence;
   Reason? get reason => _reasonPresence != null ? _reasonPresence.value : _reason;
   /// Whether `reason` was omitted, set to null, or given a value.
   wire.Field<Reason> get reasonPresence => _reasonPresence ?? (_reason == null ? const wire.Field.unset() : wire.Field.value(_reason));
-  const PlainError({required this.message, Reason? reason, wire.Field<Reason>? reasonPresence, errors.ErrorMetadata metadata = const errors.ErrorMetadata()}) : _reason = reason, _reasonPresence = reasonPresence, super(metadata);
+  const PlainError({core.String? message, wire.Field<core.String>? messagePresence, core.String? requestId, wire.Field<core.String>? requestIdPresence, Reason? reason, wire.Field<Reason>? reasonPresence, errors.ErrorMetadata metadata = const errors.ErrorMetadata()}) : _message = message, _messagePresence = messagePresence, _requestId = requestId, _requestIdPresence = requestIdPresence, _reason = reason, _reasonPresence = reasonPresence, super(metadata);
   factory PlainError.fromWire(core.Object? value, wire.WireContext context, {errors.ErrorMetadata metadata = const errors.ErrorMetadata()}) {
     final object = wire.wireObject(value);
     return PlainError(
-      message: context.read<core.String>("message", object),
+      messagePresence: context.optional<core.String>("message", object),
+      requestIdPresence: context.optional<core.String>("requestId", object),
       reasonPresence: context.optional<Reason>("reason", object),
       metadata: metadata,
     );
@@ -376,12 +386,13 @@ final class PlainError extends errors.TroubleshootingException implements wire.W
   @core.override
   core.Object toWire(wire.WireContext context) {
     final object = <core.String, core.Object?>{};
-    context.put(object, "message", this.message);
+    context.put(object, "message", this.messagePresence);
+    context.put(object, "requestId", this.requestIdPresence);
     context.put(object, "reason", this.reasonPresence);
     return object;
   }
   @core.override
-  core.String toString() => describe.describe('PlainError', <core.String, core.Object?>{"message": message, "reason": reason}, metadata: metadata);
+  core.String toString() => describe.describe('PlainError', <core.String, core.Object?>{"message": message, "requestId": requestId, "reason": reason}, metadata: metadata);
 }
 final class Reason implements wire.WireModel {
   /// The string sent on the wire; a value this client does not list is kept as is.

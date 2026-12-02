@@ -45,7 +45,10 @@ error PayloadError {
 
 error PlainError {
     status 400
-    message: string
+    @header("X-Diagnostic-Message")
+    message?: string
+    @header("X-Diagnostic-Request")
+    requestId?: string
     reason?: Reason
 }
 

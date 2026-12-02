@@ -16,6 +16,12 @@ Future<void> main(List<String> args) async {
         if (output.detail != 'from body' || output.reasonPresence.isSet != (header != null) || output.reason?.value != header) {
           throw StateError('${vector['name']}: output $output');
         }
+        if (vector['labelsHeader'] != null) {
+          final labels = output.labels;
+          if (labels == null || labels.length != 2 || labels[0] != 'first' || labels[1] != 'second') {
+            throw StateError('${vector['name']}: labels $labels');
+          }
+        }
         continue;
       }
       throw StateError('Expected ${vector['name']} to fail');

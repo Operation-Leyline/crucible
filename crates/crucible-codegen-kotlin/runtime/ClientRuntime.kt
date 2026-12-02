@@ -289,6 +289,8 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             parsed?.toMutableMap() ?: mutableMapOf()
         } catch (_: Exception) { mutableMapOf() }
         fun text(name: String): String? = (body[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val bodyRequestId = text("requestId")
+        val bodyMessage = text("message")
         var name = response.header("x-crucible-error") ?: text("__type")
         val declared = op.array("errors").map { it.jsonPrimitive.content }
         val target = if (name != null) declared.firstOrNull { (codec.shape(it).obj("error").text("wireCode") ?: codec.shape(it).text("name")) == name } else
@@ -325,8 +327,8 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             // END ERROR DOCUMENTATION
             decoded
         } catch (_: Exception) { ServiceException() }
-        error.initialize(name ?: "UnknownError", text("message") ?: "HTTP ${response.status}", response.status,
-            response.header("x-request-id") ?: text("requestId"), response.headers, metadata?.flag("retryable") == true, metadata?.flag("throttling") == true)
+        error.initialize(name ?: "UnknownError", text("message") ?: bodyMessage ?: "HTTP ${response.status}", response.status,
+            response.header("x-request-id") ?: text("requestId") ?: bodyRequestId, response.headers, metadata?.flag("retryable") == true, metadata?.flag("throttling") == true)
         // BEGIN ERROR DOCUMENTATION
         error.initializeDocumentation(documentationUrl)
         // END ERROR DOCUMENTATION
