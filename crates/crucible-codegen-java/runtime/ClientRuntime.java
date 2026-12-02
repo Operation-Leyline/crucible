@@ -707,6 +707,16 @@ final class ClientRuntime {
       if (stopped()) task.cancel(true);
     }
 
+    void start(Runnable action) {
+      if (stopping == null) {
+        WORKERS.execute(action);
+        return;
+      }
+      var task = new java.util.concurrent.FutureTask<Void>(action, null);
+      track(task);
+      WORKERS.execute(task);
+    }
+
     synchronized void schedule(Runnable action, long delay) {
       if (stopped()) return;
       retry =
@@ -715,7 +725,7 @@ final class ClientRuntime {
                 synchronized (this) {
                   if (stopped()) return;
                 }
-                WORKERS.execute(action);
+                start(action);
               },
               delay,
               TimeUnit.NANOSECONDS);
@@ -860,15 +870,13 @@ final class ClientRuntime {
     try {
       JsonObject op = schema.getAsJsonObject("operations").getAsJsonObject(name);
       JsonObject values = inputValues(op, input);
-      var task = new java.util.concurrent.FutureTask<Void>(() -> {
+      result.start(() -> {
         try {
           streamAttempt(prepare(name, values), item, result, 1, start);
         } catch (RuntimeException error) {
           result.completeExceptionally(error);
         }
-      }, null);
-      result.track(task);
-      WORKERS.execute(task);
+      });
     } catch (RuntimeException error) {
       result.completeExceptionally(error);
     }
@@ -893,12 +901,20 @@ final class ClientRuntime {
             if (result.stopped()) return;
             opened = response.statusCode() >= 200 && response.statusCode() < 300;
             if (opened) {
+              long budget = remaining(start);
+              if (budget <= 0) throw new HttpTimeoutException("request deadline exceeded");
               ResponseStream.requireProfile(response.headers());
               var stream = new ResponseStream<T>(response.statusCode(), response.headers(), body,
-                  config.maxStreamEventBytes, remaining(start),
+                  config.maxStreamEventBytes, budget,
                   value -> item.cast(decode(text(prepared.operation(), "output"), value, null)),
                   (name, status, fields, data) -> decodeError(prepared.operation(), response, data, name, status, fields));
-              if (result.body.compareAndSet(body, null) && result.complete(stream)) return;
+              if (result.body.compareAndSet(body, null)) {
+                if (remaining(start) <= 0) {
+                  stream.close();
+                  throw new HttpTimeoutException("request deadline exceeded");
+                }
+                if (result.complete(stream)) return;
+              }
               stream.close();
               return;
             }

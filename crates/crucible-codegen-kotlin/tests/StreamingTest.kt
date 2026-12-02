@@ -1,6 +1,7 @@
 package qualification
 
 import example.streams.ClientConfig
+import example.streams.NetworkError
 import example.streams.StreamProtocolError
 import example.streams.StreamsClient
 import example.streams.StreamsException
@@ -9,6 +10,7 @@ import example.streams.model.Progress
 import example.streams.model.WorkFailed
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.compression.ContentEncoding
 import java.io.File
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -46,10 +48,11 @@ fun main(args: Array<String>) = runBlocking {
         val file = signals.resolve(signal)
         withTimeout(4.seconds) { while (!file.exists()) delay(10.milliseconds) }
     }
+    expect<IllegalArgumentException> { StreamsClient(ClientConfig(endpoint = args[0], maxStreamEventBytes = 255)) }
     HttpClient(CIO) { expectSuccess = true }.use { http ->
-        fun client(name: String, limit: Int = 1024 * 1024, timeout: Duration = 6.seconds) = StreamsClient(
-            ClientConfig(endpoint = args[0], httpClient = http, token = { "token" },
-                maxAttempts = if (name in setOf("bad-profile", "late", "retry-opening", "unsafe-opening")) 2 else 1,
+        fun client(name: String, limit: Int = 1024 * 1024, timeout: Duration = 6.seconds, transport: HttpClient = http) = StreamsClient(
+            ClientConfig(endpoint = args[0], httpClient = transport, token = { "token" },
+                maxAttempts = if (name in setOf("bad-profile", "late", "retry-opening", "unsafe-opening", "transport-failure")) 2 else 1,
                 maxStreamEventBytes = limit, timeout = timeout,
                 headers = if (name == "stream-defaults") mapOf("Accept" to "application/json") else emptyMap(),
                 middleware = listOf({
@@ -86,6 +89,15 @@ fun main(args: Array<String>) = runBlocking {
         }
         val deepError = expect<StreamsException> { client("opening-depth").watch() }
         check(deepError::class == StreamsException::class && deepError.status == 503 && deepError.requestId == "fixture")
+        val deepDocument = expect<StreamsException> { client("opening-document-depth").watch() }
+        check(deepDocument::class == StreamsException::class && deepDocument.status == 421 &&
+            deepDocument.errorName == "DocumentFailure" && deepDocument.requestId == "fixture")
+        HttpClient(CIO) { ContentEncoding { gzip() } }.use { encoded ->
+            val modeled = expect<WorkFailed> { client("plugin-gzip", transport = encoded).watch() }
+            check(modeled.status == 503 && modeled.reason?.value == "broken")
+            val discarded = expect<StreamsException> { client("plugin-wire-limit", 256, transport = encoded).watch() }
+            check(discarded::class == StreamsException::class && discarded.requestId == "fixture")
+        }
         expect<WorkFailed> { client("unsafe-opening").publish { topic = "consumer" } }
         check(expect<StreamsException> { client("opening-unknown").watch() }.errorName == "FutureError")
         expect<StreamProtocolError> { client("bad-profile").watch() }
@@ -120,6 +132,16 @@ fun main(args: Array<String>) = runBlocking {
         client("late-malformed").watch().use { stream ->
             val items = mutableListOf<Progress>()
             expect<StreamProtocolError> { stream.items.toList(items) }
+            check((items.single() as Progress.Ready).value == "first")
+        }
+        client("transport-failure").watch().use { stream ->
+            val items = mutableListOf<Progress>()
+            expect<NetworkError> {
+                stream.items.collect {
+                    items.add(it)
+                    signals.resolve("transport-failure-item").createNewFile()
+                }
+            }
             check((items.single() as Progress.Ready).value == "first")
         }
         val unused = client("early-close").watch()
@@ -159,6 +181,10 @@ fun main(args: Array<String>) = runBlocking {
         val opening = launch { client("opening-cancel").watch().close() }
         awaitSignal("opening-cancel-started")
         opening.cancelAndJoin()
+        val errorOpening = launch { client("opening-error-cancel").watch().close() }
+        awaitSignal("opening-error-cancel-started")
+        errorOpening.cancelAndJoin()
+        awaitSignal("opening-error-cancel-closed")
     }
     println("Kotlin response streaming qualification passed")
 }

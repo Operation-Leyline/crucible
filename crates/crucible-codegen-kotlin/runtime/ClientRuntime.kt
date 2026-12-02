@@ -3,12 +3,15 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.expectSuccess
 import io.ktor.client.call.body
+import io.ktor.client.request.ResponseAdapter
+import io.ktor.client.request.ResponseAdapterAttributeKey
 import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpHeaders
+import io.ktor.http.Headers
 import io.ktor.http.Url
 import io.ktor.http.content.OutgoingContent
 import io.ktor.utils.io.ByteReadChannel
@@ -44,6 +47,9 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
     private val schema: JsonObject = loadSchema()) : AutoCloseable {
     private val config = input.copy(endpoint = (input.endpoint ?: endpoint).trimEnd('/'),
         headers = input.headers.toMap(), middleware = input.middleware.toList())
+    private val streamLimit = (config.maxStreamEventBytes ?: 1024 * 1024).also {
+        require(it >= 256) { "maxStreamEventBytes must be at least 256" }
+    }
     private val apiVersionHeader = schema.text("apiVersionHeader")?.lowercase() ?: "crucible-version"
     private val ownsHttp = input.httpClient == null
     private val http = input.httpClient ?: HttpClient {
@@ -51,7 +57,6 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         install(HttpTimeout) { requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS; connectTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS; socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
     }
     private val codec = JsonCodec(schema)
-    private val streamLimit = config.maxStreamEventBytes ?: 1024 * 1024
     private val clock = config.runtimeClock
     // One quota and rate limiter for every call this client makes.
     private val retry = RetryStrategy(config.retryMode, clock, config.baseDelay, config.maxDelay)
@@ -62,13 +67,19 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         require(config.maxAttempts >= 1 && config.timeout.isPositive() && config.timeout.isFinite() &&
             config.timeout.inWholeMilliseconds > 0 && !config.baseDelay.isNegative() && !config.maxDelay.isNegative() &&
             config.baseDelay.isFinite() && config.maxDelay.isFinite()) { "Invalid attempts, timeout, or retry delays" }
-        require(streamLimit >= 256) { "maxStreamEventBytes must be at least 256" }
     }
     override fun close() { if (ownsHttp) http.close() }
     private class Prepared(val operation: JsonObject, val uri: Url, val headers: Map<String, String>, val body: ByteArray?,
         val endpoint: String, val displayPath: String, val sensitiveHeaders: Set<String>, val sensitiveQuery: Set<String>,
         val boundAccept: Boolean, val boundAcceptEncoding: Boolean)
-    private class AttemptState { var status: Int? = null; var headers: Map<String, List<String>> = emptyMap(); var bytes: Long? = null; var opened = false }
+    private class RawStream(val headers: Headers, val body: ByteReadChannel)
+    private class AttemptState {
+        var status: Int? = null
+        var headers: Map<String, List<String>> = emptyMap()
+        var bytes: Long? = null
+        var opened = false
+        var rawStream: RawStream? = null
+    }
     private class RetryDecision(val reason: String, val delay: Duration, val cost: Int?)
     private class WireResponse(val status: Int, val headers: Map<String, List<String>>, val body: ByteArray, val discarded: Boolean = false) {
         fun header(name: String): String? = headers[name.lowercase()]?.joinToString(", ")
@@ -315,7 +326,14 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         state: AttemptState, stream: (suspend (HttpResponse, WireResponse, ByteReadChannel) -> Unit)?): WireResponse =
         http.prepareRequest(request.uri) {
             method = HttpMethod.parse(request.method)
-            if (stream != null) expectSuccess = false
+            if (stream != null) {
+                expectSuccess = false
+                // Receive plugins can replace even HttpResponse.rawContent. Capture the engine body first.
+                attributes.put(ResponseAdapterAttributeKey, ResponseAdapter { _, _, headers, raw, _, _ ->
+                    state.rawStream = RawStream(headers, raw)
+                    raw
+                })
+            }
             // Ktor's engine header merge compares these names case-sensitively;
             // lowercase names would be emitted again as content headers.
             headers.forEach { (name, value) -> this.headers.append(when (name) {
@@ -329,11 +347,11 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                 override val contentLength: Long = payload.size.toLong()
             })
         }.execute { response ->
-            val responseHeaders=response.headers.entries().associate {it.key.lowercase() to it.value.toList()}
+            val responseHeaders=(state.rawStream?.headers ?: response.headers).entries()
+                .associate { it.key.lowercase() to it.value.toList() }
             state.status=response.status.value; state.headers=responseHeaders
             if (stream != null) {
-                // A caller-installed content decoder must not expand the body before we impose limits.
-                val channel = response.rawContent
+                val channel = state.rawStream?.body ?: response.rawContent
                 if (response.status.value in 200..299) {
                     val wire = WireResponse(response.status.value, responseHeaders, byteArrayOf())
                     try { stream(response, wire, channel) }
@@ -388,9 +406,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         var documentationBodyValid = documentationBodyAbsent
         // END ERROR DOCUMENTATION
         val body = lateFields?.toMutableMap() ?: try {
-            val json = response.body.decodeToString()
-            if (bounded) checkStreamJson(json)
-            val parsed = codec.parse(json) as? JsonObject
+            val parsed = parseBody(response.body, bounded) as? JsonObject
             // BEGIN ERROR DOCUMENTATION
             documentationBodyValid = documentationBodyAbsent || parsed != null
             // END ERROR DOCUMENTATION
@@ -417,7 +433,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                 // BEGIN ERROR DOCUMENTATION
                 if (metadata.text("payloadKind") != "document" || !documentationBodyAbsent) {
                 // END ERROR DOCUMENTATION
-                body[it] = payloadValue(metadata, response.body)
+                body[it] = payloadValue(metadata, response.body, bounded)
                 // BEGIN ERROR DOCUMENTATION
                 }
                 // END ERROR DOCUMENTATION
@@ -449,9 +465,14 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         // END ERROR DOCUMENTATION
         return error
     }
-    private fun payloadValue(binding: JsonObject, bytes: ByteArray): JsonElement = when (binding.text("payloadKind")) {
+    private fun parseBody(bytes: ByteArray, bounded: Boolean): JsonElement {
+        val json = bytes.decodeToString()
+        if (bounded) checkStreamJson(json)
+        return codec.parse(json)
+    }
+    private fun payloadValue(binding: JsonObject, bytes: ByteArray, bounded: Boolean = false): JsonElement = when (binding.text("payloadKind")) {
         "string" -> JsonPrimitive(bytes.decodeToString())
-        "document" -> codec.parse(bytes.decodeToString())
+        "document" -> parseBody(bytes, bounded)
         else -> JsonPrimitive(Base64.encode(bytes))
     }
     private fun headerEncoding(binding: JsonObject, member: String, value: JsonElement, encode: Boolean): JsonElement {

@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import socket
 import threading
+import time
 import xml.etree.ElementTree as ET
 import zlib
 
@@ -28,11 +29,11 @@ ENCODING = "identity;q=1"
 
 @contextmanager
 def fixture(signals, language):
-    vectors = {case["name"]: case for case in json.loads(VECTORS.read_text())["cases"]}
+    vectors = {case["name"]: case for case in json.loads(VECTORS.read_text(encoding="utf-8"))["cases"]}
     observed = Counter()
-    held = {"early-close", "blocked-close", "deadline", "opening-cancel"}
+    held = {"early-close", "blocked-close", "deadline", "opening-cancel", "opening-error-cancel"}
     if language == "java":
-        held.update({"opening-interrupted-race", "opening-error-cancel", "opening-error-timeout"})
+        held.update({"opening-interrupted-race", "opening-error-timeout"})
     else:
         held.add("take-one")
     released = {name: threading.Event() for name in held}
@@ -56,6 +57,12 @@ def fixture(signals, language):
         "opening-depth", "late-malformed", "crlf-over-limit", "bare-cr-at-limit", "crlf-at-limit",
         "encoded-success", "bound-headers", "stream-defaults",
     } | set(compressed) | held
+    if language == "java":
+        extras.update({"retry-opening-io", "retry-blocked-token"})
+    else:
+        compressed["plugin-gzip"] = compressed["gzip"]
+        compressed["plugin-wire-limit"] = compressed["gzip-wire-limit"]
+        extras.update({"plugin-gzip", "plugin-wire-limit", "opening-document-depth", "transport-failure"})
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -98,6 +105,9 @@ def fixture(signals, language):
                 elif case == "opening-depth":
                     body = b'{"detail":' + b"[" * 4096 + b"0" + b"]" * 4096 + b"}"
                     self.reply(503, body, "application/json", identity="WorkFailed")
+                elif case == "opening-document-depth":
+                    body = b"[" * 4096 + b"0" + b"]" * 4096
+                    self.reply(421, body, "application/json", identity="DocumentFailure")
                 elif case == "unsafe-opening":
                     self.reply(503, OPEN_ERROR, "application/json", identity="WorkFailed")
                 elif case == "bad-profile":
@@ -115,6 +125,15 @@ def fixture(signals, language):
                         self.reply(503, OPEN_ERROR, "application/json", identity="WorkFailed")
                     else:
                         self.reply(200, ITEM + COMPLETE, MEDIA)
+                elif case == "retry-opening-io":
+                    if observed[case] == 1:
+                        self.reply(503, OPEN_ERROR, "application/json", declared_length=len(OPEN_ERROR) + 1)
+                    else:
+                        self.reply(200, ITEM + COMPLETE, MEDIA)
+                elif case == "retry-blocked-token":
+                    self.reply(503, OPEN_ERROR, "application/json", identity="WorkFailed")
+                elif case == "transport-failure":
+                    self.broken_transport()
                 elif case == "late":
                     self.reply(200, ITEM + LATE, MEDIA)
                 elif case == "late-malformed":
@@ -131,10 +150,10 @@ def fixture(signals, language):
                 failures.append(error)
                 self.close_connection = True
 
-        def reply(self, status, body, content_type, *, identity=None, encoding=None):
+        def reply(self, status, body, content_type, *, identity=None, encoding=None, declared_length=None):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Length", str(len(body) if declared_length is None else declared_length))
             self.send_header("X-Request-Id", "fixture")
             self.send_header("X-Reason", "header-spoof")
             if identity:
@@ -144,6 +163,22 @@ def fixture(signals, language):
             self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(body)
+            self.close_connection = True
+
+        def broken_transport(self):
+            self.send_response(200)
+            self.send_header("Content-Type", MEDIA)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(f"{len(ITEM):x}\r\n".encode() + ITEM + b"\r\n")
+            self.wfile.flush()
+            deadline = time.monotonic() + 4
+            signal = signals / "transport-failure-item"
+            while not signal.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert signal.exists(), "consumer did not receive the first item"
+            self.wfile.write(b"10\r\nx")
+            self.wfile.flush()
             self.close_connection = True
 
         def hold(self, case):
@@ -179,6 +214,8 @@ def fixture(signals, language):
         assert not failures, failures
         expected = Counter(set(vectors) | extras)
         expected["retry-opening"] = 2
+        if language == "java":
+            expected["retry-opening-io"] = 2
         assert observed == expected, observed
     finally:
         server.shutdown()
@@ -195,6 +232,7 @@ def qualify_streaming(language, output):
     source_model = model / "model.cru"
     source = source_model.read_text(encoding="utf-8")
     source = source.replace("operations [Watch, Publish, Read]", "operations [Watch, Publish, Read, BoundHeaders, TokenPublish]")
+    source = source.replace("DefaultEmptyReason]", "DefaultEmptyReason, DocumentFailure]")
     source_model.write_text(source + """
 readonly operation BoundHeaders {
     http GET "/header-events"
@@ -212,6 +250,12 @@ operation TokenPublish {
         token?: string
     }
     output stream Progress
+}
+
+error DocumentFailure {
+    status 421
+    @payload
+    value: document
 }
 """, encoding="utf-8")
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", language,
@@ -242,14 +286,18 @@ operation TokenPublish {
         project.find(ns + "artifactId").text = "kotlin-stream-consumer"
         project.find(".//" + ns + "sourceDirectory").text = "src/main/kotlin"
         dependencies = project.find(ns + "dependencies")
+        ktor_version = next(entry.findtext(ns + "version") for entry in dependencies
+                            if entry.findtext(ns + "artifactId") == "ktor-client-cio-jvm")
         for entry in list(dependencies):
             dependencies.remove(entry)
-        dependency = ET.SubElement(dependencies, ns + "dependency")
-        for key, value in [("groupId", "example"), ("artifactId", artifact), ("version", version)]:
-            ET.SubElement(dependency, ns + key).text = value
+        for group_id, artifact_id, dependency_version in [
+                ("example", artifact, version), ("io.ktor", "ktor-client-encoding-jvm", ktor_version)]:
+            dependency = ET.SubElement(dependencies, ns + "dependency")
+            for key, value in [("groupId", group_id), ("artifactId", artifact_id), ("version", dependency_version)]:
+                ET.SubElement(dependency, ns + key).text = value
         pom.write(consumer / "pom.xml", encoding="utf-8", xml_declaration=True)
-        run(maven, "-q", repo, "package", cwd=consumer)
-        classpath = os.pathsep.join([str(consumer / "target/classes"), classpath])
+        run(maven, "-q", repo, "package", "dependency:copy-dependencies", cwd=consumer)
+        classpath = os.pathsep.join([str(consumer / "target/classes"), str(consumer / "target/dependency/*")])
         main = "qualification.StreamingTestKt"
     signals = consumer / "signals"
     signals.mkdir()

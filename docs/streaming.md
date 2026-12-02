@@ -343,6 +343,10 @@ may use gzip or deflate. Malformed framing, invalid values and missing terminals
 throw `StreamProtocolError`. Modeled opening and terminal failures keep their
 generated exception types.
 
+Kotlin bounds the bytes exposed by its HTTP engine. Engines that expand an
+HTTP response before exposing it deliver the expanded bytes to the SDK.
+Wire-byte limits apply when the engine exposes the encoded body.
+
 ## Wire contract
 
 Successful responses use `Content-Type: text/event-stream; charset=utf-8;

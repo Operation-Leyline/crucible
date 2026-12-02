@@ -24,7 +24,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 public final class StreamingTest {
   private static final HttpClient HTTP = HttpClient.newHttpClient();
@@ -47,7 +48,7 @@ public final class StreamingTest {
     config.endpoint = endpoint;
     config.httpClient = HTTP;
     config.token = () -> "token";
-    config.maxAttempts = List.of("bad-profile", "late", "retry-opening", "unsafe-opening").contains(name) ? 2 : 1;
+    config.maxAttempts = List.of("bad-profile", "late", "retry-opening", "retry-opening-io", "unsafe-opening").contains(name) ? 2 : 1;
     config.maxStreamEventBytes = limit;
     config.timeout = timeout;
     config.middleware.add(request -> request.headers.put("x-case", name));
@@ -72,6 +73,10 @@ public final class StreamingTest {
   public static void main(String[] args) throws Exception {
     String endpoint = args[0];
     Path signals = Path.of(args[2]);
+    var invalidConfig = new ClientConfig();
+    invalidConfig.endpoint = endpoint;
+    invalidConfig.maxStreamEventBytes = 255;
+    expect(IllegalArgumentException.class, () -> new StreamsClient(invalidConfig));
     var cases = JsonParser.parseString(Files.readString(Path.of(args[1]))).getAsJsonObject().getAsJsonArray("cases");
     for (var vector : cases) {
       JsonObject test = vector.getAsJsonObject();
@@ -128,8 +133,10 @@ public final class StreamingTest {
         expect(StreamProtocolError.class, stream::hasNext);
       }
     }
-    try (var stream = client(endpoint, "retry-opening").watch()) {
-      check(stream.next().ready().equals("first") && !stream.hasNext(), "opening retry");
+    for (String name : List.of("retry-opening", "retry-opening-io")) {
+      try (var stream = client(endpoint, name).watch()) {
+        check(stream.next().ready().equals("first") && !stream.hasNext(), name);
+      }
     }
     try (var stream = client(endpoint, "crlf-over-limit", 256, Duration.ofSeconds(6)).watch()) {
       expect(StreamProtocolError.class, stream::next);
@@ -156,16 +163,18 @@ public final class StreamingTest {
     var blocked = client(endpoint, "blocked-close").watch();
     check(blocked.next().ready().equals("first"), "item arrives before the connection closes");
     var reading = new CountDownLatch(1);
+    var readThread = new AtomicReference<Thread>();
     var reader = CompletableFuture.runAsync(() -> {
+      readThread.set(Thread.currentThread());
       reading.countDown();
       expect(CancellationException.class, blocked::hasNext);
     });
     check(reading.await(3, TimeUnit.SECONDS), "reader started");
-    try {
-      reader.get(100, TimeUnit.MILLISECONDS);
-      throw new AssertionError("read did not wait for the response");
-    } catch (TimeoutException expected) {
-      // The next read is waiting for the still-open response.
+    long readEnd = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+    while (java.util.Arrays.stream(readThread.get().getStackTrace()).noneMatch(frame ->
+        frame.getClassName().equals(ResponseStream.class.getName()) && frame.getMethodName().equals("readItem"))) {
+      check(System.nanoTime() < readEnd, "first reader entered the held response");
+      Thread.sleep(10);
     }
     expect(IllegalStateException.class, blocked::next);
     blocked.close();
@@ -203,7 +212,45 @@ public final class StreamingTest {
       credentials.countDown();
     }
     preparationDeadline(endpoint);
+    retryDeadlineInterruptsCredentials(endpoint);
     System.out.println("Java response streaming qualification passed");
+  }
+
+  private static void retryDeadlineInterruptsCredentials(String endpoint) throws Exception {
+    var calls = new AtomicInteger();
+    var retryStarted = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var interrupted = new CountDownLatch(1);
+    var config = new ClientConfig();
+    config.endpoint = endpoint;
+    config.httpClient = HTTP;
+    config.timeout = Duration.ofSeconds(2);
+    config.baseDelay = Duration.ZERO;
+    config.maxDelay = Duration.ZERO;
+    config.maxAttempts = 2;
+    config.middleware.add(request -> request.headers.put("x-case", "retry-blocked-token"));
+    config.token = () -> {
+      if (calls.incrementAndGet() > 1) {
+        retryStarted.countDown();
+        try { release.await(5, TimeUnit.SECONDS); }
+        catch (InterruptedException error) { interrupted.countDown(); }
+      }
+      return "token";
+    };
+    try {
+      var result = new StreamsClient(config).watchAsync();
+      check(retryStarted.await(4, TimeUnit.SECONDS), "retry began resolving credentials");
+      try {
+        result.get(4, TimeUnit.SECONDS);
+        throw new AssertionError("deadline should fail the open");
+      } catch (ExecutionException error) {
+        check(error.getCause() instanceof NetworkError network && network.getCause() instanceof HttpTimeoutException,
+            "retry credentials share the opening deadline");
+      }
+      check(interrupted.await(3, TimeUnit.SECONDS), "deadline interrupted credentials on the retry worker");
+    } finally {
+      release.countDown();
+    }
   }
 
   private static void openingCallbackCleanup(String endpoint, Path signals, String name, boolean cancel)
