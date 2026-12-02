@@ -73,8 +73,20 @@ def large_package(output):
 
 def error_documentation(output):
     package = output / "error-docs-sdk"
+    model = version_header_model(output)
+    replace_once(model, "BlobPayloadError, DocumentPayloadError]",
+                 "BlobPayloadError, DocumentPayloadError, RequestIdPayloadError]")
+    with (model / "service.cru").open("a", encoding="utf-8") as source:
+        source.write("""
+
+error RequestIdPayloadError {
+    status 409
+    @payload
+    requestId: document
+}
+""")
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "kotlin",
-        str(version_header_model(output)), "--out", str(package),
+        str(model), "--out", str(package),
         "--group-id", "example", "--artifact-id", "error-docs", "--package-name", "example.error_docs",
         "--package-version", "0.0.0-test")
     run(MAVEN, "-q", REPO, "install", cwd=package)

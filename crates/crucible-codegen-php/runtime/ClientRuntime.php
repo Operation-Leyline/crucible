@@ -196,10 +196,16 @@ final class ClientRuntime
     }
     private function applyHeaders(string $target,JsonObject $bindings,HttpResponse $response,JsonObject $body): JsonObject
     {
-        $values = $body->members;
-        $members = WireCodec::object($this->codec->shape($target)->get('members'));
+        $headers = $bindings->get('headers');
+        $payload = $bindings->get('payload');
+        if ($headers === []) return $payload === null ? $this->codec->document($target, $body, false) : $body;
+        $shape = $this->codec->shape($target);
+        $members = WireCodec::object($shape->get('members'));
+        // Keep unknown union variants, but avoid copying unmodeled structure fields.
+        $values = $payload === null && $shape->get('kind') === 'structure'
+            ? array_intersect_key($body->members, $members->members) : $body->members;
         $formats = $bindings->get('timestampFormats');
-        foreach ($bindings->get('headers') as [$member,$name]) {
+        foreach ($headers as [$member,$name]) {
             if (!isset($response->headers[strtolower($name)])) {
                 unset($values[$member]);
                 continue;
@@ -210,7 +216,7 @@ final class ClientRuntime
             $values[$member] = is_string($format) ? $this->retime($value,$definition,$format,false) : $value;
         }
         $object = new JsonObject($values);
-        return $bindings->get('payload') === null ? $this->codec->document($target, $object, false) : $object;
+        return $payload === null ? $this->codec->document($target, $object, false) : $object;
     }
     private function failure(JsonObject $op,HttpResponse $response): ServiceError
     {

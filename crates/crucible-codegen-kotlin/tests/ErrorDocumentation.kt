@@ -3,13 +3,17 @@ package example.error_docs
 import com.sun.net.httpserver.HttpServer
 import example.error_docs.model.HeaderError
 import example.error_docs.model.PlainError
+import example.error_docs.model.RequestIdPayloadError
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 private data class Case(val status: Int, val identity: String?, val body: String, val header: String?, val page: String?,
-                        val typed: Boolean = true, val expectedName: String? = null)
+                        val typed: Boolean = true, val expectedName: String? = null,
+                        val requestIdHeader: String? = "documentation-consumer", val expectedRequestId: String? = requestIdHeader)
 
 private fun identityCase(status: Int, header: String?, bodyType: String, expectedName: String): Case {
     val body = """{"__type":$bodyType,"message":"denied","detail":"access/needed"}"""
@@ -80,7 +84,10 @@ fun main() = runBlocking {
         Case(422, "PayloadError", "access/needed", null, "PayloadError/reason-access%2Fneeded"),
         Case(422, "PayloadError", "", null, "PayloadError/reason-"),
         Case(422, "PayloadError", "future", null, "PayloadError"),
-        Case(400, "PlainError", "{\"message\":\"denied\",\"requestId\":\"body-request\",\"reason\":\"access/needed\"}", null, "PlainError"),
+        Case(400, "PlainError", "{\"message\":\"denied\",\"requestId\":\"body-request\",\"reason\":\"access/needed\"}", null, "PlainError",
+            requestIdHeader = null, expectedRequestId = "body-request"),
+        Case(409, "RequestIdPayloadError", "{\"requestId\":\"item-42\"}", null, "RequestIdPayloadError",
+            requestIdHeader = null),
         Case(402, "RequiredReason", "{\"reason\":\"access/needed\"}", null, "RequiredReason/reason-access%2Fneeded"),
         Case(402, "RequiredReason", "{}", null, "RequiredReason", false),
         Case(402, "RequiredReason", "{\"reason\":null}", null, "RequiredReason", false),
@@ -109,7 +116,7 @@ fun main() = runBlocking {
             val case = selected.get()
             case.identity?.let { exchange.responseHeaders.add("x-crucible-error", it) }
             case.header?.let { exchange.responseHeaders.add("X-Error-Reason", it) }
-            if (case.identity != "PlainError") exchange.responseHeaders.add("x-request-id", "documentation-consumer")
+            case.requestIdHeader?.let { exchange.responseHeaders.add("x-request-id", it) }
             val bytes = case.body.toByteArray(Charsets.UTF_8)
             exchange.sendResponseHeaders(case.status, bytes.size.toLong())
             exchange.responseBody.write(bytes)
@@ -131,10 +138,13 @@ fun main() = runBlocking {
             val expected = case.page?.let { "https://docs.example.test/errors/$it" }
             check(actual.docUrl == expected) { "$case async=$asynchronous URL=${actual.docUrl}" }
             check((actual::class != TroubleshootingException::class) == case.typed) { "$case type=${actual::class}" }
-            val expectedRequestId = if (case.identity == "PlainError") "body-request" else "documentation-consumer"
-            check(actual.status == case.status && actual.requestId == expectedRequestId) { "$case request ID=${actual.requestId}" }
+            check(actual.status == case.status && actual.requestId == case.expectedRequestId) { "$case request ID=${actual.requestId}" }
             if (actual is PlainError) {
                 check(actual.message == "denied" && !actual.hasMessageValue() && !actual.hasRequestIdValue()) { "$case modeled fields=$actual" }
+            }
+            if (case.identity == "RequestIdPayloadError") {
+                val payload = (actual as RequestIdPayloadError).requestIdValue as JsonObject
+                check(payload["requestId"]?.jsonPrimitive?.content == "item-42") { "$case payload=$payload" }
             }
             if (actual is HeaderError) {
                 check(actual.hasReason() == (case.header != null) && actual.reason?.value == case.header) { "$case error reason=${actual.reason}" }

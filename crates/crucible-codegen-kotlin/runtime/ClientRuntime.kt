@@ -289,8 +289,8 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             parsed?.toMutableMap() ?: mutableMapOf()
         } catch (_: Exception) { mutableMapOf() }
         fun text(name: String): String? = (body[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        val bodyRequestId = text("requestId")
-        val bodyMessage = text("message")
+        var bodyRequestId: String? = null
+        var bodyMessage: String? = null
         var name = response.header("x-crucible-error") ?: text("__type")
         val declared = op.array("errors").map { it.jsonPrimitive.content }
         val target = if (name != null) declared.firstOrNull { (codec.shape(it).obj("error").text("wireCode") ?: codec.shape(it).text("name")) == name } else
@@ -314,6 +314,8 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                 }
                 // END ERROR DOCUMENTATION
             }
+            bodyRequestId = text("requestId")
+            bodyMessage = text("message")
             applyHeaders(target, body, metadata!!, response)
             val decoded = codec.decode(target, JsonObject(body)) as ServiceError
             // BEGIN ERROR DOCUMENTATION
