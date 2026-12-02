@@ -21,7 +21,7 @@ pub fn diff_renamed(old: &Service, new: &Service, config: &Config, renames: &Ren
     diff_migrated(old, new, config, renames, &BTreeMap::new())
 }
 
-/// Like [`diff_renamed`], with validated whole-member retypes identified by
+/// Like [`diff_renamed`], with validated whole-member retype hooks identified by
 /// their old and new member ids. An enum-to-enum retype's wire break is
 /// reported as a type change on that member for the migration to cover.
 pub fn diff_migrated(

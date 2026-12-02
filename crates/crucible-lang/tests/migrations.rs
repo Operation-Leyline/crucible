@@ -2225,14 +2225,21 @@ fn an_enum_retype_leaves_other_enum_breaks_undeclared() {
         enum Reason { NEW = "new" }"#;
     let retyped = baseline.replace("detail?: OldReason", "detail?: Reason");
     let migration = r#"migration "v2" from "v1" { retype Problem.detail -> Reason by hook }"#;
-    for (name, current) in [
+    for (name, current, migration) in [
         (
             "enum-definition-change",
             retyped.replace(r#"OLD = "old""#, r#"OLD = "old" EXTRA = "extra""#),
+            migration,
         ),
         (
             "enum-unhooked-member",
             retyped.replace("secondary?: OldReason", "secondary?: Reason"),
+            migration,
+        ),
+        (
+            "enum-retype-without-hook",
+            retyped,
+            r#"migration "v2" from "v1" { retype Problem.detail -> Reason }"#,
         ),
     ] {
         let dir = package_from(name, baseline, &current, migration);
@@ -2244,6 +2251,11 @@ fn an_enum_retype_leaves_other_enum_breaks_undeclared() {
         let checked = guard(&package, &compiled, package.files.len(), &config)
             .unwrap()
             .unwrap();
+        assert!(
+            checked.has_errors(),
+            "{name}: {}",
+            checked.render(&compiled)
+        );
         assert_eq!(
             rules(&checked),
             ["compatibility.enum example.shop#OldReason"],

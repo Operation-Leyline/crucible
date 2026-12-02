@@ -253,7 +253,7 @@ fn guard_with(
     let retypes = covers
         .iter()
         .filter_map(|cover| match &cover.at {
-            At::RetypedMember { old, new } => Some((old.clone(), new.clone())),
+            At::HookedRetype { old, new } => Some((old.clone(), new.clone())),
             _ => None,
         })
         .collect();
@@ -342,8 +342,8 @@ struct Cover {
 enum At {
     /// This shape or member, exactly.
     Exact(ShapeId),
-    /// A retype covers the older member, tracking its current name for the diff.
-    RetypedMember { old: ShapeId, new: ShapeId },
+    /// A retype hook covers the older member, tracking its current name for the diff.
+    HookedRetype { old: ShapeId, new: ShapeId },
     /// Anything in this shape, its members included.
     Within(ShapeId),
 }
@@ -410,7 +410,7 @@ impl Cover {
 
     fn covers(&self, id: &ShapeId, rule: &str) -> bool {
         let place = match &self.at {
-            At::Exact(covered) | At::RetypedMember { old: covered, .. } => covered == id,
+            At::Exact(covered) | At::HookedRetype { old: covered, .. } => covered == id,
             At::Within(root) => &id.root() == root,
         };
         place && (self.rules.is_empty() || self.rules.contains(&rule))
@@ -1265,7 +1265,7 @@ impl<'a> Context<'a> {
                 );
                 Ok(covers)
             }
-            StepKind::Retype { path, to, .. } => {
+            StepKind::Retype { path, to, hook } => {
                 let (old, new) = self.both(path)?;
                 let Some(member) = &new.member else {
                     return Err(error(
@@ -1301,15 +1301,19 @@ impl<'a> Context<'a> {
                     target(self.new, &new.shape, member),
                 ) {
                     (Some(left), Some(now)) if named(&now) && left != now => {
+                        let older = old.shape.with_member(was);
+                        let newer = new.shape.with_member(member);
+                        let at = if hook.is_some() {
+                            At::HookedRetype {
+                                old: older,
+                                new: newer.clone(),
+                            }
+                        } else {
+                            At::Exact(older)
+                        };
                         let mut covers = vec![
-                            Cover {
-                                at: At::RetypedMember {
-                                    old: old.shape.with_member(was),
-                                    new: new.shape.with_member(member),
-                                },
-                                rules: RETYPE,
-                            },
-                            Cover::exact(new.shape.with_member(member), RETYPE),
+                            Cover { at, rules: RETYPE },
+                            Cover::exact(newer, RETYPE),
                             // The checker reports the change on the type it left.
                             Cover::exact(left, RETYPE),
                         ];
