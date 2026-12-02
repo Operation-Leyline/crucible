@@ -333,8 +333,10 @@ idle time. Cancel Java's opening future before the response arrives or call
 `close()` on an opened stream to interrupt it. Both clients keep opening HTTP
 metadata, reuse eligible retries before successful headers, and require one
 terminal event followed by EOF. `maxStreamEventBytes` bounds each frame and
-the opening error body (default 1 MiB, minimum 256 bytes). Opening errors may
-use gzip or deflate. Malformed framing, invalid values and missing terminals
+the opening error body (default 1 MiB, minimum 256 bytes). When a frame ends
+with CR exactly at the byte limit, the reader waits for the next byte or EOF
+so it can count a following LF before delivering the item. Opening errors
+may use gzip or deflate. Malformed framing, invalid values and missing terminals
 throw `StreamProtocolError`. Modeled opening and terminal failures keep their
 generated exception types.
 
