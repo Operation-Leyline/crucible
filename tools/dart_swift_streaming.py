@@ -106,10 +106,14 @@ def fixture():
                     self.send_response(200)
                     self.send_header("Content-Type", PROFILE)
                     self.send_header("Transfer-Encoding", "chunked")
+                    self.send_header("Cache-Control", "no-store")
                     self.end_headers()
-                    if scenario == "close-item":
-                        self.wfile.write(f"{len(ITEM):x}\r\n".encode() + ITEM + b"\r\n")
-                        self.wfile.flush()
+                    # Some URLSession implementations deliver the opening
+                    # callback only after the first chunk. A comment flushes
+                    # the headers without supplying an application item.
+                    first = ITEM if scenario == "close-item" else b": heartbeat\n\n"
+                    self.wfile.write(f"{len(first):x}\r\n".encode() + first + b"\r\n")
+                    self.wfile.flush()
                     self.connection.settimeout(6)
                     try:
                         assert self.connection.recv(1) == b""
