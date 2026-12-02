@@ -383,12 +383,12 @@ static status open_attempts(crucible_generated_stream *stream, const crucible_ge
             if (!crucible_generated_header_get(result.response.headers, VIEW("content-type"), &media) ||
                 !sse_profile(media.data, media.length) ||
                 (crucible_generated_header_get(result.response.headers, VIEW("content-encoding"), &encoding) &&
-                 !sse_equal_ascii(encoding.data, encoding.length, "identity"))) {
+                 !sse_equal_ascii(encoding.data, encoding.length, "identity", false))) {
                 code = protocol(issue, "Unsupported stream media type, profile, or content encoding");
             }
         } else if (!code) {
             code = opening_error_body(stream, &result, issue);
-            if (!code) code = crucible_generated_binding_failure(result.arena, value->schema, op, &result, issue);
+            if (!code) code = crucible_generated_binding_stream_failure(result.arena, value->schema, op, &result, NULL, VIEW(""), &stream->scope, issue);
             if (!code) {
                 retry = retryable_response(&result, safe);
                 code = crucible_generated_fail(issue, crucible_generated_service_error, "Stream opening failed; inspect result metadata");
@@ -486,7 +486,7 @@ static status decode_frame(crucible_generated_stream *stream, enum sse_step even
     if (decoded == OOM) return decoded;
     if (decoded || !yyjson_is_obj(json)) return protocol(issue, "Expected a JSON object in stream frame");
     if (event == SSE_ITEM) {
-        decoded = crucible_generated_model_decode(result->arena, stream->item, json, &result->output, issue);
+        decoded = crucible_generated_model_decode_scoped(result->arena, stream->item, json, &result->output, &stream->scope, issue);
         return decoded == INVALID ? protocol(issue, "Invalid modeled stream item") : decoded;
     }
     if (event == SSE_COMPLETE) {
@@ -504,7 +504,7 @@ static status decode_frame(crucible_generated_stream *stream, enum sse_step even
     result->response.status = (int)error_status;
     TRY(crucible_generated_arena_copy(result->arena, data, &data, issue));
     result->response.body = (crucible_generated_blob){(const unsigned char *)data.data, data.length};
-    decoded = crucible_generated_binding_late_failure(result->arena, stream->client->schema, stream->operation, result, fields, name, issue);
+    decoded = crucible_generated_binding_stream_failure(result->arena, stream->client->schema, stream->operation, result, fields, name, &stream->scope, issue);
     return decoded == INVALID ? protocol(issue, "Invalid modeled stream error") : decoded;
 }
 

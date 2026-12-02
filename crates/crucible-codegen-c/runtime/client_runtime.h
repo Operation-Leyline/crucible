@@ -67,7 +67,7 @@ crucible_generated_status crucible_generated_runtime_new(const crucible_generate
     const crucible_generated_string *schema_chunks, size_t chunk_count,
     crucible_generated_string endpoint,
     crucible_generated_client **client, crucible_generated_error *error);
-/** Free clients only after calls and page iterators finish. Callback user data is borrowed. */
+/** Free clients only after calls, page iterators, and active streams finish. Callback user data is borrowed. */
 void crucible_generated_client_free(crucible_generated_client *client);
 /** Frees the result arena, invalidating all borrowed response and model pointers. */
 void crucible_generated_result_free(crucible_generated_result *result);

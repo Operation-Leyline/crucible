@@ -23,14 +23,18 @@ static bool sse_equal(const char *text, size_t length, const char *literal) {
     return length == strlen(literal) && memcmp(text, literal, length) == 0;
 }
 
-static bool sse_equal_ascii(const char *text, size_t length, const char *literal) {
-    if (length != strlen(literal)) return false;
-    for (size_t i = 0; i < length; ++i) {
-        char c = text[i];
+static bool sse_equal_ascii(const char *text, size_t length, const char *literal, bool quoted) {
+    const char *end = text + length;
+    while (text < end) {
+        char c = *text++;
+        if (quoted && c == '\\') {
+            if (text == end) return false;
+            c = *text++;
+        }
         if (c >= 'A' && c <= 'Z') c = (char)(c + 'a' - 'A');
-        if (c != literal[i]) return false;
+        if (!*literal || c != *literal++) return false;
     }
-    return true;
+    return *literal == '\0';
 }
 
 static bool sse_token(char c) {
@@ -48,7 +52,7 @@ static bool sse_profile(const char *text, size_t length) {
     sse_skip_space(&text, end);
     const char *media = text;
     while (text < end && (sse_token(*text) || *text == '/')) ++text;
-    if (!sse_equal_ascii(media, (size_t)(text - media), "text/event-stream")) return false;
+    if (!sse_equal_ascii(media, (size_t)(text - media), "text/event-stream", false)) return false;
     bool profile = false, charset = false;
     for (;;) {
         sse_skip_space(&text, end);
@@ -77,11 +81,11 @@ static bool sse_profile(const char *text, size_t length) {
         size_t value_length = (size_t)(text - value);
         if (quoted ? text == end : value_length == 0) return false;
         if (quoted) ++text;
-        if (sse_equal_ascii(name, name_length, "crucible-stream")) {
-            if (profile || !sse_equal(value, value_length, "1")) return false;
+        if (sse_equal_ascii(name, name_length, "crucible-stream", false)) {
+            if (profile || !sse_equal_ascii(value, value_length, "1", quoted)) return false;
             profile = true;
-        } else if (sse_equal_ascii(name, name_length, "charset")) {
-            if (charset || !sse_equal_ascii(value, value_length, "utf-8")) return false;
+        } else if (sse_equal_ascii(name, name_length, "charset", false)) {
+            if (charset || !sse_equal_ascii(value, value_length, "utf-8", quoted)) return false;
             charset = true;
         }
     }

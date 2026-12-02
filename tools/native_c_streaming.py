@@ -36,6 +36,7 @@ class Reply:
     hold: bool = False
     truncated: bool = False
     bytewise: bool = False
+    extra_headers: tuple = ()
 
 
 def raw_case(call, mode, replies, *, count=0, limit=DEFAULT_LIMIT, topic="-", requests=1):
@@ -73,7 +74,7 @@ def raw_case(call, mode, replies, *, count=0, limit=DEFAULT_LIMIT, topic="-", re
                 self.send_header("Content-Type", reply.content_type)
                 self.send_header("X-Request-Id", "profile-request")
                 self.send_header("Connection", "close")
-                for name, value in reply.headers.items():
+                for name, value in (*reply.headers.items(), *reply.extra_headers):
                     self.send_header(name, value)
                 if not reply.hold:
                     self.send_header("Content-Length", str(len(reply.body) + int(reply.truncated)))
@@ -84,7 +85,7 @@ def raw_case(call, mode, replies, *, count=0, limit=DEFAULT_LIMIT, topic="-", re
                 else:
                     self.wfile.write(reply.body)
                 if reply.hold:
-                    self.connection.settimeout(4)
+                    self.connection.settimeout(8)
                     try:
                         require(self.connection.recv(1) == b"", "client left the held response open")
                     except ConnectionResetError:
@@ -136,13 +137,20 @@ def profile_checks(call):
             raw_case(call, "protocol", [Reply(frame, bytewise=True)], count=1, limit=256)
     raw_case(call, "ok", [Reply(ITEM * 4096 + COMPLETE)], count=4096)
     raw_case(call, "ok", [Reply(b'data: {"ready":"' + b"x" * 40000 + b'"}\n\n' + COMPLETE)], count=1)
+    wide_set = json.dumps({"values": list(range(100000))}, separators=(",", ":")).encode()
+    raw_case(call, "unique", [Reply(b"data: " + wide_set + b"\n\n" + COMPLETE)], count=1)
+    raw_case(call, "protocol", [Reply(b'data: {"values":[{"a":[1.0],"b":true},{"b":true,"a":[1e0]}]}\n\n' + COMPLETE)])
     raw_case(call, "protocol", [Reply(b": " + b"x" * 4096)], limit=256)
     raw_case(call, "ok", [Reply(COMPLETE, content_type='Text/Event-Stream; CRUCIBLE-STREAM="1"; CHARSET=UTF-8')])
+    raw_case(call, "ok", [Reply(COMPLETE, content_type=r'text/event-stream; charset="ut\f-8"; crucible-stream="\1"')])
     for mime in ("text/event-stream", MIME.replace("=1", "=2"), MIME + "; crucible-stream=1",
                  MIME.replace("utf-8", "iso-8859-1")):
         raw_case(call, "open-protocol", [Reply(content_type=mime)])
     raw_case(call, "open-protocol", [Reply(headers={"Content-Encoding": "gzip"})])
     raw_case(call, "open-protocol", [Reply(headers={f"X-Metadata-{i}": "x" for i in range(256)})])
+    raw_case(call, "open-protocol", [Reply(headers={"X-First": "x" * (34 * 1024), "X-Second": "y" * (34 * 1024)})])
+    repeated = (("X-Repeat", "z" * (60 * 1024)),) + (("x-repeat", "x"),) * 240
+    raw_case(call, "repeated-headers", [Reply(COMPLETE, extra_headers=repeated)])
     raw_case(call, "network", [Reply(ITEM, truncated=True)], count=1)
     raw_case(call, "exhausted", [Reply(COMPLETE)])
     raw_case(call, "deadline", [Reply(COMPLETE, hold=True)])
@@ -151,10 +159,11 @@ def profile_checks(call):
     raw_case(call, "retry", [reply, Reply(ITEM + COMPLETE)], count=1, requests=2)
     # The server delay exceeds the total call budget. Retrying immediately
     # would send the second request and successfully open its stream.
-    raw_case(call, "retry-budget", [
-        Reply(OPENING_ERROR, 503, "application/json", {"Retry-After": "30"}, truncated=True),
-        Reply(ITEM + COMPLETE),
-    ])
+    for truncated in (False, True):
+        raw_case(call, "retry-budget", [
+            Reply(OPENING_ERROR, 503, "application/json", {"Retry-After": "30"}, truncated=truncated),
+            Reply(ITEM + COMPLETE),
+        ])
     raw_case(call, "open-protocol", [Reply(b"x" * 257, 503, "application/json")], limit=256, topic="open-fail")
     raw_case(call, "pre-cancel", [], requests=0)
     raw_case(call, "ok", [Reply(ITEM + COMPLETE)], count=1, topic="hold")
@@ -242,6 +251,7 @@ def qualify(output, language, cmake, configure, build, executable, runtime_env):
     original = source.read_text(encoding="utf-8")
     input_shape = "    input { topic: string { length 1..64 } }"
     require(original.count(input_shape) == 1, "expected one streaming POST input in the shared model")
+    original = original.replace("    ready: string\n}", "    ready: string\n    values: UniqueValues\n}\n\nlist UniqueValues: document { unique }")
     source.write_text(original.replace(input_shape, '''
     input {
         topic: string { length 1..64 }

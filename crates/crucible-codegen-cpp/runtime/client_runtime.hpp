@@ -45,6 +45,7 @@ public:
     RawResponseStream(RawResponseStream&&) noexcept;
     RawResponseStream& operator=(RawResponseStream&&) noexcept;
     [[nodiscard]] const HttpResponse& metadata() const;
+    [[nodiscard]] const CallScope& scope() const;
     [[nodiscard]] std::optional<Json> next();
     void check() const;
     void cancel() noexcept;
@@ -63,7 +64,7 @@ public:
         auto data = stream_.next();
         if (!data) return std::nullopt;
         try {
-            auto item = Codec<T>::decode(*data, context_);
+            auto item = Codec<T>::decode(*data, context_.with_scope(stream_.scope()));
             stream_.check();
             return item;
         } catch (const std::invalid_argument&) {

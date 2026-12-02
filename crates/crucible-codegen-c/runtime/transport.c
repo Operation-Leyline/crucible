@@ -141,8 +141,11 @@ void crucible_generated_curl_free(crucible_generated_curl *state) {
 #endif
     free(state);
 }
+enum { STREAM_HEADER_COUNT = 256, STREAM_HEADER_BYTES = 64 * 1024 };
 typedef struct {
     unsigned char bytes[CURL_MAX_WRITE_SIZE];
+    crucible_generated_header headers[STREAM_HEADER_COUNT];
+    size_t value_capacity[STREAM_HEADER_COUNT];
     size_t length;
     size_t header_bytes, header_lines;
     bool headers_ready, paused;
@@ -156,6 +159,50 @@ typedef struct {
     bool read_body, discarded;
     stream_block *stream;
 } transfer;
+static void clear_stream_headers(transfer *self) {
+    for (size_t i = 0; i < self->response.headers.count; ++i) {
+        free((void *)self->stream->headers[i].name.data);
+        free((void *)self->stream->headers[i].value.data);
+    }
+    self->response.headers.count = 0;
+}
+static bool stream_header(transfer *self, crucible_generated_string name, crucible_generated_string value) {
+    stream_block *stream = self->stream;
+    size_t at = 0;
+    while (at < self->response.headers.count) {
+        if (crucible_generated_header_get((crucible_generated_headers){&stream->headers[at], 1}, name, NULL)) break;
+        ++at;
+    }
+    crucible_generated_header *entry = &stream->headers[at];
+    bool duplicate = at < self->response.headers.count;
+    if (!duplicate) {
+        char *key = malloc(name.length + 1);
+        if (!key) goto no_memory;
+        memcpy(key, name.data, name.length);
+        key[name.length] = '\0';
+        *entry = (crucible_generated_header){{key, name.length}, {NULL, 0}};
+        stream->value_capacity[at] = 0;
+        ++self->response.headers.count;
+    }
+    size_t offset = entry->value.length + (duplicate ? 2 : 0);
+    size_t needed = offset + value.length + 1;
+    char *joined = (char *)entry->value.data;
+    if (needed > stream->value_capacity[at]) {
+        size_t capacity = stream->value_capacity[at] * 2;
+        if (capacity < needed) capacity = needed;
+        joined = realloc(joined, capacity);
+        if (!joined) goto no_memory;
+        stream->value_capacity[at] = capacity;
+    }
+    if (duplicate) memcpy(joined + entry->value.length, ", ", 2);
+    memcpy(joined + offset, value.data, value.length);
+    joined[needed - 1] = '\0';
+    entry->value = (crucible_generated_string){joined, needed - 1};
+    return true;
+no_memory:
+    crucible_generated_fail(&self->error, crucible_generated_out_of_memory, "Header allocation failed");
+    return false;
+}
 static size_t body(char *data, size_t size, size_t count, void *user) {
     transfer *self = user;
     if (self->stream) {
@@ -188,14 +235,16 @@ static size_t header(char *data, size_t size, size_t count, void *user) {
     /* libcurl also reports HTTP trailers through this callback. */
     if (self->stream && self->stream->headers_ready) return length;
     if (self->stream) {
-        if (length > 64 * 1024 - self->stream->header_bytes || ++self->stream->header_lines > 256) {
+        if (length > STREAM_HEADER_BYTES - self->stream->header_bytes || ++self->stream->header_lines > STREAM_HEADER_COUNT) {
             crucible_generated_fail(&self->error, crucible_generated_stream_protocol, "Stream opening headers exceed limits");
             return 0;
         }
         self->stream->header_bytes += length;
     }
     if (length >= 5 && !memcmp(data, "HTTP/", 5)) {
+        if (self->stream) clear_stream_headers(self);
         self->response = (crucible_generated_response){0}; self->length = 0;
+        if (self->stream) self->response.headers.items = self->stream->headers;
         char *space = memchr(data, ' ', length);
         if (!space || (size_t)(data + length - space) < 4 || space[1] < '1' || space[1] > '5' || space[2] < '0' || space[2] > '9' || space[3] < '0' || space[3] > '9') { crucible_generated_fail(&self->error, crucible_generated_network, "Invalid HTTP status"); return 0; }
         self->response.status = (space[1] - '0') * 100 + (space[2] - '0') * 10 + space[3] - '0';
@@ -208,6 +257,7 @@ static size_t header(char *data, size_t size, size_t count, void *user) {
             crucible_generated_string name = {data, (size_t)(colon - data)}, value = {colon + 1, (size_t)(data + length - colon - 1)}, old;
             while (value.length && (*value.data == ' ' || *value.data == '\t')) { ++value.data; --value.length; }
             while (value.length && strchr(" \t\r\n", value.data[value.length - 1])) --value.length;
+            if (self->stream) return stream_header(self, name, value) ? length : 0;
             if (crucible_generated_header_get(self->response.headers, name, &old)) {
                 if (old.length > SIZE_MAX - 2 || value.length > SIZE_MAX - old.length - 2) { crucible_generated_fail(&self->error, crucible_generated_out_of_memory, "Header size overflow"); return 0; }
                 char *joined = crucible_generated_arena_alloc(self->arena, old.length + 2 + value.length, &self->error);
@@ -366,6 +416,7 @@ void crucible_generated_curl_stream_free(crucible_generated_curl_stream *stream)
         unblock(&mask);
     }
     curl_slist_free_all(stream->headers);
+    clear_stream_headers(&stream->transfer);
     crucible_generated_arena_free(stream->transfer.arena);
     free(stream);
 }

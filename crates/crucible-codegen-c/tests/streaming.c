@@ -55,7 +55,7 @@ int main(int argc, char **argv) {
     const streams_header headers[] = {{view("accept"), view("application/xml")}};
     streams_client_config config = streams_client_defaults();
     config.endpoint = view(argv[1]);
-    config.timeout = deadline ? 0.5 : 2.0;
+    config.timeout = deadline || !strcmp(mode, "unique") ? 3.0 : 2.0;
     config.base_delay = 0;
     config.token = token;
     config.token_user = &state;
@@ -88,6 +88,12 @@ int main(int argc, char **argv) {
     } else {
         if (status != streams_ok) fprintf(stderr, "opening %s failed: %s\n", mode, error.message);
         CHECK(status == streams_ok && stream && opening.response.status == 200 && opening.request_id.length != 0);
+        if (!strcmp(mode, "repeated-headers")) {
+            streams_string joined = {0};
+            CHECK(streams_header_get(opening.response.headers, view("x-repeat"), &joined));
+            CHECK(joined.length == 60 * 1024 + 3 * 240);
+            CHECK(!memcmp(joined.data + joined.length - 6, ", x, x", 6));
+        }
         streams_result_free(&opening);
         if (!post) {
             streams_operations_publish_result wrong = {0};
@@ -105,8 +111,8 @@ int main(int argc, char **argv) {
         }
         if (!strcmp(mode, "idle-deadline")) {
             streams_scope sleeper = {0};
-            CHECK(streams_scope_begin(2, NULL, NULL, &sleeper, &error) == streams_ok);
-            CHECK(streams_scope_wait(&sleeper, 0.65, &error) == streams_ok);
+            CHECK(streams_scope_begin(6, NULL, NULL, &sleeper, &error) == streams_ok);
+            CHECK(streams_scope_wait(&sleeper, 3.15, &error) == streams_ok);
         }
         unsigned count = 0;
         if (strcmp(mode, "drop") != 0) for (;;) {
@@ -126,6 +132,9 @@ int main(int argc, char **argv) {
                     streams_string value = {0};
                     CHECK(streams_json_text(streams_json_get(item->unknown_value, view("x")), &value, &error) == streams_ok);
                     CHECK(equals(value, "y"));
+                } else if (!strcmp(mode, "unique")) {
+                    CHECK(item->tag == streams_models_progress_tag_values && item->value.values);
+                    CHECK(item->value.values->length == 100000);
                 } else {
                     CHECK(item->tag == streams_models_progress_tag_ready && item->value.ready.length != 0);
                 }

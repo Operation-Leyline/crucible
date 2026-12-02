@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
     unsigned tokens = 0;
     sdk::runtime::ClientConfig config;
     config.endpoint = argv[1];
-    config.timeout = deadline ? 0.5 : 2.0;
+    config.timeout = deadline || mode == "unique" ? 3.0 : 2.0;
     config.base_delay = 0;
     if (mode == "cancel-read") {
         config.timeout = 5;
@@ -70,6 +70,10 @@ int main(int argc, char** argv) {
         auto events = topic == "-" ? client.watch(stop.get_token(), options) : client.publish(input, stop.get_token(), options);
         opened = true;
         CHECK(events.metadata().status == 200 && !events.metadata().headers.at("x-request-id").empty());
+        if (mode == "repeated-headers") {
+            const auto& joined = events.metadata().headers.at("x-repeat");
+            CHECK(joined.size() == 60 * 1024 + 3 * 240 && joined.ends_with(", x, x"));
+        }
         if (mode == "retry") CHECK(tokens == 2);
         if (mode == "cancel-before") stop.request_stop();
         std::jthread interrupter;
@@ -81,7 +85,7 @@ int main(int argc, char** argv) {
                 }
             });
         }
-        if (mode == "idle-deadline") std::this_thread::sleep_for(650ms);
+        if (mode == "idle-deadline") std::this_thread::sleep_for(3150ms);
         while (mode != "drop") {
             auto item = events.next();
             if (!item) break;
@@ -89,6 +93,9 @@ int main(int argc, char** argv) {
             if (mode == "unknown-union") {
                 const auto& unknown = std::get<sdk::models::ProgressUnknown>(item->value);
                 CHECK(unknown.name == "future" && unknown.value.at("x").string() == "y");
+            } else if (mode == "unique") {
+                const auto& values = std::get<sdk::models::ProgressValuesVariant>(item->value);
+                CHECK(values.value && values.value->size() == 100000);
             } else {
                 const auto& ready = std::get<sdk::models::ProgressReadyVariant>(item->value);
                 CHECK(ready.value && !ready.value->empty());
@@ -103,7 +110,7 @@ int main(int argc, char** argv) {
             if (mode == "midstream") stop.request_stop();
         }
         CHECK(mode == "ok" || mode == "unknown-union" || mode == "hold" || mode == "retry" ||
-            mode == "modeled-accept" || mode == "drop" || mode == "exhausted");
+            mode == "modeled-accept" || mode == "drop" || mode == "exhausted" || mode == "unique" || mode == "repeated-headers");
     } catch (const sdk::models::WorkFailed& failure) {
         CHECK((mode == "open-error" && !opened) || (mode == "late" && opened));
         CHECK(failure.metadata().status == 503 && failure.metadata().request_id);

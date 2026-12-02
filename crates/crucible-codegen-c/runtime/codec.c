@@ -102,15 +102,15 @@ static yyjson_mut_val *encode_blob(yyjson_mut_doc *document, crucible_generated_
     free(text);
     return result;
 }
-static status decode_into(arena *, const shape *, format, const yyjson_val *, void *, unsigned, error *);
-static status decode_slot(arena *storage, const shape *type, format timestamp_format, const yyjson_val *value, void *output, unsigned depth, error *issue) {
+static status decode_into(arena *, const shape *, format, const yyjson_val *, void *, unsigned, const crucible_generated_scope *, error *);
+static status decode_slot(arena *storage, const shape *type, format timestamp_format, const yyjson_val *value, void *output, unsigned depth, const crucible_generated_scope *scope, error *issue) {
     void *native = output;
     if (indirect(type)) { TRY(allocate(storage, 1, type->size, &native, issue)); }
-    TRY(decode_into(storage, type, timestamp_format, value, native, depth, issue));
+    TRY(decode_into(storage, type, timestamp_format, value, native, depth, scope, issue));
     if (indirect(type)) memcpy(output, &native, sizeof(native));
     return OK;
 }
-static status decode_into(arena *storage, const shape *type, format timestamp_format, const yyjson_val *value, void *output, unsigned depth, error *issue) {
+static status decode_into(arena *storage, const shape *type, format timestamp_format, const yyjson_val *value, void *output, unsigned depth, const crucible_generated_scope *scope, error *issue) {
     size_t at;
     int64_t integer;
     double number;
@@ -164,7 +164,7 @@ static status decode_into(arena *storage, const shape *type, format timestamp_fo
             if (!item && field->default_json.data) TRY(crucible_generated_json_parse(storage, field->default_json, &item, issue));
             if (!item) { if (!field->optional) return FAIL("Missing required member"); state = crucible_generated_absent; }
             else if (yyjson_is_null(item) && (field->optional || field->target->kind == crucible_generated_kind_document)) state = crucible_generated_null;
-            else { TRY(decode_slot(storage, field->target, field->format, item, native + field->value_offset, depth + 1, issue)); state = crucible_generated_present; }
+            else { TRY(decode_slot(storage, field->target, field->format, item, native + field->value_offset, depth + 1, scope, issue)); state = crucible_generated_present; }
             memcpy(native + field->state_offset, &state, sizeof(state));
         }
         break;
@@ -175,23 +175,25 @@ static status decode_into(arena *storage, const shape *type, format timestamp_fo
         yyjson_val *item, *key;
         if (map ? !yyjson_is_obj(value) : !yyjson_is_arr(value)) return FAIL("Expected collection");
         length = map ? yyjson_obj_size(value) : yyjson_arr_size(value);
-        if (type->unique) { TRY(crucible_generated_json_unique(value, issue)); }
+        if (type->unique) {
+            TRY(scope ? crucible_generated_stream_json_unique(value, scope, issue) : crucible_generated_json_unique(value, issue));
+        }
         TRY(allocate(storage, length, type->item_size, &items, issue));
         memcpy(native + type->length_offset, &length, sizeof(length));
         memcpy(native + type->items_offset, &items, sizeof(items));
         if (map) {
             yyjson_obj_foreach(value, index, maximum, key, item) {
                 unsigned char *entry = (unsigned char *)items + index * type->item_size;
-                TRY(decode_slot(storage, type->members[0].target, type->members[0].format, key, entry + type->members[0].value_offset, depth + 1, issue));
+                TRY(decode_slot(storage, type->members[0].target, type->members[0].format, key, entry + type->members[0].value_offset, depth + 1, scope, issue));
                 const member *field = &type->members[1];
                 if (yyjson_is_null(item)) { if (!type->sparse) return FAIL("Dense map cannot contain null"); presence state = crucible_generated_null; memcpy(entry + field->state_offset, &state, sizeof(state)); }
-                else { TRY(decode_slot(storage, field->target, field->format, item, entry + field->value_offset, depth + 1, issue)); if (type->sparse) { presence state = crucible_generated_present; memcpy(entry + field->state_offset, &state, sizeof(state)); } }
+                else { TRY(decode_slot(storage, field->target, field->format, item, entry + field->value_offset, depth + 1, scope, issue)); if (type->sparse) { presence state = crucible_generated_present; memcpy(entry + field->state_offset, &state, sizeof(state)); } }
             }
         } else {
             yyjson_arr_foreach(value, index, maximum, item) {
                 unsigned char *entry = (unsigned char *)items + index * type->item_size; const member *field = &type->members[0];
                 if (yyjson_is_null(item)) { if (!type->sparse) return FAIL("Dense list cannot contain null"); presence state = crucible_generated_null; memcpy(entry + field->state_offset, &state, sizeof(state)); }
-                else { TRY(decode_slot(storage, field->target, field->format, item, entry + field->value_offset, depth + 1, issue)); if (type->sparse) { presence state = crucible_generated_present; memcpy(entry + field->state_offset, &state, sizeof(state)); } }
+                else { TRY(decode_slot(storage, field->target, field->format, item, entry + field->value_offset, depth + 1, scope, issue)); if (type->sparse) { presence state = crucible_generated_present; memcpy(entry + field->state_offset, &state, sizeof(state)); } }
             }
         }
         break;
@@ -211,7 +213,7 @@ static status decode_into(arena *storage, const shape *type, format timestamp_fo
         if (variant) {
             tag = (uint32_t)(at + 1);
             if (yyjson_is_null(item)) state = crucible_generated_null;
-            else TRY(decode_slot(storage, variant->target, variant->format, item, native + variant->value_offset, depth + 1, issue));
+            else TRY(decode_slot(storage, variant->target, variant->format, item, native + variant->value_offset, depth + 1, scope, issue));
         } else {
             memcpy(native + type->unknown_name_offset, &name, sizeof(name));
             memcpy(native + type->unknown_value_offset, &item, sizeof(item));
@@ -391,13 +393,17 @@ crucible_generated_status crucible_generated_model_encode(arena *storage, const 
     return code;
 }
 crucible_generated_status crucible_generated_model_decode(arena *storage, const shape *type, const crucible_generated_json *value, const void **output, error *issue) {
+    return crucible_generated_model_decode_scoped(storage, type, value, output, NULL, issue);
+}
+crucible_generated_status crucible_generated_model_decode_scoped(arena *storage, const shape *type, const crucible_generated_json *value,
+    const void **output, const crucible_generated_scope *scope, error *issue) {
     const yyjson_val *owned;
     void *native;
     if (!storage || !type || !value || !output) return FAIL("Invalid model decode arguments");
     TRY(crucible_generated_json_depth(value, 0, issue));
     TRY(copy_value(storage, value, &owned, issue));
     TRY(allocate(storage, 1, type->size, &native, issue));
-    TRY(decode_into(storage, type, type->format, owned, native, 0, issue));
+    TRY(decode_into(storage, type, type->format, owned, native, 0, scope, issue));
     *output = native;
     return OK;
 }

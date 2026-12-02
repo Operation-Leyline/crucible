@@ -402,10 +402,11 @@ const HttpResponse& RawResponseStream::metadata() const {
     if (!state_) throw std::logic_error("Stream has been moved");
     return state_->http.response;
 }
-void RawResponseStream::check() const {
+const CallScope& RawResponseStream::scope() const {
     if (!state_) throw std::logic_error("Stream has been moved");
-    state_->scope.check();
+    return state_->scope;
 }
+void RawResponseStream::check() const { scope().check(); }
 void RawResponseStream::cancel() noexcept { if (state_) state_->close(); }
 std::optional<Json> RawResponseStream::next() {
     if (!state_ || !state_->http.body) return std::nullopt;

@@ -1066,8 +1066,8 @@ to (Go's `weather.Optional[string]`, set with `weather.Some(value)`).
 | `flow` | `output.items.collect { item -> ... }` within `use` | Kotlin response streams |
 | `iterator` | Read each item with `<operation>_next` in C or `next()` in C++. The native type describes each item. | C and C++ response streams |
 
-How a method is called is each language's own convention, the same for
-every operation:
+SDK calls follow the language's conventions. Streaming calls return a live
+response with its own iteration and cleanup methods.
 
 | Language | A call |
 |---|---|
@@ -1082,8 +1082,8 @@ every operation:
 | Dart | `await client.method(input)` |
 | PHP | `$client->method($input)` |
 | Ruby | `client.method(input)` |
-| C++ | `client.method(input)` |
-| C | the operation function with the client, input, a result and an error; free the result with the `_result_free` function beside it |
+| C++ | `client.method(input)` for a buffered response. For a stream, call `client.method(input, stop_token, options)`, read with `next()`, and cancel or destroy the stream to close it. |
+| C | Call the operation function with the client, input, result and error for a buffered response. Free the result with the accompanying `_result_free` function. For a stream, pass the stream options, cancellation callback and its context, a stream out-pointer, an opening result and an error. Free the opening result with `<prefix>_result_free` and the stream with `<prefix>_stream_free`. |
 | R | `client$method(input)` |
 
 ### Snippets
