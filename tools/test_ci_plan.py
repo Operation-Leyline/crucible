@@ -29,7 +29,9 @@ class PlanTests(unittest.TestCase):
                          MODEL_GROUPS | CONSUMERS | {"c", "cpp", "csharp", "ruby", "php", "java", "kotlin", "r"})
 
     def test_r_stream_sources_select_the_r_gate(self):
-        self.assertEqual(affected_groups(["tools/r_streaming.py"]), {"rust", "r"})
+        for path in ("tools/r_streaming.py", "tools/test-r.py"):
+            with self.subTest(path=path):
+                self.assertEqual(affected_groups([path]), {"rust", "r"})
         source = (ROOT / "tools/test-r.py").read_text(encoding="utf-8")
         self.assertIn('qualify_streaming(output / "streaming", generate, R, RSCRIPT)', source)
 

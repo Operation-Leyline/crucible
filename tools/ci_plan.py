@@ -79,6 +79,7 @@ TOOLS = {
     "tools/test_crucible_release.py": {"e2e"},
     "tools/test-consumers.py": {"consumers"},
     "tools/test-rust-streaming.py": {"consumers"},
+    "tools/test-r.py": {"r"},
     "tools/r_streaming.py": {"r"},
     "tools/test-csharp-streaming.py": {"csharp"},
     "tools/ruby_php_streaming.py": {"ruby", "php"},

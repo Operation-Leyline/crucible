@@ -85,6 +85,7 @@ fn streaming_packages_emit_pull_iteration_and_native_transport() {
             .map(|file| file.contents.as_str())
             .unwrap_or_else(|| panic!("missing {path}"))
     };
+    assert!(output("R/client.R").contains(".crucible_streaming"));
     assert!(output("R/runtime.R").contains("max_stream_event_bytes = 1048576L"));
     assert!(output("R/zzz-schema.R").contains(r#"\"serverStream\":true"#));
     assert!(output("src/clock.c").contains("&crucible_stream_poll"));

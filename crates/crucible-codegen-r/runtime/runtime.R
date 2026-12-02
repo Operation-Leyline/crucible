@@ -244,7 +244,7 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
   value <- request$headers[['authorization']]
   !is.null(value) && startsWith(tolower(value), 'bearer ') && nchar(value) > 7L
 }
-.crucible_client <- function(config, endpoint) {
+.crucible_client <- function(config, endpoint, streaming = NULL) {
   if (!is.null(config$endpoint)) endpoint <- config$endpoint
   if (is.null(endpoint)) stop('An endpoint is required', call. = FALSE)
   .crucible_url(endpoint)
@@ -269,7 +269,7 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
   prepare <- function(op, values) .crucible_prepare(op, values, config, endpoint, version_header)
   send <- function(op, prepared, scope, cancellation = NULL) {
     if (closed) stop('Client is closed', call. = FALSE)
-    stream <- isTRUE(op[['serverStream']])
+    stream <- !is.null(streaming) && isTRUE(op[['serverStream']])
     if (stream && !is.null(config$transport)) stop('Response streams require the default transport', call. = FALSE)
     read_body <- length(op$response$body) > 0L || !is.null(op$response$payload)
     for (attempt in seq_len(config$max_attempts)) {
@@ -290,7 +290,7 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
       credentialed <- preset || !is.null(token) || !is.null(request$headers[['authorization']])
       if (credentialed && !startsWith(tolower(request$url), 'https://') && !hostname %in% c('localhost','127.0.0.1','[::1]')) stop('Credentials require HTTPS or loopback HTTP', call. = FALSE)
       response <- tryCatch({
-        if (stream) .crucible_open_stream(request, scope, config$max_stream_event_bytes)
+        if (stream) streaming$open(request, scope, config$max_stream_event_bytes)
         else transport(request, read_body, scope)
       }, crucible_network = function(e) e)
       if (stream && !is.null(response$lease)) {
@@ -298,7 +298,7 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
         on.exit(if (!claimed) response$lease$close(), add = TRUE)
         scope$check()
         if (closed) stop('Client is closed', call. = FALSE)
-        result <- .crucible_response_stream(op, response, scope, config$max_stream_event_bytes, cancellation, streams$add)
+        result <- streaming$iterator(op, response, scope, config$max_stream_event_bytes, cancellation, streams$add)
         claimed <- TRUE
         return(result)
       }

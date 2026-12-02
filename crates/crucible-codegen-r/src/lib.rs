@@ -549,12 +549,17 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
             .unwrap_or_default()
         ),
     ) + &format!(
-        "# Generated native operation methods.\n{} <- function(config = client_config()) {{\n  client <- .crucible_client(config, {})\n",
+        "# Generated native operation methods.\n{} <- function(config = client_config()) {{\n  client <- .crucible_client(config, {}{})\n",
         function(&client_name),
         options
             .endpoint
             .as_ref()
-            .map_or("NULL".into(), |e| literal(e))
+            .map_or("NULL".into(), |e| literal(e)),
+        if streaming {
+            ", .crucible_streaming"
+        } else {
+            ""
+        },
     );
     for op in &service.operations {
         if op.response_mode == ResponseMode::ServerStream {
@@ -672,7 +677,7 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
                 .collect::<String>(),
     });
     let requirements = if streaming {
-        "SystemRequirements: libcurl (>= 7.54.0)\n"
+        "SystemRequirements: libcurl (>= 7.54.0), GNU make\n"
     } else {
         ""
     };

@@ -219,12 +219,12 @@
   frame <- .crucible_stream_frames(function() lease$read(scope), limit)
   result <- new.env(parent = emptyenv())
   result$metadata <- list(status = response$status, headers = headers, request_id = headers[['x-request-id']])
-  result$close <- lease$close
+  finished <- FALSE
+  result$close <- function() { finished <<- TRUE; lease$close() }
   lease$register(register)
   listener <- attr(cancellation, 'crucible_on_cancel', exact = TRUE)
   if (!is.null(listener)) lease$register(listener)
   base::reg.finalizer(result, .crucible_stream_finalize)
-  finished <- FALSE
   reading <- FALSE
   result$next_item <- function() {
     if (finished) return(NULL)
@@ -267,3 +267,5 @@
   }
   result
 }
+
+.crucible_streaming <- list(open = .crucible_open_stream, iterator = .crucible_response_stream)
