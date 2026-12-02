@@ -48,14 +48,19 @@ class ErrorDocumentationFixtures(unittest.TestCase):
         finally:
             connection.close()
 
-    def raw_head(self, endpoint):
-        # http.client discards any HEAD body, so read the raw bytes the fixture wrote.
+    def raw_request(self, endpoint, request):
         parsed = urlsplit(endpoint)
         with socket.create_connection((parsed.hostname, parsed.port), timeout=5) as connection:
-            connection.sendall(f"HEAD /inspect HTTP/1.1\r\nHost: {parsed.netloc}\r\nConnection: close\r\n\r\n".encode())
+            connection.sendall(request)
             data = b""
             while chunk := connection.recv(65536):
                 data += chunk
+        return data
+
+    def raw_head(self, endpoint):
+        # http.client discards any HEAD body, so read the raw bytes the fixture wrote.
+        host = urlsplit(endpoint).netloc
+        data = self.raw_request(endpoint, f"HEAD /inspect HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
         head, _separator, body = data.partition(b"\r\n\r\n")
         return int(head.split(b" ", 2)[1]), body
 
@@ -100,7 +105,7 @@ class ErrorDocumentationFixtures(unittest.TestCase):
                 # Every GET case completes, so only the rejected method can fail the fixture.
                 for method in ("POST", "HEAD", "TRACE", "BREW"):
                     with self.subTest(method=method):
-                        with self.assertRaisesRegex(AssertionError, f"unexpected request method: {method}'"):
+                        with self.assertRaisesRegex(AssertionError, rf"rejected HTTP request \(405\): '{method} /inspect"):
                             with self.fixture(language) as (cases, endpoint):
                                 for index, case in enumerate(cases):
                                     status = self.request(endpoint, "GET", "/inspect", index)[0]
@@ -111,6 +116,22 @@ class ErrorDocumentationFixtures(unittest.TestCase):
                                 else:
                                     status = self.request(endpoint, method, "/inspect")[0]
                                 self.assertEqual(status, 405)
+
+    def test_each_fixture_records_protocol_rejections(self):
+        probes = (
+            (b"GARBAGE\r\n\r\n", 400),
+            (b"GET /inspect HTTP/2.0\r\n\r\n", 505),
+            (b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", 505),
+        )
+        for language in ("dart", "swift"):
+            for request, status in probes:
+                with self.subTest(language=language, request=request):
+                    with self.assertRaisesRegex(AssertionError, rf"rejected HTTP request \({status}\)"):
+                        with self.fixture(language) as (cases, endpoint):
+                            for index, case in enumerate(cases):
+                                self.assertEqual(self.request(endpoint, "GET", "/inspect", index)[0], case["status"])
+                            # The base parser can reject before it chooses an HTTP version or writes a status line.
+                            self.assertIn(f"Error code: {status}".encode(), self.raw_request(endpoint, request))
 
 
 if __name__ == "__main__":
