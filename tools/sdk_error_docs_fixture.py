@@ -63,9 +63,13 @@ def error_docs_fixture(output, *, root=None):
                 return False
             if self.command == "GET":
                 return True
-            failures.append(AssertionError(f"unexpected request method: {self.command}"))
             self.send_error(405)
             return False
+
+        def send_error(self, code, message=None, explain=None):
+            if code >= 400:
+                failures.append(AssertionError(f"rejected HTTP request ({code}): {self.requestline!r}"))
+            super().send_error(code, message, explain)
 
         def log_message(self, *_args):
             pass

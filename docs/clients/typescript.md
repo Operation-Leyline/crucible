@@ -193,6 +193,10 @@ status when the name is absent. Unknown names stay generic `ServiceError`s.
 Transport failures use `NetworkError`. Invalid input construction and malformed
 successful JSON fail without retrying.
 
+An error declaration used as a member gets a plain interface such as
+`BlobProblemFields`. The generator adds a numeric suffix when the name is in use.
+The SDK decodes an embedded error's blob payload field from its JSON base64 value.
+
 Shapes may share a name with a JavaScript global such as `Record`, `Partial`,
 `Promise`, `Map`, `Date`, `Uint8Array`, `Error`, or `Object`: generated code
 reaches every global through `globalThis`, so the model's type never shadows it.

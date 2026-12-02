@@ -9,7 +9,7 @@ use crucible_ir::ir::{Service, Shape};
 
 use crate::Options;
 use crate::client::method_names;
-use crate::names::{literal, optional, property, ts_type};
+use crate::names::{ModelTypes, literal, optional, property};
 
 /// The namespace a snippet imports the package's types under. Every
 /// generated name lives in it, so none can collide with the snippet's own.
@@ -20,6 +20,7 @@ const MODELS: &str = "models";
 /// interfaces it takes and returns.
 pub fn surface(service: &Service, options: &Options) -> surface::Surface {
     let client = crate::client_name(service, options);
+    let types = ModelTypes::new(service, &client);
     let construct = if options.endpoint.is_some() {
         format!("new {client}()")
     } else {
@@ -49,14 +50,14 @@ pub fn surface(service: &Service, options: &Options) -> surface::Surface {
         entry.input = operation
             .input
             .as_ref()
-            .map(|id| structure(service, id, "object"));
+            .map(|id| structure(service, &types, id, "object"));
         entry.output = operation.output.as_ref().map(|id| {
             if operation.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
-                let mut item = structure(service, id, "async-iterator");
-                item.type_name = format!("{MODELS}.ResponseStream<{}>", caller_type(service, id));
+                let mut item = structure(service, &types, id, "async-iterator");
+                item.type_name = format!("{MODELS}.ResponseStream<{}>", caller_type(&types, id));
                 item
             } else {
-                structure(service, id, "properties")
+                structure(service, &types, id, "properties")
             }
         });
         let call = crucible_codegen_common::snippet::call(service, operation);
@@ -65,6 +66,7 @@ pub fn surface(service: &Service, options: &Options) -> surface::Surface {
             options,
             &out.middleware,
             &call,
+            &types,
             method,
             paginator.as_deref(),
         );
@@ -77,9 +79,9 @@ pub fn surface(service: &Service, options: &Options) -> surface::Surface {
 /// package's namespace, globals by their own name. The generated files
 /// reach globals through `globalThis.` (a model may be called `Date`) and
 /// import the runtime's types unqualified; a snippet does neither.
-fn caller_type(service: &Service, target: &ShapeId) -> String {
+fn caller_type(types: &ModelTypes<'_>, target: &ShapeId) -> String {
     let qualifier = format!("{MODELS}.");
-    let ty = ts_type(service, target, &qualifier);
+    let ty = types.ts_type(target, &qualifier);
     match ty.strip_prefix("globalThis.") {
         Some(global) => global.to_owned(),
         None if ty.starts_with(&qualifier) || !ty.starts_with(char::is_uppercase) => ty,
@@ -90,8 +92,8 @@ fn caller_type(service: &Service, target: &ShapeId) -> String {
 }
 
 /// An interface as `models.ts` declares it: a property per member.
-fn structure(service: &Service, id: &ShapeId, style: &str) -> Structure {
-    let mut structure = Structure::new(format!("{MODELS}.{}", service.name_of(id)), style);
+fn structure(service: &Service, types: &ModelTypes<'_>, id: &ShapeId, style: &str) -> Structure {
+    let mut structure = Structure::new(format!("{MODELS}.{}", types.name(id)), style);
     if let Some(Shape::Structure(shape)) = service.shape(id) {
         structure.members = shape
             .members
@@ -103,7 +105,7 @@ fn structure(service: &Service, id: &ShapeId, style: &str) -> Structure {
                 Member::new(
                     member,
                     property(&member.name),
-                    caller_type(service, &member.target),
+                    caller_type(types, &member.target),
                     optional(shape, member),
                 )
             })

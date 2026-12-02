@@ -182,6 +182,7 @@ pub(crate) fn snippets(
     options: &Options,
     middleware: &[Middleware],
     call: &Call<'_>,
+    types: &crate::names::ModelTypes<'_>,
     method: &str,
     paginator: Option<&str>,
 ) -> (String, Option<String>) {
@@ -199,7 +200,7 @@ pub(crate) fn snippets(
         .operation
         .input
         .as_ref()
-        .map(|id| format!("models.{}", service.name_of(id)));
+        .map(|id| format!("models.{}", types.name(id)));
 
     let mut decimal = false;
     let input = call.input.as_ref().map(|node| expr(node, "", &mut decimal));

@@ -9,11 +9,22 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** A separate consumer of the packaged SDK, over native JDK HTTP. */
 public final class ErrorDocumentationTest {
-  private record Case(int status, String identity, String body, String header, String page, boolean typed) {}
+  private record Case(int status, String identity, String body, String header, String page, boolean typed,
+                      String expectedName) {
+    Case(int status, String identity, String body, String header, String page, boolean typed) {
+      this(status, identity, body, header, page, typed, null);
+    }
+  }
   private static final String BASE = "https://docs.example.test/errors/";
   private static Case denied(String reason, String suffix) {
     return new Case(403, "Denied", "{\"message\":\"denied\",\"detail\":" + reason + "}", null,
         "Denied" + suffix, true);
+  }
+
+  private static Case identityCase(int status, String header, String bodyType, String expectedName) {
+    var body = "{\"__type\":" + bodyType + ",\"message\":\"denied\",\"detail\":\"access/needed\"}";
+    boolean typed = "Denied".equals(expectedName);
+    return new Case(status, header, body, null, typed ? "Denied/reason-access%2Fneeded" : null, typed, expectedName);
   }
   public static void main(String[] args) throws Exception {
     var cases = List.of(
@@ -79,6 +90,13 @@ public final class ErrorDocumentationTest {
         new Case(403, "Denied", "{\"detail\":\"access/needed\"}", null, "Denied", false),
         new Case(403, "Denied", "{\"message\":\"denied\",\"detail\":{}}", null, "Denied", false),
         new Case(403, "UnknownFuture", "{\"message\":\"denied\",\"detail\":\"access/needed\"}", null, null, false),
+        identityCase(403, "UnknownFuture", "\"Denied\"", "UnknownFuture"),
+        identityCase(400, "Denied", "\"PlainError\"", "Denied"),
+        identityCase(403, "UnknownFuture", "null", "UnknownFuture"),
+        identityCase(409, null, "\"Denied\"", "Denied"),
+        identityCase(403, "UnknownFuture", "\"OtherFuture\"", "UnknownFuture"),
+        identityCase(403, null, "\"OtherFuture\"", "OtherFuture"),
+        identityCase(403, "", "\"Denied\"", ""),
         new Case(403, null, "{\"message\":\"denied\",\"detail\":\"access/needed\"}", null,
             "Denied/reason-access%2Fneeded", true),
         new Case(599, null, "{}", null, null, false),
@@ -123,6 +141,10 @@ public final class ErrorDocumentationTest {
         if (typed != test.typed || actual.status() != test.status
             || !"documentation-consumer".equals(actual.requestId()))
           throw new AssertionError(test + " type/metadata=" + actual.getClass());
+        if (test.expectedName != null && (!test.expectedName.equals(actual.errorName())
+            || !java.util.Objects.equals(test.identity, actual.headers().firstValue("x-crucible-error").orElse(null))
+            || !test.body.equals(new String(actual.body(), StandardCharsets.UTF_8))))
+          throw new AssertionError(test + " async=" + async + " identity/metadata=" + actual.errorName());
       }
       if (failure.get() != null) throw new AssertionError(failure.get());
     } finally { server.stop(0); }

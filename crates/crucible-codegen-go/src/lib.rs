@@ -226,6 +226,23 @@ pub fn emit_without_permissions(
     emit_package(service, options, false)
 }
 
+fn git_tag_conflicts_with_version_query(tag: &str) -> bool {
+    tag.contains('@')
+        || tag.starts_with(['<', '>'])
+        || matches!(tag, "latest" | "upgrade" | "patch" | "none")
+        || tag.strip_prefix('v').is_some_and(|version| {
+            let number = |part: &str| {
+                !part.is_empty()
+                    && part.bytes().all(|byte| byte.is_ascii_digit())
+                    && (part == "0" || !part.starts_with('0'))
+            };
+            match version.split_once('.') {
+                Some((major, minor)) => number(major) && number(minor),
+                None => number(version),
+            }
+        })
+}
+
 fn emit_package(
     service: &Service,
     options: &Options,
@@ -287,6 +304,14 @@ fn emit_package(
             .any(|c| !(c.is_ascii_alphanumeric() || "/.-_~".contains(c)))
     {
         errors.push(&service.id, "Go module path contains invalid characters");
+    }
+    if let Some(git) = &options.metadata.git
+        && git_tag_conflicts_with_version_query(&git.tag)
+    {
+        errors.push(
+            &service.id,
+            format!("Go cannot install Git tag {:?}: the tag conflicts with `go get` version-query syntax", git.tag),
+        );
     }
     let mut names: BTreeSet<String> = [
         "Config",

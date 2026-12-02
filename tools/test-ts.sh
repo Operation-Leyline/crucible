@@ -33,6 +33,8 @@ crucible generate ts tests/models/retryable-reasons \
 crucible generate ts tests/models/weather \
   --out "$dir/generated" --package-name @example/weather \
   --endpoint https://weather.example --middleware content-sha256 >/dev/null
+crucible generate ts "$dir/../fixtures/error-members" \
+  --out "$dir/generated/error-members" --package-name @example/error-members >/dev/null
 crucible generate ts tests/models/hardening \
   --out "$dir/generated-hardening" --package-name @example/hardening \
   --endpoint https://hardening.example >/dev/null
@@ -86,6 +88,7 @@ snippets samples samples 'package = "@example/samples"'
 snippets server-stream streams 'package = "@example/streams"'
 
 rm -rf "$dir/dist"
+${TSC:-npx --yes -p typescript@5.9.3 tsc} --noEmit -p "$dir/generated/error-members"
 ${TSC:-npx --yes -p typescript@5.9.3 tsc} -p "$dir"
 ${TSC:-npx --yes -p typescript@5.9.3 tsc} -p "$dir/snippets"
 node --test "$dir"/dist/*.test.js

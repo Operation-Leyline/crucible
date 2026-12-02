@@ -1,0 +1,40 @@
+service ErrorMembers {
+    version "1"
+    protocol json
+    operations [Read, Write]
+    errors [BlobProblem, NestedProblem]
+}
+
+readonly operation Read {
+    http GET "/read"
+    output {
+        details: NestedProblem
+        label: BlobProblemFields
+    }
+}
+
+operation Write {
+    http POST "/write"
+    input { details: NestedProblem }
+}
+
+error BlobProblem {
+    status 400
+    @payload
+    data: blob
+}
+
+error NestedProblem {
+    status 422
+    envelope?: BlobProblem
+    entries?: BlobProblems
+    mapping?: BlobProblemMap
+    next?: NestedProblem
+}
+
+list BlobProblems: BlobProblem
+map BlobProblemMap: string -> BlobProblem
+
+structure BlobProblemFields {
+    label: string
+}

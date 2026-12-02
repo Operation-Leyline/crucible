@@ -66,7 +66,7 @@ internal sealed partial class ClientRuntime
                     }
                     else
                     {
-                        (var bytes, size) = await BoundedStreamErrorAsync(response.Content, ct).ConfigureAwait(false);
+                        (var bytes, size) = await ReadErrorBodyAsync(response.Content, streaming: true, ct).ConfigureAwait(false);
                         // Cancellation and the deadline take precedence over a modeled opening error.
                         ct.ThrowIfCancellationRequested();
                         failure = Error(op, status.Value, headers, bytes);
@@ -105,23 +105,6 @@ internal sealed partial class ClientRuntime
         catch (Exception error)
         {
             deadline.Dispose(); trace.Finished(error); throw;
-        }
-    }
-    // Returns the body to decode and the bytes read. One byte past the limit tells an
-    // oversized body from one of exactly the limit; like Go and Python, an oversized
-    // body is never decoded (status and headers still classify it), while telemetry
-    // keeps the bytes read.
-    private async Task<(byte[] Body, long Read)> BoundedStreamErrorAsync(HttpContent content, CancellationToken ct)
-    {
-        using var body = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        using var bytes = new MemoryStream();
-        var buffer = new byte[(int)Math.Min(4096L, (long)config.MaxStreamEventBytes + 1)];
-        while (true)
-        {
-            var count = await body.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, (long)config.MaxStreamEventBytes - bytes.Length + 1)), ct).ConfigureAwait(false);
-            if (count == 0) return (bytes.ToArray(), bytes.Length);
-            if (bytes.Length + count > config.MaxStreamEventBytes) return ([], bytes.Length + count);
-            bytes.Write(buffer, 0, count);
         }
     }
     private static void RequireStreamProfile(Dictionary<string, string> headers)

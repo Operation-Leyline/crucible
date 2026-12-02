@@ -1,32 +1,89 @@
 //! Spelling model things in TypeScript.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crucible_ir::ShapeId;
 use crucible_ir::doc_links::DocTarget;
 use crucible_ir::ir::DocNotes;
 use crucible_ir::ir::{Member, Service, Shape, SimpleKind, Structure};
 
-/// The TypeScript type of a member's target. `prefix` qualifies named shapes
-/// (`m.` in files that import the models as a namespace). `Unit` and
-/// `Document` come from the runtime, which every file imports unqualified.
-/// Globals go through `globalThis`: a model may declare its own `Date` or
-/// `Uint8Array`, which would otherwise shadow them.
-pub(crate) fn ts_type(service: &Service, target: &ShapeId, prefix: &str) -> String {
-    if target.is_prelude() {
-        let builtin = match service.shape(target) {
-            Some(Shape::Unit { .. }) => Some("Unit"),
-            Some(Shape::Simple(simple)) => Some(builtin(simple.kind)),
-            _ => None,
-        };
-        if let Some(builtin) = builtin {
-            return builtin.to_owned();
-        }
-    }
-    format!("{prefix}{}", service.name_of(target))
+pub(crate) struct ModelTypes<'a> {
+    service: &'a Service,
+    error_fields: BTreeMap<&'a ShapeId, String>,
 }
 
-/// The TypeScript type of a simple kind: what [`ts_type`] writes for a
+impl<'a> ModelTypes<'a> {
+    pub(crate) fn new(service: &'a Service, client: &str) -> Self {
+        let referenced_errors: BTreeSet<_> = service
+            .shapes
+            .values()
+            .flat_map(Shape::members)
+            .map(|member| &member.target)
+            .chain(
+                service
+                    .operations
+                    .iter()
+                    .flat_map(|op| op.input.iter().chain(&op.output)),
+            )
+            .filter(
+                |id| matches!(service.shape(id), Some(Shape::Structure(s)) if s.error.is_some()),
+            )
+            .collect();
+        let mut error_fields = BTreeMap::new();
+        if !referenced_errors.is_empty() {
+            // A nested error is ordinary model data. Give its fields their
+            // own export without shadowing the exception or another model.
+            let mut reserved: BTreeSet<String> = service
+                .shapes
+                .keys()
+                .map(|id| service.name_of(id).to_owned())
+                .chain(crate::RUNTIME_EXPORTS.iter().map(|name| (*name).to_owned()))
+                .chain([client.to_owned()])
+                .collect();
+            for id in referenced_errors {
+                let base = format!("{}Fields", service.name_of(id));
+                let mut name = base.clone();
+                let mut suffix = 2;
+                while !reserved.insert(name.clone()) {
+                    name = format!("{base}{suffix}");
+                    suffix += 1;
+                }
+                error_fields.insert(id, name);
+            }
+        }
+        Self {
+            service,
+            error_fields,
+        }
+    }
+
+    pub(crate) fn error_fields(&self, id: &ShapeId) -> Option<&str> {
+        self.error_fields.get(id).map(String::as_str)
+    }
+
+    pub(crate) fn name<'b>(&'b self, id: &'b ShapeId) -> &'b str {
+        self.error_fields(id)
+            .unwrap_or_else(|| self.service.name_of(id))
+    }
+
+    /// Qualify model types with `prefix` where the file imports a namespace.
+    /// Built-ins come from the runtime or `globalThis`, outside that namespace.
+    pub(crate) fn ts_type(&self, target: &ShapeId, prefix: &str) -> String {
+        if target.is_prelude() {
+            let builtin = match self.service.shape(target) {
+                Some(Shape::Unit { .. }) => Some("Unit"),
+                Some(Shape::Simple(simple)) => Some(builtin(simple.kind)),
+                _ => None,
+            };
+            if let Some(builtin) = builtin {
+                return builtin.to_owned();
+            }
+        }
+        format!("{prefix}{}", self.name(target))
+    }
+}
+
+/// The TypeScript type of a simple kind: what [`ModelTypes::ts_type`] writes for a
 /// built-in, and what the package's guide lists as the language's types.
 pub(crate) fn builtin(kind: SimpleKind) -> &'static str {
     match kind {
@@ -155,6 +212,7 @@ pub(crate) fn doc(out: &mut String, indent: &str, docs: Option<&str>) {
 /// them.
 pub(crate) struct Links<'a> {
     pub(crate) service: &'a Service,
+    pub(crate) types: &'a ModelTypes<'a>,
     /// The client class, whose methods operations link to.
     pub(crate) client: &'a str,
     /// Each operation's client method.
@@ -202,6 +260,7 @@ impl Links<'_> {
     ) -> Links<'b> {
         Links {
             service: self.service,
+            types: self.types,
             client: self.client,
             methods: self.methods,
             models,
