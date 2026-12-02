@@ -29,6 +29,17 @@ struct Vector: Decodable {
                         guard case .null = payload else { preconditionFailure("Explicit document null") }
                     }
                 }
+                if vector.name.hasPrefix("required-document-") {
+                    precondition(error.metadata.status == 426 && error.metadata.name == "RequiredDocumentError" &&
+                        error.metadata.headers["x-error-reason"] == ["access/needed"], "\(vector.name): lost HTTP metadata")
+                    if let error = error as? RequiredDocumentError {
+                        let explicitNull = vector.name == "required-document-null"
+                        precondition(error.data == (explicitNull ? .null : .object(["sent": .bool(true)])),
+                            "\(vector.name): wrong document value")
+                        precondition(error.fallback == (explicitNull ? .null : .string("default")) && error.nullDefault == .null,
+                            "\(vector.name): wrong document default")
+                    }
+                }
             }
             client.close()
             precondition(retained?.docURL == vector.docUrl, "URL lifetime")

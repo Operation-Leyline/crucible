@@ -1,7 +1,6 @@
 """Qualify generated Dart packages on the VM and JavaScript in headless Chrome."""
 import json
 import os
-from sdk_test_support import version_header_model
 from pathlib import Path
 import re
 import shutil
@@ -12,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 
 from sdk_test_support import ROOT, describe_sdk, run, snippets, weather
+from sdk_error_docs_fixture import error_docs_fixture, required_document_model
 from sdk_conformance_model import qualification_model
 from sdk_cru_packages import copy_package, rename_shapes, replace_once, write_package
 from dart_http_fixture import fixture
@@ -290,9 +290,8 @@ def qualify_payload_bindings(output):
 @contextmanager
 def error_documentation_fixture():
     """Use the shared oracle and strict GET /inspect server for native consumers."""
-    from sdk_error_docs_fixture import error_docs_fixture
     with tempfile.TemporaryDirectory(prefix="crucible-error-docs-") as directory:
-        with error_docs_fixture(Path(directory), root=ROOT) as (endpoint, oracle):
+        with error_docs_fixture(Path(directory), required_document=True) as (endpoint, oracle):
             cases = json.loads(oracle.read_text(encoding="utf-8"))["cases"]
             yield cases, endpoint
 
@@ -303,7 +302,7 @@ def qualify_error_documentation(output):
     consumer = output / "error-docs-consumer"
     consumer.mkdir(parents=True, exist_ok=True)
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "dart",
-        str(version_header_model(output)), "--out", str(sdk), "--package-name", "docs_client")
+        str(required_document_model(output)), "--out", str(sdk), "--package-name", "docs_client")
     (consumer / "pubspec.yaml").write_text(json.dumps({"name": "docs_consumer", "publish_to": "none",
         "environment": {"sdk": ">=3.6.2 <4.0.0"}, "dependencies": {"docs_client": {"path": "../error-docs-sdk"}}}), encoding="utf-8")
     shutil.copyfile(ROOT / "crates/crucible-codegen-dart/tests/error_docs.dart.template", consumer / "main.dart")
