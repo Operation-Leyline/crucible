@@ -168,7 +168,7 @@ pub fn emit(service: &Service) -> String {
                 let params = if params.is_empty() {String::new()} else {format!("{{{}}}", params.join(", "))};
                 let initialization = if initializers.is_empty() { String::new() } else { format!(" : {}", initializers.join(", ")) };
                 out.push_str(&format!("  const {name}({params}){initialization};\n"));
-                let mut used = BTreeSet::new();
+                let mut used = BTreeSet::from([name.to_owned()]);
                 for member in &structure.members {
                     let field = field(&member.name);
                     if member.optional_on_client() {

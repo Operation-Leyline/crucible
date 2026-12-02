@@ -35,24 +35,72 @@ fn native_generators_expose_clearing_only_on_clearable_members() {
 fn clear_methods_keep_existing_model_member_names() {
     let service = common::load_with("clearable", |package| {
         for file in &mut package.files {
-            file.text = file
-                .text
-                .replace("other?: string", "clearDescription?: string");
+            file.text = file.text.replace(
+                "other?: string",
+                "clearDescription?: string\n        clearable titlePresence?: string\n        clearTitle?: string",
+            );
         }
     });
     for (language, client) in clients::clients() {
-        let renamed = match language {
-            "dart" | "swift" => "clearDescription2()",
-            "cpp" => "clear_description2()",
+        let expected: &[&str] = match language {
+            "dart" => &[
+                "clearDescription2()",
+                "get clearTitlePresence =>",
+                "clearTitlePresence2()",
+            ],
+            "swift" => &[
+                "clearDescription2()",
+                "var `clearTitlePresence`:",
+                "clearTitlePresence2()",
+            ],
+            "cpp" => &["clear_description2()"],
             _ => continue,
         };
+        let files = client.emit(&service).unwrap();
+        for &name in expected {
+            assert!(
+                files.iter().any(|file| file.contents.contains(name)),
+                "{language}: expected {name}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "all-clients")]
+#[test]
+fn clear_methods_keep_custom_input_type_names() {
+    for (language, client) in clients::clients() {
+        let (operation, naming, declaration, method) = match language {
+            "dart" => (
+                "Description",
+                "clear{Operation}",
+                "class clearDescription ",
+                "clearDescription clearDescription2()",
+            ),
+            "cpp" => (
+                "description",
+                "clear_{Operation}",
+                "struct clear_description {",
+                "void clear_description2()",
+            ),
+            _ => continue,
+        };
+        let service = common::load_with("clearable", |package| {
+            package.naming.input = naming.to_owned();
+            for file in &mut package.files {
+                file.text = file
+                    .text
+                    .replace("operations [Update]", &format!("operations [{operation}]"))
+                    .replace("operation Update {", &format!("operation {operation} {{"));
+            }
+        });
         assert!(
             client
                 .emit(&service)
                 .unwrap()
                 .iter()
-                .any(|file| file.contents.contains(renamed)),
-            "{language}: the clear method needs a suffix"
+                .any(|file| file.contents.contains(declaration) && file.contents.contains(method)),
+            "{language}: expected {method} in {declaration}"
         );
     }
 }

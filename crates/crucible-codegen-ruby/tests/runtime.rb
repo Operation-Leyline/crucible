@@ -53,6 +53,8 @@ end
 client.update_optional_payload(UpdateOptionalPayloadInput.new(value: nil))
 check(payload.requests.map(&:body) == [nil, 'null', '{"marker":"set"}', nil], 'Clearable JSON payload request states')
 check(payload.requests[1].headers['content-type'] == 'application/json', 'Content type of a cleared payload')
+client.update_clearable_document(UpdateClearableDocumentInput.new(value: JsonValue.new(false)))
+check(payload.requests.last.body == 'false', 'A false clearable JSON payload sends a body')
 
 codec = Weather.codec
 fake = Fake.new do |_, request|

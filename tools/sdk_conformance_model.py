@@ -71,6 +71,15 @@ def add_clearable_inputs(package):
     }
 }
 
+anonymous operation UpdateClearableSiblings {
+    http PATCH "/clearable-siblings" -> 204
+    input {
+        id: string
+        clearable description?: string
+        other?: string
+    }
+}
+
 structure ClearablePayload { marker: string }
 
 anonymous operation UpdateClearablePayload {
@@ -82,6 +91,12 @@ anonymous operation UpdateOptionalPayload {
     http PATCH "/optional-payload" -> 204
     input { @payload value?: ClearablePayload }
 }
+
+anonymous operation UpdateClearableDocument {
+    http PATCH "/clearable-document" -> 204
+    input { @payload clearable value?: document }
+}
 ''', encoding="utf-8", newline="\n")
-    add_operations(package, "UpdateClearable", "UpdateClearablePayload", "UpdateOptionalPayload")
+    add_operations(package, "UpdateClearable", "UpdateClearableSiblings", "UpdateClearablePayload",
+                   "UpdateOptionalPayload", "UpdateClearableDocument")
     return package

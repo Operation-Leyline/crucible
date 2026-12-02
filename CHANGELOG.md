@@ -17,9 +17,9 @@ version's section when it is prepared.
 
 ### Added
 
-- Ruby, PHP, Dart, Swift, C, C++, and R SDKs support clearing optional inputs
-  and JSON payloads. Omission keeps the value, explicit null clears it, and
-  a supplied value replaces it. (#493)
+- Ruby, PHP, Dart, Swift, C, C++, and R SDKs support `clearable` input members,
+  including JSON payloads marked `clearable`. Omission keeps the value,
+  explicit null clears it, and a supplied value replaces it. (#493)
 
 ### Fixed
 

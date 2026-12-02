@@ -56,6 +56,16 @@ void main() {
     ]);
     expect(fake.requests[rows.length + 1].headers['content-type'], 'application/json');
   });
+  test('clearing a member preserves required and optional siblings', () async {
+    final fake = Fake((_, request, read) => response(204, ''));
+    final input = const UpdateClearableSiblingsInput(
+      id: 'note-1', description: 'old', other: 'keep',
+    ).clearDescription();
+    await client(fake).updateClearableSiblings(input);
+    expect(jsonDecode(utf8.decode(fake.requests.single.body!)), {
+      'id': 'note-1', 'description': null, 'other': 'keep',
+    });
+  });
   test('public auth and dot labels', () async {
     final public = Fake((_, request, read) {
       expect(request.headers.containsKey('authorization'), isFalse);

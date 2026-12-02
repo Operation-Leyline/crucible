@@ -252,6 +252,7 @@ impl<'a> Layout<'a> {
                     ));
                     let mut used: BTreeSet<_> =
                         structure.members.iter().map(|m| field(&m.name)).collect();
+                    used.insert(name.to_owned());
                     for member in structure.members.iter().filter(|m| m.clearable) {
                         let field = field(&member.name);
                         let base = format!("clear_{field}");
