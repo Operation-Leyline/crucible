@@ -30,6 +30,7 @@ version's section when it is prepared.
 - Generate explicit clear methods for `clearable` request members in Go, Java, Kotlin, and C# SDKs. (#493)
 - Generate typed Ruby and PHP response streams with native iteration,
   modeled opening and terminal errors, and explicit cleanup. (#389)
+- Java and Kotlin SDKs support typed server-response streams. (#389)
 
 ### Fixed
 

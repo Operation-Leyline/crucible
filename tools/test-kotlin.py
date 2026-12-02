@@ -1,5 +1,6 @@
 """Install a Kotlin SDK jar, then compile and exercise a separate coroutine consumer."""
 import os
+from jvm_streaming import qualify_streaming
 from pathlib import Path
 import shutil
 import tempfile
@@ -123,6 +124,7 @@ def clearable(output):
 
 
 def qualify(output):
+    qualify_streaming("kotlin", output)
     consume(output, error_documentation_model(output), "error-docs", "example.error_docs", "ErrorDocumentation")
     clearable(output)
     package = output / "sdk"

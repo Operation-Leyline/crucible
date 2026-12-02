@@ -23,6 +23,7 @@ import kotlin.time.Duration.Companion.seconds
  * @property retryMode retry limits on top of retry eligibility; see [RetryMode]
  * @property telemetry receives redacted call and attempt events
  * @property runtimeClock monotonic time and sleeps for backoff, rate limiting and telemetry; a test seam
+ * @property maxStreamEventBytes limits physical frames and wire and expanded opening errors; at least 256
  */
 data class ClientConfig(
     val endpoint: String? = null,
@@ -37,6 +38,7 @@ data class ClientConfig(
     val retryMode: RetryMode = RetryMode.LEGACY,
     val telemetry: TelemetryHook? = null,
     val runtimeClock: RuntimeClock = RuntimeClock.System,
+    val maxStreamEventBytes: Int = 1024 * 1024,
 )
 
 /**

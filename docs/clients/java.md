@@ -86,6 +86,13 @@ while (pages.hasNext()) {
 }
 ```
 
+## Response streams
+
+An operation declared with `output stream` opens a typed
+`ResponseStream<T>`. The blocking method returns the opened iterator and the
+`Async` method returns a future of it. Use try-with-resources so that an
+early exit or an unused stream releases the response. See [Response streams](../streaming.md#java-and-kotlin-clients).
+
 ## Asynchronous pagination
 
 Every paginator also exposes a cold `Flow.Publisher<Output>` through

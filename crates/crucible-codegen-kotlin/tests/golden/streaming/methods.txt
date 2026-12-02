@@ -1,0 +1,3 @@
+suspend fun `publish`(input: example.streams.model.`PublishInput`): example.streams.ResponseStream<example.streams.model.`Progress`> = runtime.openStream("Publish", input)
+suspend fun `publish`(block: example.streams.model.`PublishInput`.Builder.() -> kotlin.Unit = {}): example.streams.ResponseStream<example.streams.model.`Progress`> = `publish`(example.streams.model.`PublishInput`(block))
+suspend fun `watch`(): example.streams.ResponseStream<example.streams.model.`Progress`> = runtime.openStream("Watch", null)

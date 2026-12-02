@@ -493,14 +493,20 @@ pub(crate) fn snippets(
         None => body_indent.clone(),
     };
     let mut statements = String::new();
-    match (&output_class, reads.is_empty()) {
-        (Some(output), false) => {
-            statements.push_str(&format!("{inner}{output} output = {invoke};\n"));
-            for read in &reads {
-                statements.push_str(&format!("{inner}System.out.println(output.{read}());\n"));
+    if operation.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
+        statements.push_str(&format!(
+            "{inner}try (var events = {invoke}) {{\n{inner}{INDENT}while (events.hasNext()) {{\n{inner}{INDENT}{INDENT}System.out.println(events.next());\n{inner}{INDENT}}}\n{inner}}}\n"
+        ));
+    } else {
+        match (&output_class, reads.is_empty()) {
+            (Some(output), false) => {
+                statements.push_str(&format!("{inner}{output} output = {invoke};\n"));
+                for read in &reads {
+                    statements.push_str(&format!("{inner}System.out.println(output.{read}());\n"));
+                }
             }
+            _ => statements.push_str(&format!("{inner}{invoke};\n")),
         }
-        _ => statements.push_str(&format!("{inner}{invoke};\n")),
     }
     match call.error {
         Some(case) => {
@@ -620,6 +626,13 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         included; 1 turns retries off), and `timeout`, `baseDelay` and `maxDelay` for the call \
         budget and backoff."
         .to_owned();
+    if service
+        .operations
+        .iter()
+        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
+    {
+        guide.errors.push_str(" Server streams open a single-consumer `ResponseStream<T>` on successful headers. Use try-with-resources and read with `hasNext()` and `next()`. Close unused streams too. `ClientConfig.timeout` covers opening and body consumption. `maxStreamEventBytes` bounds frames and opening errors. Modeled terminal failures keep their generated types. Invalid framing or unexpected EOF throws `StreamProtocolError`.");
+    }
     guide.add_client_guide("java");
     guide
 }

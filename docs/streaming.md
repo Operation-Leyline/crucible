@@ -299,6 +299,45 @@ Malformed frames, invalid values, or incomplete termination raise
 Ruby and PHP request identity encoding for streams. Their generators reject
 streaming operations that bind an input member to `Accept-Encoding`.
 
+## Java and Kotlin clients
+
+Java's blocking method opens an `AutoCloseable` iterator. Its `Async`
+counterpart returns a `CompletableFuture<ResponseStream<Progress>>` that
+completes when the stream opens. Use try-with-resources to release the
+response even when you stop reading early or skip iteration.
+
+```java
+try (var events = client.watch()) {
+    System.out.println(events.metadata().status());
+    while (events.hasNext()) {
+        System.out.println(events.next());
+    }
+}
+```
+
+Kotlin's suspending method opens an `AutoCloseable` with one `Flow` consumer.
+Keep the opening coroutine's scope alive until you finish reading. Use
+`use` to release a response even when you skip collection. A short-circuiting
+collector such as `take(1)` or coroutine cancellation also releases the
+response.
+
+```kotlin
+client.watch().use { events ->
+    println(events.metadata.status)
+    events.items.collect { println(it) }
+}
+```
+
+The total `ClientConfig.timeout` stays active through opening, iteration and
+idle time. Cancel Java's opening future before the response arrives or call
+`close()` on an opened stream to interrupt it. Both clients keep opening HTTP
+metadata, reuse eligible retries before successful headers, and require one
+terminal event followed by EOF. `maxStreamEventBytes` bounds each frame and
+the opening error body (default 1 MiB, minimum 256 bytes). Opening errors may
+use gzip or deflate. Malformed framing, invalid values and missing terminals
+throw `StreamProtocolError`. Modeled opening and terminal failures keep their
+generated exception types.
+
 ## Wire contract
 
 Successful responses use `Content-Type: text/event-stream; charset=utf-8;

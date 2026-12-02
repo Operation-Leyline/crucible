@@ -396,6 +396,11 @@ fn operation_kdoc(
         tags.push(format!(
             "@throws {package}.NetworkError if the transport fails"
         ));
+        if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
+            tags.push(format!(
+                "@throws {package}.StreamProtocolError if the response does not use the Crucible stream profile"
+            ));
+        }
     }
     kdoc_linked(
         links,
@@ -423,6 +428,7 @@ pub fn capabilities() -> crucible_ir::Capabilities {
         Feature::ErrorPayload,
         Feature::MediaTypeHeaders,
         Feature::ErrorDocumentation,
+        Feature::ServerStreaming,
         Feature::VersionHeader,
         Feature::UnversionedRequired,
     ])
@@ -665,18 +671,33 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         } else {
             &[]
         };
-        client.push_str(&operation_kdoc(
-            links,
-            op,
-            "Suspends until the response has been decoded.",
-            in_doc,
-            "the response",
-            true,
+        let (output_type, note, result_doc, invoke) = if op.response_mode
+            == crucible_ir::ir::ResponseMode::ServerStream
+        {
+            (
+                format!("{package}.ResponseStream<{output}>"),
+                "Opens the response and suspends until its headers arrive. Close the stream even if it is never collected.",
+                "the owned response stream",
+                format!("runtime.openStream({}, {argument})", literal(op.name())),
+            )
+        } else {
+            (
+                output.clone(),
+                "Suspends until the response has been decoded.",
+                "the response",
+                format!(
+                    "runtime.call({}, {argument}) as {output}",
+                    literal(op.name())
+                ),
+            )
+        };
+        client.push_str(&operation_kdoc(links, op, note, in_doc, result_doc, true));
+        client.push_str(&format!(
+            "    suspend fun `{name}`({parameter}): {output_type} = {invoke}\n"
         ));
-        client.push_str(&format!("    suspend fun `{name}`({parameter}): {output} = runtime.call({}, {argument}) as {output}\n",literal(op.name())));
         if let Some(input) = &input {
-            client.push_str(&operation_kdoc(links, op, "Builds the request with a lambda; omit it to send an empty request when every member is optional.", &[("block", "fills the request builder")], "the response", true));
-            client.push_str(&format!("    suspend fun `{name}`(block: {input}.Builder.() -> kotlin.Unit = {{}}): {output} = `{name}`({input}(block))\n"));
+            client.push_str(&operation_kdoc(links, op, "Builds the request with a lambda; omit it to send an empty request when every member is optional.", &[("block", "fills the request builder")], result_doc, true));
+            client.push_str(&format!("    suspend fun `{name}`(block: {input}.Builder.() -> kotlin.Unit = {{}}): {output_type} = `{name}`({input}(block))\n"));
         }
 
         if let Some(pages) = pages_method_name(op) {
@@ -752,6 +773,18 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         ("OptionalValue", include_str!("../runtime/OptionalValue.kt")),
         ("ModelFormat", include_str!("../runtime/ModelFormat.kt")),
         ("ClientRuntime", include_str!("../runtime/ClientRuntime.kt")),
+        (
+            "ResponseStream",
+            include_str!("../runtime/ResponseStream.kt"),
+        ),
+        (
+            "StreamProtocolError",
+            include_str!("../runtime/StreamProtocolError.kt"),
+        ),
+        (
+            "StreamCompression",
+            include_str!("../runtime/StreamCompression.kt"),
+        ),
         ("JsonCodec", include_str!("../runtime/JsonCodec.kt")),
         ("Endpoints", include_str!("../runtime/Endpoints.kt")),
         ("WireNumbers", include_str!("../runtime/WireNumbers.kt")),

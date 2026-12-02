@@ -46,6 +46,13 @@ pub fn surface(service: &Service, options: &Options) -> surface::Surface {
             .output
             .as_ref()
             .map(|id| structure(service, id, package, &models, "properties"));
+        if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream
+            && let Some(output) = &mut entry.output
+        {
+            output.type_name = format!("ResponseStream<{}>", output.type_name);
+            output.style = "flow".into();
+            output.members.clear();
+        }
         let call = crucible_codegen_common::snippet::call(service, op);
         (entry.snippet, entry.paginated_snippet) =
             crate::snippet::snippets(service, options, &out.middleware, &call);

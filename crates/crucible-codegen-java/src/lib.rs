@@ -474,6 +474,11 @@ fn operation_javadoc(
         tags.push(format!(
             "@throws {package}.NetworkError if the transport fails"
         ));
+        if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
+            tags.push(format!(
+                "@throws {package}.StreamProtocolError if the response does not use the Crucible stream profile"
+            ));
+        }
     }
     javadoc_with(
         Some(links),
@@ -581,6 +586,7 @@ pub fn capabilities() -> crucible_ir::Capabilities {
         Feature::ErrorPayload,
         Feature::MediaTypeHeaders,
         Feature::ErrorDocumentation,
+        Feature::ServerStreaming,
         Feature::VersionHeader,
         Feature::UnversionedRequired,
     ])
@@ -1180,35 +1186,48 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         } else {
             &[]
         };
-        let async_note = "Asynchronous form: the future completes exceptionally with the errors of the blocking form.";
+        let streaming = op.response_mode == crucible_ir::ir::ResponseMode::ServerStream;
+        let (output_type, runtime_method, async_note, result_doc, blocking_note) = if streaming {
+            (
+                format!("{package}.ResponseStream<{output}>"),
+                "openStream",
+                "Opens the response asynchronously. Close the returned stream even when it is never consumed.",
+                "the owned response stream",
+                "Opens the response. Read items on demand and close the stream with try-with-resources.",
+            )
+        } else {
+            (
+                output.clone(),
+                "call",
+                "Asynchronous form: the future completes exceptionally with the errors of the blocking form.",
+                "the response",
+                "Blocking form: returns when the response has been decoded.",
+            )
+        };
+        let future_doc = format!("a future of {result_doc}");
         let od = |variant: &str, params: &[(&str, &str)], returns: &str, throws: bool| {
             operation_javadoc(links, op, variant, params, returns, throws)
         };
-        client.push_str(&od(async_note, in_doc, "a future of the response", false));
-        client.push_str(&format!("    public java.util.concurrent.CompletableFuture<{output}> {async_name}({parameter}) {{\n        return runtime.call({}, {argument}, {output}.class);\n    }}\n",literal(op.name())));
-        client.push_str(&od(
-            "Blocking form: returns when the response has been decoded.",
-            in_doc,
-            "the response",
-            true,
-        ));
-        client.push_str(&format!("    public {output} {name}({parameter}) {{\n        return ClientRuntime.await({async_name}({}));\n    }}\n",if input.is_some(){"input"}else{""}));
+        client.push_str(&od(async_note, in_doc, &future_doc, false));
+        client.push_str(&format!("    public java.util.concurrent.CompletableFuture<{output_type}> {async_name}({parameter}) {{\n        return runtime.{runtime_method}({}, {argument}, {output}.class);\n    }}\n",literal(op.name())));
+        client.push_str(&od(blocking_note, in_doc, result_doc, true));
+        client.push_str(&format!("    public {output_type} {name}({parameter}) {{\n        return ClientRuntime.await({async_name}({}));\n    }}\n",if input.is_some(){"input"}else{""}));
         if let Some(input) = &input {
             if op.input.as_ref().is_some_and(|id| matches!(service.shape(id), Some(Shape::Structure(s)) if s.members.iter().all(|m| m.optional_on_client()))) {
-                client.push_str(&od("Calls the operation with an empty request, since every input member is optional.", &[], "the response", true));
-                client.push_str(&format!("    public {output} {name}() {{ return {name}({input}.builder().build()); }}\n"));
-                client.push_str(&od(async_note, &[], "a future of the response", false));
-                client.push_str(&format!("    public java.util.concurrent.CompletableFuture<{output}> {async_name}() {{ return {async_name}({input}.builder().build()); }}\n"));
+                client.push_str(&od("Calls the operation with an empty request, since every input member is optional.", &[], result_doc, true));
+                client.push_str(&format!("    public {output_type} {name}() {{ return {name}({input}.builder().build()); }}\n"));
+                client.push_str(&od(async_note, &[], &future_doc, false));
+                client.push_str(&format!("    public java.util.concurrent.CompletableFuture<{output_type}> {async_name}() {{ return {async_name}({input}.builder().build()); }}\n"));
             }
             client.push_str(&od(
                 "Builds the request with a lambda: {@code client.call(b -> b.member(value))}.",
                 cfg_doc,
-                "the response",
+                result_doc,
                 true,
             ));
-            client.push_str(&format!("    public {output} {name}(java.util.function.Consumer<{input}.Builder> configure) {{\n        var builder = {input}.builder(); configure.accept(builder); return {name}(builder.build());\n    }}\n"));
-            client.push_str(&od(async_note, cfg_doc, "a future of the response", false));
-            client.push_str(&format!("    public java.util.concurrent.CompletableFuture<{output}> {async_name}(java.util.function.Consumer<{input}.Builder> configure) {{\n        var builder = {input}.builder(); configure.accept(builder); return {async_name}(builder.build());\n    }}\n"));
+            client.push_str(&format!("    public {output_type} {name}(java.util.function.Consumer<{input}.Builder> configure) {{\n        var builder = {input}.builder(); configure.accept(builder); return {name}(builder.build());\n    }}\n"));
+            client.push_str(&od(async_note, cfg_doc, &future_doc, false));
+            client.push_str(&format!("    public java.util.concurrent.CompletableFuture<{output_type}> {async_name}(java.util.function.Consumer<{input}.Builder> configure) {{\n        var builder = {input}.builder(); configure.accept(builder); return {async_name}(builder.build());\n    }}\n"));
         }
         if op.paginated.is_some() {
             let pages = "Lazily fetches each page, following the continuation token until the service stops returning one. A page is requested only when the previous one has been consumed.";
@@ -1279,6 +1298,18 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
             include_str!("../runtime/ClientRuntime.java"),
         ),
         ("ClientConfig", include_str!("../runtime/ClientConfig.java")),
+        (
+            "ResponseStream",
+            include_str!("../runtime/ResponseStream.java"),
+        ),
+        (
+            "StreamProtocolError",
+            include_str!("../runtime/StreamProtocolError.java"),
+        ),
+        (
+            "StreamCompression",
+            include_str!("../runtime/StreamCompression.java"),
+        ),
         ("Auth", include_str!("../runtime/Auth.java")),
         ("ModelFormat", include_str!("../runtime/ModelFormat.java")),
         (

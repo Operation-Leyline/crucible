@@ -25,7 +25,8 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(affected_groups(["tools/test-rust-streaming.py"]), {"rust", "consumers"})
 
     def test_stream_profile_only_changes_keep_native_and_existing_wire_gates(self):
-        self.assertEqual(affected_groups(["tests/conformance/response-stream.json"]), MODEL_GROUPS | CONSUMERS | {"csharp", "ruby", "php"})
+        self.assertEqual(affected_groups(["tests/conformance/response-stream.json"]),
+                         MODEL_GROUPS | CONSUMERS | {"csharp", "ruby", "php", "java", "kotlin"})
 
     def test_csharp_stream_sources_select_the_csharp_gate(self):
         # The C# gate (tools/test-csharp.py) runs the installed-package stream consumer.
@@ -48,14 +49,18 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(affected_groups(["tests/consumers/streaming/src/lib.rs"]),
                          {"rust", "typescript", "e2e", "consumers", "python", "go", "csharp"})
 
-    def test_sdk_test_support_keeps_representative_sdks_and_csharp_streams(self):
-        self.assertEqual(affected_groups(["tools/sdk_test_support.py"]), MODEL_GROUPS | {"csharp"})
+    def test_sdk_test_support_keeps_representative_sdks_and_native_streams(self):
+        self.assertEqual(affected_groups(["tools/sdk_test_support.py"]),
+                         MODEL_GROUPS | {"csharp", "java", "kotlin"})
+
+    def test_jvm_streaming_tool_selects_both_consumers(self):
+        self.assertEqual(affected_groups(["tools/jvm_streaming.py"]), {"rust", "java", "kotlin"})
 
     def test_shared_native_stream_fixture_and_model_select_every_native_stream_gate(self):
         fixture = {"rust", "consumers", "python", "go", "csharp"}
         self.assertEqual(affected_groups(["tests/consumers/native-stream-http/src/main.rs"]), fixture)
         self.assertEqual(affected_groups(["tests/consumers/rust-stream-client/model/model.cru"]),
-                         fixture | {"ruby", "php"})
+                         fixture | {"ruby", "php", "java", "kotlin"})
         self.assertEqual(affected_groups(["tools/ruby_php_streaming.py"]), {"rust", "ruby", "php"})
 
     def test_browser_streaming_sources_select_native_browser_and_http_gates(self):

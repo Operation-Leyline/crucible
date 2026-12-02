@@ -1,14 +1,18 @@
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.plugins.expectSuccess
 import io.ktor.client.call.body
 import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpHeaders
 import io.ktor.http.Url
 import io.ktor.http.content.OutgoingContent
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.InternalAPI
 import kotlin.io.encoding.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -18,6 +22,9 @@ import io.ktor.client.network.sockets.SocketTimeoutException
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -54,13 +61,14 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         require(config.maxAttempts >= 1 && config.timeout.isPositive() && config.timeout.isFinite() &&
             config.timeout.inWholeMilliseconds > 0 && !config.baseDelay.isNegative() && !config.maxDelay.isNegative() &&
             config.baseDelay.isFinite() && config.maxDelay.isFinite()) { "Invalid attempts, timeout, or retry delays" }
+        require(config.maxStreamEventBytes >= 256) { "maxStreamEventBytes must be at least 256" }
     }
     override fun close() { if (ownsHttp) http.close() }
     private class Prepared(val operation: JsonObject, val uri: Url, val headers: Map<String, String>, val body: ByteArray?,
         val endpoint: String, val displayPath: String, val sensitiveHeaders: Set<String>, val sensitiveQuery: Set<String>)
-    private class AttemptState { var status: Int? = null; var headers: Map<String, List<String>> = emptyMap(); var bytes: Long? = null }
+    private class AttemptState { var status: Int? = null; var headers: Map<String, List<String>> = emptyMap(); var bytes: Long? = null; var opened = false }
     private class RetryDecision(val reason: String, val delay: Duration, val cost: Int?)
-    private class WireResponse(val status: Int, val headers: Map<String, List<String>>, val body: ByteArray) {
+    private class WireResponse(val status: Int, val headers: Map<String, List<String>>, val body: ByteArray, val discarded: Boolean = false) {
         fun header(name: String): String? = headers[name.lowercase()]?.joinToString(", ")
     }
     private fun operation(name: String): JsonObject = schema.obj("operations").obj(name)
@@ -162,6 +170,36 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         val target = operation(name).text("input")
         return execute(name) { prepare(name, codec.inputValues(target, input)) }
     }
+    @Suppress("UNCHECKED_CAST")
+    suspend fun <T : Any> openStream(name: String, input: Any?): ResponseStream<T> {
+        val caller = currentCoroutineContext()
+        caller.ensureActive()
+        val opened = CompletableDeferred<ResponseStream<T>>()
+        val worker = CoroutineScope(caller).launch {
+            val trace = CallTrace(config.telemetry, clock, service, name)
+            var stream: ResponseStream<Any>? = null
+            var failure: Throwable? = null
+            try {
+                withTimeout(config.timeout) {
+                    val target = operation(name).text("input")
+                    val prepared = prepare(name, codec.inputValues(target, input))
+                    attempts(prepared, trace) {
+                        stream = it
+                        opened.complete(it as ResponseStream<T>)
+                    }
+                }
+            } catch (error: Throwable) {
+                failure = if (stream != null && error is Exception && error !is ServiceError &&
+                    error !is StreamProtocolError && error !is CancellationException) NetworkError(error) else error
+                opened.completeExceptionally(error)
+            } finally {
+                stream?.finish(failure)
+                trace.finished(failure)
+            }
+        }
+        return try { opened.await() }
+        catch (error: CancellationException) { worker.cancel(); throw error }
+    }
     private suspend fun send(prepared: Prepared, timeout: Duration, trace: CallTrace): Any =
         withTimeout(timeout) {
             try { attempts(prepared, trace) }
@@ -171,7 +209,7 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                 throw error
             }
         }
-    private suspend fun attempts(prepared: Prepared, trace: CallTrace): Any {
+    private suspend fun attempts(prepared: Prepared, trace: CallTrace, publish: ((ResponseStream<Any>) -> Unit)? = null): Any {
         val op = prepared.operation
         var lastCost: Int? = null
         for (attempt in 1..config.maxAttempts) {
@@ -186,6 +224,10 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             val authenticated = applyAuth(config, op, request)
             val finalHeaders = request.headers.mapKeys { it.key.lowercase() }.toMutableMap()
             require(!(authenticated || finalHeaders.containsKey("authorization")) || secure(request.uri)) { "Credentials require HTTPS or loopback HTTP" }
+            if (publish != null) {
+                finalHeaders["accept"] = "text/event-stream"
+                finalHeaders["accept-encoding"] = "identity"
+            }
             currentCoroutineContext().ensureActive()
             val query = request.uri.encodedQuery
             val requestBytes = (body ?: if (request.method in setOf("POST", "PUT", "PATCH")) byteArrayOf() else null)?.size?.toLong()
@@ -198,10 +240,33 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             try {
                 try {
                     val bindings = op.obj("response")
-                    response = exchange(request, finalHeaders, body, bindings.array("body").isNotEmpty() || payloadMember(bindings) != null, state)
-                } catch (error: CancellationException) { throw error
+                    val consume: (suspend (HttpResponse, WireResponse, ByteReadChannel) -> Unit)? = publish?.let { publishStream ->
+                        { raw, wire, channel ->
+                            ResponseStream.requireProfile(wire.headers)
+                            val stream = ResponseStream<Any>(ResponseStream.Metadata(wire.status, wire.headers)) {
+                                channel.cancel(null)
+                                raw.coroutineContext.cancel()
+                            }
+                            state.opened = true
+                            retry.afterAttempt(false)
+                            retry.succeeded(lastCost)
+                            trace.attemptFinished(wire.status, null, requestId(wire.headers), null)
+                            publishStream(stream)
+                            stream.consume(channel, config.maxStreamEventBytes, codec::parse,
+                                { requireNotNull(codec.decode(op.text("output"), it)) },
+                                { name, status, fields -> decodeError(op, wire, name, status, fields) })
+                        }
+                    }
+                    response = exchange(request, finalHeaders, body, bindings.array("body").isNotEmpty() || payloadMember(bindings) != null, state, consume)
+                } catch (error: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    throw error
                 } catch (error: IllegalArgumentException) { throw error
-                } catch (error: Exception) { failure = error }
+                } catch (error: Exception) {
+                    if (state.opened || error is StreamProtocolError || publish != null && state.status?.let { it in 200..299 } == true) throw error
+                    failure = error
+                }
+                if (state.opened) return Unit
                 val wire = response
                 if (wire != null) {
                     if (wire.status in 200..299) {
@@ -215,8 +280,10 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                 }
             } catch (error: Throwable) {
                 // An attempt ended by an error that is never retried still measured any response it received.
-                if (state.status != null) retry.afterAttempt(false)
-                trace.attemptFinished(state.status, error, requestId(state.headers), state.bytes)
+                if (!state.opened) {
+                    if (state.status != null) retry.afterAttempt(false)
+                    trace.attemptFinished(state.status, error, requestId(state.headers), state.bytes)
+                }
                 throw error
             }
             val error = failure!!
@@ -229,9 +296,12 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         }
         error("unreachable")
     }
-    private suspend fun exchange(request: Request, headers: Map<String, String>, bytes: ByteArray?, hasBody: Boolean, state: AttemptState): WireResponse =
+    @OptIn(InternalAPI::class)
+    private suspend fun exchange(request: Request, headers: Map<String, String>, bytes: ByteArray?, hasBody: Boolean,
+        state: AttemptState, stream: (suspend (HttpResponse, WireResponse, ByteReadChannel) -> Unit)?): WireResponse =
         http.prepareRequest(request.uri) {
             method = HttpMethod.parse(request.method)
+            if (stream != null) expectSuccess = false
             // Ktor's engine header merge compares these names case-sensitively;
             // lowercase names would be emitted again as content headers.
             headers.forEach { (name, value) -> this.headers.append(when (name) {
@@ -247,6 +317,27 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         }.execute { response ->
             val responseHeaders=response.headers.entries().associate {it.key.lowercase() to it.value.toList()}
             state.status=response.status.value; state.headers=responseHeaders
+            if (stream != null) {
+                // A caller-installed content decoder must not expand the body before we impose limits.
+                val channel = response.rawContent
+                if (response.status.value in 200..299) {
+                    val wire = WireResponse(response.status.value, responseHeaders, byteArrayOf())
+                    try { stream(response, wire, channel) }
+                    finally {
+                        channel.cancel(null)
+                        response.coroutineContext.cancel()
+                    }
+                    return@execute wire
+                }
+                val body = try { ResponseStream.openingBody(channel, responseHeaders, config.maxStreamEventBytes) }
+                    finally {
+                        channel.cancel(null)
+                        response.coroutineContext.cancel()
+                    }
+                currentCoroutineContext().ensureActive()
+                state.bytes = body?.size?.toLong()
+                return@execute WireResponse(response.status.value, responseHeaders, body ?: byteArrayOf(), body == null)
+            }
             val body = if (response.status.value in 200..299 && !hasBody) {
                 response.bodyAsChannel().cancel(null)
                 // CIO can discard a cancelled channel while retaining the response job until EOF.
@@ -276,12 +367,13 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             }
         }
     }
-    private fun decodeError(op: JsonObject, response: WireResponse): ServiceError {
+    private fun decodeError(op: JsonObject, response: WireResponse, lateName: String? = null,
+        status: Int = response.status, lateFields: JsonObject? = null): ServiceError {
         // BEGIN ERROR DOCUMENTATION
         val documentationBodyAbsent = response.body.all { it == 0x20.toByte() || it == 0x09.toByte() || it == 0x0d.toByte() || it == 0x0a.toByte() }
         var documentationBodyValid = documentationBodyAbsent
         // END ERROR DOCUMENTATION
-        val body = try {
+        val body = lateFields?.toMutableMap() ?: try {
             val parsed = codec.parse(response.body.decodeToString()) as? JsonObject
             // BEGIN ERROR DOCUMENTATION
             documentationBodyValid = documentationBodyAbsent || parsed != null
@@ -291,21 +383,21 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
         fun text(name: String): String? = (body[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
         var bodyRequestId: String? = null
         var bodyMessage: String? = null
-        var name = response.header("x-crucible-error") ?: text("__type")
+        var name = lateName ?: response.header("x-crucible-error") ?: text("__type")
         val declared = op.array("errors").map { it.jsonPrimitive.content }
         val target = if (name != null) declared.firstOrNull { (codec.shape(it).obj("error").text("wireCode") ?: codec.shape(it).text("name")) == name } else
-            declared.filter { codec.shape(it).obj("error").text("status")?.toInt() == response.status }.singleOrNull()
+            declared.filter { codec.shape(it).obj("error").text("status")?.toInt() == status }.singleOrNull()
         if (name == null && target != null) name = codec.shape(target).text("name")
         val metadata = target?.let { codec.shape(it).obj("error") }
         // BEGIN ERROR DOCUMENTATION
         val documentation = metadata?.get("documentation") as? JsonObject
         var documentationUrl = documentation?.text("url")
         // END ERROR DOCUMENTATION
-        val error = if (target == null) ServiceException() else try {
+        val error = if (target == null || response.discarded) ServiceException() else try {
             // BEGIN ERROR DOCUMENTATION
-            if (payloadMember(metadata!!) == null && !documentationBodyValid) error("modeled error body requires object")
+            if (lateFields == null && payloadMember(metadata!!) == null && !documentationBodyValid) error("modeled error body requires object")
             // END ERROR DOCUMENTATION
-            payloadMember(metadata!!)?.let {
+            if (lateFields == null) payloadMember(metadata!!)?.let {
                 // BEGIN ERROR DOCUMENTATION
                 if (metadata.text("payloadKind") != "document" || !documentationBodyAbsent) {
                 // END ERROR DOCUMENTATION
@@ -314,9 +406,11 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
                 }
                 // END ERROR DOCUMENTATION
             }
-            bodyRequestId = text("requestId")
-            bodyMessage = text("message")
-            applyHeaders(target, body, metadata!!, response)
+            if (lateFields == null) {
+                bodyRequestId = text("requestId")
+                bodyMessage = text("message")
+                applyHeaders(target, body, metadata!!, response)
+            }
             val decoded = codec.decode(target, JsonObject(body)) as ServiceError
             // BEGIN ERROR DOCUMENTATION
             val member = documentation?.text("reasonMember")
@@ -328,8 +422,11 @@ internal class ClientRuntime(input: ClientConfig, endpoint: String,
             }
             // END ERROR DOCUMENTATION
             decoded
-        } catch (_: Exception) { ServiceException() }
-        error.initialize(name ?: "UnknownError", text("message") ?: bodyMessage ?: "HTTP ${response.status}", response.status,
+        } catch (_: Exception) {
+            if (lateFields != null) throw StreamProtocolError("invalid modeled terminal error")
+            ServiceException()
+        }
+        error.initialize(name ?: "UnknownError", text("message") ?: bodyMessage ?: "HTTP $status", status,
             response.header("x-request-id") ?: text("requestId") ?: bodyRequestId, response.headers, metadata?.flag("retryable") == true, metadata?.flag("throttling") == true)
         // BEGIN ERROR DOCUMENTATION
         error.initializeDocumentation(documentationUrl)

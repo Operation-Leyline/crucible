@@ -1,0 +1,202 @@
+"""Qualify installed Java and Kotlin SDKs over the shared response-stream profile."""
+from collections import Counter
+from contextlib import contextmanager
+import gzip
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import threading
+import xml.etree.ElementTree as ET
+import zlib
+
+from sdk_test_support import ROOT, run
+
+VECTORS = ROOT / "tests/conformance/response-stream.json"
+MEDIA = "text/event-stream; charset=utf-8; crucible-stream=1"
+ITEM = b'data: {"ready":"first"}\n\n'
+COMPLETE = b"event: crucible.complete\ndata: {}\n\n"
+OPEN_ERROR = b'{"__type":"ValidationError","message":"opening","reason":"broken"}'
+LATE = b'event: crucible.error\ndata: {"type":"HeaderFailure","status":409,"error":{"message":"late","reason":"broken"}}\n\n'
+
+
+@contextmanager
+def fixture():
+    vectors = {case["name"]: case for case in json.loads(VECTORS.read_text())["cases"]}
+    observed = Counter()
+    held = {"early-close", "blocked-close", "deadline", "opening-cancel"}
+    released = {name: threading.Event() for name in held}
+    failures = []
+    gzip_body = gzip.compress(OPEN_ERROR)
+    compressed = {
+        "gzip": (gzip_body, "GZip"),
+        "gzip-concat": (gzip.compress(OPEN_ERROR[:30]) + gzip.compress(OPEN_ERROR[30:]) + b"\x00\x00", "gzip"),
+        "gzip-expanded-limit": (gzip.compress(OPEN_ERROR.ljust(257)), "gzip"),
+        "gzip-wire-limit": (gzip_body.ljust(257, b"\x00"), "gzip"),
+        "gzip-truncated": (gzip_body[:-1], "gzip"),
+        "gzip-truncated-member": (gzip_body + b"\x1f\x8b", "gzip"),
+        "gzip-corrupt": (gzip_body[:-8] + bytes([gzip_body[-8] ^ 1]) + gzip_body[-7:], "gzip"),
+        "gzip-stored": (gzip.compress(OPEN_ERROR, compresslevel=0), "gzip"),
+        "gzip-dynamic": (gzip.compress(OPEN_ERROR[:-1] + b',"extra":"' + b'different repeated words ' * 100 + b'"}'), "gzip"),
+        "deflate": (zlib.compress(OPEN_ERROR), "deflate"),
+    }
+    extras = {
+        "multi", "late", "bad-profile", "opening", "opening-unknown",
+        "retry-opening", "duplicate-key", "depth",
+    } | set(compressed) | held
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):
+            self.serve_stream()
+
+        def do_GET(self):
+            self.serve_stream()
+
+        def log_message(self, *_args):
+            pass
+
+        def serve_stream(self):
+            case = self.headers.get("x-case")
+            try:
+                assert case in vectors or case in extras, case
+                observed[case] += 1
+                assert self.path == "/events", self.path
+                assert self.headers.get("Authorization") == "Bearer token"
+                assert self.headers.get("Accept") == "text/event-stream"
+                assert self.headers.get("Accept-Encoding") == "identity"
+                if case == "multi":
+                    assert self.command == "POST"
+                    assert json.loads(self.rfile.read(int(self.headers["Content-Length"]))) == {"topic": "consumer"}
+                else:
+                    assert self.command == "GET"
+                if case in released:
+                    self.hold(case)
+                elif case in vectors:
+                    vector = vectors[case]
+                    body = bytes.fromhex(vector["hex"]) if "hex" in vector else vector["wire"].encode()
+                    self.reply(200, body, MEDIA)
+                elif case in compressed:
+                    body, encoding = compressed[case]
+                    self.reply(503, body, "application/json", identity="WorkFailed", encoding=encoding)
+                elif case in {"opening", "opening-unknown"}:
+                    identity = "WorkFailed" if case == "opening" else "FutureError"
+                    self.reply(503, OPEN_ERROR, "application/json", identity=identity)
+                elif case == "bad-profile":
+                    self.reply(200, COMPLETE, "text/event-stream; crucible-stream=2")
+                elif case == "duplicate-key":
+                    self.reply(200, b'data: {"future":{"name":1,"na\\u006de":2}}\n\n' + COMPLETE, MEDIA)
+                elif case == "depth":
+                    self.reply(200, b'data: {"future":' + b"[" * 300 + b"0" + b"]" * 300 + b"}\n\n" + COMPLETE, MEDIA)
+                elif case == "retry-opening":
+                    if observed[case] == 1:
+                        self.reply(503, OPEN_ERROR, "application/json", identity="WorkFailed")
+                    else:
+                        self.reply(200, ITEM + COMPLETE, MEDIA)
+                elif case == "late":
+                    self.reply(200, ITEM + LATE, MEDIA)
+                elif case == "multi":
+                    self.reply(200, ITEM + b'data: {"ready":"second"}\n\n' + COMPLETE, MEDIA)
+            except Exception as error:
+                failures.append(error)
+                self.close_connection = True
+
+        def reply(self, status, body, content_type, *, identity=None, encoding=None):
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Request-Id", "fixture")
+            self.send_header("X-Reason", "header-spoof")
+            if identity:
+                self.send_header("X-Crucible-Error", identity)
+            if encoding:
+                self.send_header("Content-Encoding", encoding)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+            self.close_connection = True
+
+        def hold(self, case):
+            if case != "opening-cancel":
+                self.send_response(200)
+                self.send_header("Content-Type", MEDIA)
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                if case != "early-close":
+                    # CR dispatches immediately without waiting for a possible LF.
+                    frame = ITEM.replace(b"\n", b"\r")
+                    self.wfile.write(f"{len(frame):x}\r\n".encode() + frame + b"\r\n")
+                    self.wfile.flush()
+            try:
+                self.connection.settimeout(8)
+                assert self.connection.recv(1) == b"", case
+            except ConnectionResetError:
+                pass
+            except socket.timeout as error:
+                raise AssertionError(f"{case} left its socket open") from error
+            released[case].set()
+            self.close_connection = True
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+        assert all(event.wait(9) for event in released.values()), released
+        assert not failures, failures
+        expected = Counter(set(vectors) | extras)
+        expected["retry-opening"] = 2
+        assert observed == expected, observed
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def qualify_streaming(language, output):
+    package = output / "stream-sdk"
+    artifact = f"streams-{language}"
+    version = "0.0.0-test"
+    model = ROOT / "tests/consumers/rust-stream-client/model"
+    run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", language,
+        str(model), "--out", str(package), "--group-id", "example", "--artifact-id", artifact,
+        "--package-name", "example.streams", "--package-version", version)
+    maven = os.environ.get("MAVEN", "mvn")
+    repo = "-Dmaven.repo.local=" + str(ROOT / "target/maven-repo")
+    run(maven, "-q", repo, "install", "dependency:copy-dependencies", cwd=package)
+    jar = next((package / "target").glob(f"{artifact}-{version}.jar"))
+    classpath = os.pathsep.join([str(jar), str(package / "target/dependency/*")])
+    test = ROOT / f"crates/crucible-codegen-{language}/tests"
+    # Compile a consumer outside the SDK source tree, against its packaged artifact.
+    consumer = output / "stream-consumer"
+    consumer.mkdir()
+    if language == "java":
+        run("javac", "--release", "17", "-Xlint:all", "-Werror", "-d", str(consumer), "-cp", classpath,
+            str(test / "StreamingTest.java"))
+        classpath = os.pathsep.join([str(consumer), classpath])
+        main = "qualification.StreamingTest"
+    else:
+        source = consumer / "src/main/kotlin"
+        source.mkdir(parents=True)
+        shutil.copyfile(test / "StreamingTest.kt", source / "StreamingTest.kt")
+        ns = "{http://maven.apache.org/POM/4.0.0}"
+        ET.register_namespace("", ns[1:-1])
+        pom = ET.parse(package / "pom.xml")
+        project = pom.getroot()
+        project.find(ns + "artifactId").text = "kotlin-stream-consumer"
+        project.find(".//" + ns + "sourceDirectory").text = "src/main/kotlin"
+        dependencies = project.find(ns + "dependencies")
+        for entry in list(dependencies):
+            dependencies.remove(entry)
+        dependency = ET.SubElement(dependencies, ns + "dependency")
+        for key, value in [("groupId", "example"), ("artifactId", artifact), ("version", version)]:
+            ET.SubElement(dependency, ns + key).text = value
+        pom.write(consumer / "pom.xml", encoding="utf-8", xml_declaration=True)
+        run(maven, "-q", repo, "package", cwd=consumer)
+        classpath = os.pathsep.join([str(consumer / "target/classes"), classpath])
+        main = "qualification.StreamingTestKt"
+    with fixture() as endpoint:
+        run("java", "-cp", classpath, main, endpoint, str(VECTORS), cwd=consumer)
