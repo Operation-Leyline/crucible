@@ -35,16 +35,16 @@ static void clearable_cases() {
         if (state == "null") input.clear_description();
         else if (state == "value") input.description = Field<std::string>{"set"};
         else check(state == "absent", "Unknown clearable state");
-        client.update_clearable(input);
+        (void)client.update_clearable(input);
         expected.emplace_back(expect.at("json").string());
     }
     UpdateClearablePayloadInput payload{};
-    client.update_clearable_payload(payload);
+    (void)client.update_clearable_payload(payload);
     payload.clear_value();
-    client.update_clearable_payload(payload);
+    (void)client.update_clearable_payload(payload);
     payload.value = Field<ClearablePayload>{ClearablePayload{"set"}};
-    client.update_clearable_payload(payload);
-    client.update_optional_payload(UpdateOptionalPayloadInput{Field<ClearablePayload>::null()});
+    (void)client.update_clearable_payload(payload);
+    (void)client.update_optional_payload(UpdateOptionalPayloadInput{Field<ClearablePayload>::null()});
     expected.insert(expected.end(), {std::nullopt, "null", R"({"marker":"set"})", std::nullopt});
     check(fake->requests.size() == expected.size(), "Clearable request count");
     for (std::size_t i = 0; i < expected.size(); ++i)

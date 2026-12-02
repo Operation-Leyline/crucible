@@ -1,9 +1,9 @@
-#![cfg(feature = "all-clients")]
-
+#[cfg(feature = "all-clients")]
 #[path = "common/clients.rs"]
 mod clients;
 mod common;
 
+#[cfg(feature = "all-clients")]
 #[test]
 fn native_generators_expose_clearing_only_on_clearable_members() {
     let service = common::load("clearable");
@@ -30,6 +30,7 @@ fn native_generators_expose_clearing_only_on_clearable_members() {
     }
 }
 
+#[cfg(feature = "all-clients")]
 #[test]
 fn clear_methods_keep_existing_model_member_names() {
     let service = common::load_with("clearable", |package| {
