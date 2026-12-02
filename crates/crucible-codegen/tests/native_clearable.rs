@@ -150,4 +150,10 @@ fn bundled_schema_marks_only_clearable_json_payloads() {
     for operation in ["SetStructure", "SetUnion"] {
         assert_eq!(operations[operation]["request"]["clearablePayload"], true);
     }
+
+    let service = common::load("clearable");
+    let schema = crucible_codegen_common::schema(&service, str::to_owned);
+    let request = &schema["operations"]["Update"]["request"];
+    assert_eq!(request["body"], serde_json::json!(["description", "other"]));
+    assert!(request.get("clearablePayload").is_none());
 }
