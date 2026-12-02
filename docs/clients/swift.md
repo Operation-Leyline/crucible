@@ -198,6 +198,8 @@ read. Modeled errors can arrive while opening or during iteration. Invalid
 framing, invalid item data, and EOF without a terminal produce
 `StreamProtocolError`. Set `maxStreamEventBytes` to limit each SSE frame
 and opening error body. The default is 1 MiB and the minimum is 256 bytes.
+URLSession decompresses gzip and deflate before the SDK checks the decoded
+size. Compression integrity checks follow the platform's URLSession behavior.
 Eligible failures can retry during opening. Reading a successful response
 never replays the operation. Streaming calls use `URLSessionTransport`.
 

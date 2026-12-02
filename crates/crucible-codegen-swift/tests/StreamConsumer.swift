@@ -45,7 +45,8 @@ struct Vectors: Decodable {
                     return request
                 }], maxStreamEventBytes: limit))
             defer { sdk.close() }
-            try await body(sdk)
+            do { try await body(sdk) }
+            catch { throw CheckFailed("\(scenario): \(error)") }
         }
         for vector in vectors.cases {
             try await test(vector.name, limit: vector.limit ?? 256) { sdk in
@@ -94,13 +95,31 @@ struct Vectors: Decodable {
                     "typed terminal error")
             }
         }
-        for scenario in ["unsupported-profile", "large-frame", "large-error", "corrupt-gzip", "malformed-late", "body-io"] {
+        for scenario in ["unsupported-profile", "large-frame", "large-error", "malformed-late", "body-io"] {
             try await test(scenario) { sdk in
                 try await fails(StreamProtocolError.self, {
                     for try await _ in try await sdk.watch() {}
                 }) { error in
                     if scenario == "body-io" { try check(error.underlying != nil, scenario) }
                 }
+            }
+        }
+        try await test("corrupt-gzip") { sdk in
+            do {
+                let response = try await sdk.watch()
+                response.cancel()
+                throw CheckFailed("A corrupt opening error was accepted as a success")
+            } catch is StreamProtocolError {
+                // Foundation reported a content decoding error.
+            } catch let error as ValidationError {
+                // Darwin URLSession can expose the decoded body without
+                // reporting a corrupt gzip footer.
+                #if os(Linux)
+                throw error
+                #else
+                try check(error.metadata.name == "ValidationError" && error.metadata.status == 400,
+                    "The opening error kept its HTTP identity")
+                #endif
             }
         }
         for scenario in ["retry", "opening-io", "trailing-profile"] {
