@@ -72,24 +72,20 @@ def permissions(output):
 
 def check_snippets(output, weather_feed):
     """The crucible.sdks/1 snippets (docs/docs.md, "Snippets") build against the
-    packages they call: weather packed in `weather_feed`, and samples, generated
-    with the options it is described with. Each snippet is a console project's
-    top-level statements, as a caller pastes it, so each has its own project;
-    one solution builds them all. Warnings stay warnings: a snippet calling a
-    deprecated operation is still the call a caller makes."""
-    samples = output / "samples"
-    generate(ROOT / "tests/models/samples", samples, "Example.Samples", "Example.Samples")
-    samples_feed = output / "samples-feed"
-    run("dotnet", "pack", "--nologo", "-v", "quiet", "-warnaserror", "-o", str(samples_feed), cwd=samples)
+    independent SDK packages. Each snippet has a console project of its own.
+    Warnings stay warnings so examples can still call deprecated operations."""
+    extras = (("samples", "Example.Samples"), ("clearable-snippets", "Example.Clearable"))
+    snippets_feed = output / "snippets-feed"
+    for model, namespace in extras:
+        package = output / model
+        generate(ROOT / "tests/models" / model, package, namespace, namespace)
+        run("dotnet", "pack", "--nologo", "-v", "quiet", "-warnaserror", "-o", str(snippets_feed), cwd=package)
     root = output / "snippets"
     root.mkdir()
     projects = []
-    for model, namespace, table in (
-        ("weather", "Example.Weather",
-         '[sdk.csharp]\nout = "generated/csharp"\nnamespace = "Example.Weather"\npackage_id = "Example.Weather"\n'),
-        ("samples", "Example.Samples",
-         '[sdk.csharp]\nout = "generated/csharp"\nnamespace = "Example.Samples"\npackage_id = "Example.Samples"\n'),
-    ):
+    for model, namespace in (("weather", "Example.Weather"), *extras):
+        table = (f'[sdk.csharp]\nout = "generated/csharp"\nnamespace = "{namespace}"\n'
+                 f'package_id = "{namespace}"\n')
         for _, operation, variant, text in snippets(describe_sdk(table, ROOT / "tests/models" / model)):
             project = root / model / f"{operation}{'Pages' if variant == 'pages' else ''}"
             project.mkdir(parents=True)
@@ -105,7 +101,7 @@ def check_snippets(output, weather_feed):
     run("dotnet", "new", "sln", "--name", "Snippets", cwd=root)
     solution = next(root.glob("Snippets.sln*"))
     run("dotnet", "sln", str(solution), "add", *projects, cwd=root)
-    run("dotnet", "restore", str(solution), "--source", str(weather_feed), "--source", str(samples_feed),
+    run("dotnet", "restore", str(solution), "--source", str(weather_feed), "--source", str(snippets_feed),
         "--packages", str(output / "snippets-installed"), cwd=root)
     run("dotnet", "build", str(solution), "--no-restore", "--nologo", "-v", "quiet", cwd=root)
 

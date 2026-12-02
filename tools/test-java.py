@@ -131,21 +131,24 @@ def qualify(output):
 
 def check_snippets(output, weather_classpath):
     """The crucible.sdks/1 snippets (docs/docs.md, "Snippets") compile against
-    the packages they call: weather's jar above, and samples generated with
-    the options it is described with. Each snippet is its own class."""
-    samples = output / "samples"
-    run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "java",
-        "tests/models/samples", "--out", str(samples),
-        "--group-id", "example", "--artifact-id", "samples", "--package-name", "example.samples")
-    run(MAVEN, "-q", "-Dmaven.repo.local=" + str(ROOT / "target/maven-repo"),
-        "package", "dependency:copy-dependencies", cwd=samples)
-    samples_classpath = os.pathsep.join([str(samples / "target/classes"), str(samples / "target/dependency/*")])
-    for model, table, classpath in (
+    independent SDK packages. Each snippet is its own class."""
+    cases = [
         ("weather", '[sdk.java]\nout = "generated/java"\npackage = "example.weather"\ngroup_id = "example"\n'
          'artifact_id = "weather-client"\nendpoint = "https://weather.example"\n', weather_classpath),
-        ("samples", '[sdk.java]\nout = "generated/java"\npackage = "example.samples"\ngroup_id = "example"\n'
-         'artifact_id = "samples"\n', samples_classpath),
-    ):
+    ]
+    for model, artifact in (("samples", "samples"), ("clearable-snippets", "clearable")):
+        package = output / model
+        run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "java",
+            f"tests/models/{model}", "--out", str(package),
+            "--group-id", "example", "--artifact-id", artifact, "--package-name", f"example.{artifact}")
+        run(MAVEN, "-q", "-Dmaven.repo.local=" + str(ROOT / "target/maven-repo"),
+            "package", "dependency:copy-dependencies", cwd=package)
+        jar = next((package / "target").glob(f"{artifact}-*.jar"))
+        classpath = os.pathsep.join([str(jar), str(package / "target/dependency/*")])
+        table = (f'[sdk.java]\nout = "generated/java"\npackage = "example.{artifact}"\n'
+                 f'group_id = "example"\nartifact_id = "{artifact}"\n')
+        cases.append((model, table, classpath))
+    for model, table, classpath in cases:
         directory = output / "snippets" / model
         directory.mkdir(parents=True)
         files = []

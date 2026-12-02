@@ -135,6 +135,8 @@ claim the same property name.
 If an optional input member is marked `clearable`, call `input.ClearDescription()`
 to send JSON null for `description`. A fresh input omits the property, and
 `input.Description = "New description"` sends a replacement value.
+If the method name is already in use, the generator adds the first available
+numeric suffix starting at `2`, for example `ClearDescription2()`.
 
 Optional members expose ordinary nullable properties: assign `input.Name = "London"`
 and read `output.Caption` directly. A property left untouched is absent; assigning

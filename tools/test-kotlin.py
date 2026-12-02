@@ -190,26 +190,28 @@ public final class JavaEnumConsumer {
 
 def check_snippets(output, package, model_path):
     """The crucible.sdks/1 snippets (docs/docs.md, "Snippets") compile against
-    the packages they call: weather as installed above (from `model_path`), and
-    samples, generated and installed with the options it is described with.
-    Every snippet declares `main`, so each is compiled in a package of its own,
-    which a pasted snippet does not need."""
-    samples = output / "samples"
-    run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "kotlin",
-        "tests/models/samples", "--out", str(samples), "--group-id", "example",
-        "--artifact-id", "samples-kotlin", "--package-name", "example.samples",
-        "--package-version", "0.0.0-test")
-    run(MAVEN, "-q", REPO, "install", cwd=samples)
-    project = output / "snippets"
-    count = 0
-    for model, path, table in (
+    independent SDK packages. Each snippet declares `main` in its own package."""
+    cases = [
         ("weather", model_path,
          '[sdk.kotlin]\nout = "generated/kotlin"\npackage = "example.weather"\ngroup_id = "example"\n'
          'artifact_id = "weather-kotlin"\n'),
-        ("samples", ROOT / "tests/models/samples",
-         '[sdk.kotlin]\nout = "generated/kotlin"\npackage = "example.samples"\ngroup_id = "example"\n'
-         'artifact_id = "samples-kotlin"\n'),
-    ):
+    ]
+    artifacts = ["weather-kotlin"]
+    for model, name in (("samples", "samples"), ("clearable-snippets", "clearable")):
+        output_sdk = output / model
+        path = ROOT / "tests/models" / model
+        artifact = name + "-kotlin"
+        run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "kotlin",
+            str(path), "--out", str(output_sdk), "--group-id", "example",
+            "--artifact-id", artifact, "--package-name", f"example.{name}", "--package-version", "0.0.0-test")
+        run(MAVEN, "-q", REPO, "install", cwd=output_sdk)
+        table = (f'[sdk.kotlin]\nout = "generated/kotlin"\npackage = "example.{name}"\n'
+                 f'group_id = "example"\nartifact_id = "{artifact}"\n')
+        cases.append((name, path, table))
+        artifacts.append(artifact)
+    project = output / "snippets"
+    count = 0
+    for model, path, table in cases:
         for _, operation, variant, text in snippets(describe_sdk(table, path)):
             name = f"{operation}{'Pages' if variant == 'pages' else ''}".lower()
             source = project / "src/main/kotlin/snippets" / model / f"{name}.kt"
@@ -225,7 +227,7 @@ def check_snippets(output, package, model_path):
     configuration.find(ns + "jvmTarget").text = "17"
     configuration.find(ns + "args").remove(configuration.find(ns + "args").find(ns + "arg"))
     pom.getroot().find(ns + "build").find(ns + "sourceDirectory").text = "src/main/kotlin"
-    for artifact in ("weather-kotlin", "samples-kotlin"):
+    for artifact in artifacts:
         dependency = ET.SubElement(pom.getroot().find(ns + "dependencies"), ns + "dependency")
         for name, value in [("groupId", "example"), ("artifactId", artifact), ("version", "0.0.0-test")]:
             ET.SubElement(dependency, ns + name).text = value

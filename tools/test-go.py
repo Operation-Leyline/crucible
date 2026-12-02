@@ -195,19 +195,19 @@ func main() {
 
 def check_snippets(output):
     """The crucible.sdks/1 snippets (docs/docs.md, "Snippets") compile against
-    the modules they call: weather as `sdk` above is generated, and samples
-    with the same options, each `package main` in its own directory."""
-    samples = output / "samples"
-    run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "go",
-        "tests/models/samples", "--out", str(samples),
-        "--module-path", "example.com/samples", "--package-name", "samples")
+    independent SDK modules, each `package main` in its own directory."""
+    for model, package in (("samples", "samples"), ("clearable-snippets", "clearable")):
+        run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "go",
+            f"tests/models/{model}", "--out", str(output / model),
+            "--module-path", f"example.com/{package}", "--package-name", package)
     consumer = output / "snippets"
     consumer.mkdir()
     (consumer / "go.mod").write_text(
         "module example.com/snippets\n\ngo 1.24.0\n"
-        "require (\n\texample.com/weather v0.0.0\n\texample.com/samples v0.0.0\n)\n"
+        "require (\n\texample.com/weather v0.0.0\n\texample.com/samples v0.0.0\n\texample.com/clearable v0.0.0\n)\n"
         "replace example.com/weather => ../sdk\n"
-        "replace example.com/samples => ../samples\n", encoding="utf-8")
+        "replace example.com/samples => ../samples\n"
+        "replace example.com/clearable => ../clearable-snippets\n", encoding="utf-8")
     count = 0
     for model, table in (
         (ROOT / "tests/models/weather",
@@ -215,6 +215,8 @@ def check_snippets(output):
          'endpoint = "https://weather.example"\n'),
         (ROOT / "tests/models/samples",
          '[sdk.go]\nout = "generated/go"\npackage = "samples"\nmodule_path = "example.com/samples"\n'),
+        (ROOT / "tests/models/clearable-snippets",
+         '[sdk.go]\nout = "generated/go"\npackage = "clearable"\nmodule_path = "example.com/clearable"\n'),
     ):
         for _, operation, variant, text in snippets(describe_sdk(table, model)):
             directory = consumer / model.name / f"{operation}-{variant}".lower()

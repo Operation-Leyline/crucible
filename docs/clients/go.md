@@ -86,6 +86,8 @@ values directly. Setters do not change the modeled defaults or validation.
 If an optional input member is marked `clearable`, call `input.ClearDescription()`
 to send JSON null for `description`. A fresh input omits the member, and
 `input.SetDescription("New description")` sends a replacement value.
+If the method name is already in use, the generator adds the first available
+numeric suffix starting at `2`, for example `ClearDescription2()`.
 
 Optional fields use `Optional[T]`: its zero value omits a member, `Some(value)`
 sends a value, and `Null[T]()` sends JSON null. This also applies to client
