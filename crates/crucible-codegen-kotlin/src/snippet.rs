@@ -530,7 +530,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         .iter()
         .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
     {
-        guide.errors.push_str(" Server streams open a single-consumer `ResponseStream<T>` on successful headers. Collect `items` within `use` to release even an unconsumed stream. Coroutine cancellation and `ClientConfig.timeout` cover opening and body consumption. `maxStreamEventBytes` bounds frames and opening errors. Modeled terminal failures keep their generated types. Invalid framing or unexpected EOF throws `StreamProtocolError`.");
+        guide.retries.push_str(" Server streams can retry until successful headers open a single-consumer `ResponseStream<T>`. Collect `items` within `use` to release even an unconsumed stream. Coroutine cancellation and `ClientConfig.timeout` cover opening and body consumption. `maxStreamEventBytes` bounds frames and opening errors. Modeled terminal failures keep their generated types. Invalid framing or unexpected EOF throws `StreamProtocolError`.");
     }
     guide.add_client_guide("kotlin");
     guide

@@ -20,7 +20,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 public final class StreamingTest {
   private static final HttpClient HTTP = HttpClient.newHttpClient();
@@ -115,7 +118,18 @@ public final class StreamingTest {
     expect(CancellationException.class, early::hasNext);
     var blocked = client(endpoint, "blocked-close").watch();
     check(blocked.next().ready().equals("first"), "item arrives before the connection closes");
-    var reader = CompletableFuture.runAsync(() -> expect(CancellationException.class, blocked::hasNext));
+    var reading = new CountDownLatch(1);
+    var reader = CompletableFuture.runAsync(() -> {
+      reading.countDown();
+      expect(CancellationException.class, blocked::hasNext);
+    });
+    check(reading.await(3, TimeUnit.SECONDS), "reader started");
+    try {
+      reader.get(100, TimeUnit.MILLISECONDS);
+      throw new AssertionError("read did not wait for the response");
+    } catch (TimeoutException expected) {
+      // The next read is waiting for the still-open response.
+    }
     blocked.close();
     reader.get(3, TimeUnit.SECONDS);
     try (var stream = client(endpoint, "deadline", 1024 * 1024, Duration.ofSeconds(1)).watch()) {
@@ -126,6 +140,27 @@ public final class StreamingTest {
     var opening = client(endpoint, "opening-cancel").watchAsync();
     Thread.sleep(200);
     check(opening.cancel(true), "opening cancels");
+
+    var credentials = new CountDownLatch(1);
+    var config = new ClientConfig();
+    config.endpoint = endpoint;
+    config.httpClient = HTTP;
+    config.timeout = Duration.ofMillis(250);
+    config.token = () -> {
+      try { credentials.await(); }
+      catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+      return "token";
+    };
+    var beforeSend = new StreamsClient(config).watchAsync();
+    try {
+      beforeSend.get(3, TimeUnit.SECONDS);
+      throw new AssertionError("deadline during credentials should fail the open");
+    } catch (ExecutionException error) {
+      check(error.getCause() instanceof NetworkError network && network.getCause() instanceof HttpTimeoutException,
+          "deadline before headers uses the same network timeout as iteration");
+    } finally {
+      credentials.countDown();
+    }
     System.out.println("Java response streaming qualification passed");
   }
 }

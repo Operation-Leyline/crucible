@@ -631,7 +631,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         .iter()
         .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
     {
-        guide.errors.push_str(" Server streams open a single-consumer `ResponseStream<T>` on successful headers. Use try-with-resources and read with `hasNext()` and `next()`. Close unused streams too. `ClientConfig.timeout` covers opening and body consumption. `maxStreamEventBytes` bounds frames and opening errors. Modeled terminal failures keep their generated types. Invalid framing or unexpected EOF throws `StreamProtocolError`.");
+        guide.retries.push_str(" Server streams can retry until successful headers open a single-consumer `ResponseStream<T>`. Use try-with-resources and read with `hasNext()` and `next()`. Close unused streams too. `ClientConfig.timeout` covers opening and body consumption. `maxStreamEventBytes` bounds frames and opening errors. Modeled terminal failures keep their generated types. Invalid framing or unexpected EOF throws `StreamProtocolError`.");
     }
     guide.add_client_guide("java");
     guide

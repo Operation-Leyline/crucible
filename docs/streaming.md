@@ -479,7 +479,7 @@ clients cancel promptly.
 ## Current support
 
 Rust servers, Rust clients, TypeScript web/Node clients, Python sync/async clients,
-and Go, C#, Ruby, and PHP clients implement profile 1. Other clients diagnose `server-streaming`
+and Go, C#, Ruby, PHP, Java, and Kotlin clients implement profile 1. Other clients diagnose `server-streaming`
 instead of emitting a unary API. OpenAPI includes
 SSE and `x-crucible-stream` item and control metadata. Static API references
 and the local Explorer support profile 1. MCP and direct invocation still
@@ -503,6 +503,11 @@ without error documentation and runs the same native TCP and Rust HTTP checks
 from independent .NET 8 consumers, then compiles the generated README snippets
 against the installed packages. `python tools/test-csharp.py` runs it as part of
 the normal C# gate.
+
+`python tools/test-java.py` and `python tools/test-kotlin.py` qualify separately
+installed SDKs over loopback HTTP. They exercise the shared profile vectors,
+typed GET/POST streams, bounded compressed opening errors, opening retries,
+modeled terminal errors, deadlines, cancellation and connection release.
 
 `bash tools/test-ts.sh` covers parser behavior and generated TypeScript-to-Rust
 HTTP calls. `python tools/test-consumers.py` covers stable service consumers.

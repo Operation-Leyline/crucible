@@ -700,7 +700,7 @@ final class ClientRuntime {
   private <T> CompletableFuture<T> callValues(String name, JsonObject values, Class<T> output) {
     Prepared prepared = prepare(name, values);
     long start = System.nanoTime();
-    var result = this.<T>newCall(start);
+    var result = this.<T>newCall(start, false);
     WORKERS.execute(() -> attempt(prepared, output, result, 1, start));
     return result;
   }
@@ -709,12 +709,14 @@ final class ClientRuntime {
     return TIMER.schedule(() -> WORKERS.execute(action), remaining, TimeUnit.NANOSECONDS);
   }
 
-  private <T> Call<T> newCall(long start) {
+  private <T> Call<T> newCall(long start, boolean streaming) {
     var result = new Call<T>();
     result.deadline =
         streamDeadline(
-            () ->
-                result.completeExceptionally(new HttpTimeoutException("request deadline exceeded")),
+            () -> {
+              var timeout = new HttpTimeoutException("request deadline exceeded");
+              result.completeExceptionally(streaming ? new NetworkError(timeout) : timeout);
+            },
             remaining(start));
     result.whenComplete(
         (value, error) -> {
@@ -820,7 +822,7 @@ final class ClientRuntime {
     try {
       JsonObject op = schema.getAsJsonObject("operations").getAsJsonObject(name);
       Prepared prepared = prepare(name, inputValues(op, input));
-      var result = this.<ResponseStream<T>>newCall(start);
+      var result = this.<ResponseStream<T>>newCall(start, true);
       WORKERS.execute(() -> streamAttempt(prepared, item, result, 1, start));
       return result;
     } catch (RuntimeException error) {

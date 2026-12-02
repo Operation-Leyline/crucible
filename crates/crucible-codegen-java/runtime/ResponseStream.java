@@ -24,9 +24,18 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
-/** An owned response with one blocking consumer. Use try-with-resources even if never iterated. */
+/**
+ * An owned response with one blocking consumer. Use try-with-resources even if never iterated.
+ *
+ * @param <T> the modeled item type
+ */
 public final class ResponseStream<T> implements Iterator<T>, AutoCloseable {
-  /** Opening HTTP status and headers. */
+  /**
+   * Opening HTTP metadata.
+   *
+   * @param status the HTTP status code
+   * @param headers the HTTP response headers
+   */
   public record Metadata(int status, HttpHeaders headers) {}
 
   interface LateError {
@@ -64,7 +73,11 @@ public final class ResponseStream<T> implements Iterator<T>, AutoCloseable {
     }
   }
 
-  /** @return HTTP metadata, available before any item is read */
+  /**
+   * Reads the opening metadata before iteration.
+   *
+   * @return the opening HTTP metadata
+   */
   public Metadata metadata() { return metadata; }
 
   /** Releases the response and interrupts a pending read. */
