@@ -31,6 +31,9 @@ struct Vectors: Decodable {
 @main struct Main {
     static func main() async throws {
         let endpoint = CommandLine.arguments[1]
+        try await fails(WireError.self, {
+            _ = try StreamsClient(ClientConfig(endpoint: endpoint, maxStreamEventBytes: 255))
+        })
         let vectors = try JSONDecoder().decode(Vectors.self,
             from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])))
         func test(_ scenario: String, timeout: TimeInterval = 4, limit: Int = 256,
@@ -86,18 +89,24 @@ struct Vectors: Decodable {
                 for try await _ in stream { count += 1 }
             }) { error in
                 try check(count == 1 && error.message == "late" &&
-                    error.reason == .broken, "typed terminal error")
+                    error.reason == .broken &&
+                    error.metadata.docURL == "https://docs.example.test/errors/HeaderFailure",
+                    "typed terminal error")
             }
         }
-        for scenario in ["unsupported-profile", "large-frame", "large-error", "corrupt-gzip"] {
+        for scenario in ["unsupported-profile", "large-frame", "large-error", "corrupt-gzip", "malformed-late", "body-io"] {
             try await test(scenario) { sdk in
                 try await fails(StreamProtocolError.self, {
                     for try await _ in try await sdk.watch() {}
-                })
+                }) { error in
+                    if scenario == "body-io" { try check(error.underlying != nil, scenario) }
+                }
             }
         }
-        try await test("retry") { sdk in
-            for try await _ in try await sdk.watch() { throw CheckFailed("opening retry") }
+        for scenario in ["retry", "opening-io", "trailing-profile"] {
+            try await test(scenario) { sdk in
+                for try await _ in try await sdk.watch() { throw CheckFailed(scenario) }
+            }
         }
         try await test("close-unread") { sdk in
             let stream = try await sdk.watch()

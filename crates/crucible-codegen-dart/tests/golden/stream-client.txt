@@ -24,7 +24,7 @@ final class StreamsClient {
   void close() => _runtime.close();
   /// Not idempotent: not retried after a network failure or server error, since repeating it could repeat its effect. Throttling responses are still retried.
   ///
-  /// Opens a typed response stream. Consume it with await-for or close it when abandoning it. The call deadline includes iteration.
+  /// Opens a typed response stream. Consume it with await-for or close it when abandoning it. Modeled errors can arrive during opening or iteration. The call deadline includes iteration.
   ///
   /// Throws:
   ///
@@ -42,7 +42,7 @@ final class StreamsClient {
   ///
   /// Read-only: retried automatically after transient failures.
   ///
-  /// Opens a typed response stream. Consume it with await-for or close it when abandoning it. The call deadline includes iteration.
+  /// Opens a typed response stream. Consume it with await-for or close it when abandoning it. Modeled errors can arrive during opening or iteration. The call deadline includes iteration.
   ///
   /// Throws:
   ///

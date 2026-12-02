@@ -73,6 +73,10 @@ pub(crate) fn runtime(service: &Service, name: &str, source: &str) -> String {
             .replace("body = {wireString(payload[0]): _payloadValue(target, traits, response.body)};", "if (traits['payloadKind'] == 'document' && emptyErrorBody) {\n            final member = wireObject(wireObject(codec.shape(target)['members'])[wireString(payload[0])]);\n            if (member['required'] == true && member['default'] == null) throw const FormatException('Missing required payload');\n            body = {};\n          } else { body = {wireString(payload[0]): _payloadValue(target, traits, response.body)}; }")
             .replace("if (traits['payload'] == null) body = wireObject(codec.document(target, body, encode: false));", "if (traits['payload'] == null) {\n          if (!validErrorObject) throw const FormatException('Invalid error object');\n          final headers = wireArray(traits['headers']);\n          for (final entry in wireObject(shape!['members']).entries) {\n            final member = wireObject(entry.value);\n            if (member['required'] == true && member['default'] == null && !body.containsKey(entry.key) &&\n                !headers.any((binding) => wireArray(binding)[0] == entry.key)) throw const FormatException('Missing required error body member');\n          }\n          body = wireObject(codec.document(target, body, encode: false));\n        }")
             .replace("        name: name ?? shape?['name'] as String? ?? 'UnknownError',", "        name: name ?? shape?['name'] as String? ?? 'UnknownError',\n        docUrl: traits?['documentation'] == null ? null : wireObject(traits!['documentation'])['url'] as String?,"),
+        "client_stream" => source.replace(
+            "        name: name,",
+            "        name: name,\n        docUrl: traits?['documentation'] == null ? null : wireObject(traits!['documentation'])['url'] as String?,",
+        ),
         _ => source.into(),
     }
 }

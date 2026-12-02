@@ -78,6 +78,20 @@ def fixture():
                     self.respond(200, ITEM + b'data: {"update":{"text":"done"}}\n\n' + COMPLETE)
                 elif scenario == "late":
                     self.respond(200, ITEM + b'event: crucible.error\ndata: {"type":"HeaderFailure","status":409,"error":{"message":"late","reason":"broken"}}\n\n')
+                elif scenario == "malformed-late":
+                    self.respond(200, b'event: crucible.error\ndata: {"type":"ValidationError","status":400,"error":{"message":false}}\n\n')
+                elif scenario == "trailing-profile":
+                    self.respond(200, COMPLETE, PROFILE + ";")
+                elif scenario == "opening-io" and requests[scenario] > 1:
+                    self.respond(200, COMPLETE)
+                elif scenario in {"opening-io", "body-io"}:
+                    self.send_response(503 if scenario == "opening-io" else 200)
+                    self.send_header("Content-Type", PROFILE)
+                    self.send_header("Content-Length", str(len(ITEM) + 40))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(ITEM)
+                    self.close_connection = True
                 elif scenario == "unsupported-profile":
                     self.respond(200, COMPLETE, "text/event-stream")
                 elif scenario == "large-frame":
@@ -133,11 +147,12 @@ def fixture():
             thread.join()
     assert not failures, failures
     assert closed == HOLDS, closed
-    assert all(count == (2 if case == "retry" else 1)
+    assert all(count == (2 if case in {"retry", "opening-io"} else 1)
                for case, count in requests.items()), requests
     assert requests.keys() == cases.keys() | HOLDS | {
         "gzip", "deflate", "corrupt-gzip", "large-error", "retry", "multi", "late",
-        "unsupported-profile", "invalid-utf8", "large-frame",
+        "unsupported-profile", "invalid-utf8", "large-frame", "malformed-late",
+        "trailing-profile", "opening-io", "body-io",
     }, requests
 
 

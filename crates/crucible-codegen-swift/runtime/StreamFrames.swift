@@ -3,8 +3,13 @@ import Foundation
 /// The response did not follow the Crucible JSON-over-SSE profile.
 public struct StreamProtocolError: Error, Sendable, CustomStringConvertible {
     public let message: String
+    /// The transport error, when a network interruption invalidated the stream.
+    public let underlying: (any Error)?
     public var description: String { "StreamProtocolError: " + message }
-    public init(_ message: String) { self.message = message }
+    public init(_ message: String, underlying: (any Error)? = nil) {
+        self.message = message
+        self.underlying = underlying
+    }
 }
 
 internal func validateStreamProfile(_ response: HTTPResponse) throws {
@@ -15,6 +20,7 @@ internal func validateStreamProfile(_ response: HTTPResponse) throws {
     }
     var parameters: [String: String] = [:]
     for part in parts.dropFirst() {
+        if part.trimmingCharacters(in: .whitespaces).isEmpty { continue }
         let entry = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
         guard entry.count == 2 else { throw StreamProtocolError("Invalid media type parameter") }
         let name = entry[0].trimmingCharacters(in: .whitespaces).lowercased()

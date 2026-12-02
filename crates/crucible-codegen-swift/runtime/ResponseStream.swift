@@ -15,7 +15,6 @@ public final class ResponseStream<Element: Sendable>: AsyncSequence, Sendable {
     private let cursor: StreamCursor<Element>
     private let body: StreamHTTPBody
     private let state = StreamClaim()
-    private let timer: Task<Void, Never>
 
     internal init(metadata: HTTPResponse, body: StreamHTTPBody, deadline: TimeInterval,
                   limit: Int, decode: @escaping @Sendable (JSONValue) throws -> Element,
@@ -23,12 +22,7 @@ public final class ResponseStream<Element: Sendable>: AsyncSequence, Sendable {
         self.metadata = metadata
         self.body = body
         cursor = StreamCursor(body: body, deadline: deadline, limit: limit, decode: decode, lateError: lateError)
-        timer = Task { [weak body] in
-            do {
-                try await sleep(seconds: Swift.max(0, deadline - ProcessInfo.processInfo.systemUptime))
-                body?.cancel(TimeoutError())
-            } catch {}
-        }
+        body.armDeadline(deadline)
     }
 
     public func makeAsyncIterator() -> Iterator {
@@ -37,7 +31,6 @@ public final class ResponseStream<Element: Sendable>: AsyncSequence, Sendable {
 
     /// Stops the request and releases its resources, including before consumption.
     public func cancel() {
-        timer.cancel()
         body.cancel()
     }
 
@@ -90,7 +83,7 @@ fileprivate actor StreamCursor<Element: Sendable> {
             while true {
                 try check()
                 if data.isEmpty {
-                    guard let next = try await body.next() else {
+                    guard let next = try await read() else {
                         try check()
                         try frames.finish()
                         finished = true
@@ -142,5 +135,13 @@ fileprivate actor StreamCursor<Element: Sendable> {
         if ProcessInfo.processInfo.systemUptime >= deadline { throw TimeoutError() }
         try Task.checkCancellation()
         try body.checkCancellation()
+    }
+
+    private func read() async throws -> Data? {
+        do { return try await body.next() }
+        catch {
+            try check()
+            throw StreamProtocolError("Interrupted response stream", underlying: error)
+        }
     }
 }

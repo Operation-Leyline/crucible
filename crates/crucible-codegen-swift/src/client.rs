@@ -56,9 +56,15 @@ fn operation_docs(
         );
     }
     text.push_str(&format!("\n\n- Parameter input: The ``{input}`` to send."));
-    text.push_str(&format!(
-        "\n- Returns: The ``{output}`` the service returned."
-    ));
+    if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
+        text.push_str(&format!(
+            "\n- Returns: A single-consumer ``ResponseStream`` of ``{output}`` items. Use `for try await` to read it and cancel it if abandoning it."
+        ));
+    } else {
+        text.push_str(&format!(
+            "\n- Returns: The ``{output}`` the service returned."
+        ));
+    }
     let errors = docs::operation_errors(service, op);
     if errors.is_empty() {
         text.push_str(
@@ -121,9 +127,6 @@ pub fn emit(service: &Service, options: &Options) -> String {
         ));
         let (return_type, method) =
             if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
-                out.push_str(
-                "    /// Consume the response with for-try-await. Cancel it if abandoning it.\n",
-            );
                 (format!("ResponseStream<{output}>"), "openStream")
             } else {
                 (output.clone(), "call")

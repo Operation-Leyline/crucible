@@ -643,8 +643,12 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         ] {
             files.push(File {
                 path: format!("{source}/{name}.swift"),
-                contents: crucible_codegen_common::service_exception_runtime(service, contents)
-                    .replace("\r\n", "\n"),
+                contents: error_docs::runtime(
+                    service,
+                    name,
+                    &crucible_codegen_common::service_exception_runtime(service, contents)
+                        .replace("\r\n", "\n"),
+                ),
             });
         }
     }

@@ -11,7 +11,6 @@ extension ClientRuntime {
             throw WireError("Configured transport does not support response streaming")
         }
         let limit = config.maxStreamEventBytes
-        guard limit >= 256 else { throw WireError("maxStreamEventBytes must be at least 256") }
         let target = try op["output"]!.string
         let remaining = deadline - ProcessInfo.processInfo.systemUptime
         guard remaining > 0 else { throw TimeoutError() }
@@ -29,12 +28,14 @@ extension ClientRuntime {
                 } catch {
                     body.cancel()
                     try Task.checkCancellation()
+                    if error is CancellationError { throw error }
                     guard safe && attempt < config.maxAttempts else { throw NetworkError(underlying: error) }
                     try await sleep(seconds: retryDelay(attempt, header: nil))
                     continue
                 }
                 do {
                     try Task.checkCancellation()
+                    try body.checkCancellation()
                     if (200..<300).contains(metadata.status) {
                         try validateStreamProfile(metadata)
                         return ResponseStream(metadata: metadata, body: body, deadline: deadline, limit: limit,
@@ -44,7 +45,15 @@ extension ClientRuntime {
                                 try streamError(op, metadata, value)
                             })
                     }
-                    let response = try await readOpeningError(metadata, body: body, limit: limit)
+                    let response: HTTPResponse
+                    do {
+                        response = try await readOpeningError(metadata, body: body, limit: limit)
+                    } catch let error as NetworkError {
+                        body.cancel()
+                        guard safe && attempt < config.maxAttempts else { throw error }
+                        try await sleep(seconds: retryDelay(attempt, header: nil))
+                        continue
+                    }
                     let error = failure(op, response)
                     let classification = error.metadata
                     let retry = classification.throttling || safe && (classification.retryable || [500, 502, 503, 504].contains(response.status))
@@ -79,7 +88,10 @@ extension ClientRuntime {
             }
         } catch {
             try Task.checkCancellation()
-            throw error as? StreamProtocolError ?? StreamProtocolError("Invalid or interrupted opening error body")
+            try body.checkCancellation()
+            if let error = error as? StreamProtocolError { throw error }
+            if encoding == "identity" { throw NetworkError(underlying: error) }
+            throw StreamProtocolError("Invalid or interrupted compressed opening error", underlying: error)
         }
         return HTTPResponse(status: metadata.status, headers: metadata.headers, body: data)
     }

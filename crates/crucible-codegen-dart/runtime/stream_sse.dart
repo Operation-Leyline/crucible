@@ -18,6 +18,7 @@ void validateStreamProfile(String? type, String? encoding) {
   }
   final parameters = <String, String>{};
   for (final part in parts.skip(1)) {
+    if (part.trim().isEmpty) continue;
     final match = RegExp(r'^\s*([\w-]+)\s*=\s*(?:"([^"]*)"|([^\s"]+))\s*$')
         .firstMatch(part);
     if (match == null || parameters.containsKey(match[1]!.toLowerCase())) {

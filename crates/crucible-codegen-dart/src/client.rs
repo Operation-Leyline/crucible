@@ -28,7 +28,7 @@ fn operation_docs(service: &Service, op: &Operation, pages: bool) -> String {
         );
     }
     if op.response_mode == ResponseMode::ServerStream {
-        text.push_str("\n\nOpens a typed response stream. Consume it with await-for or close it when abandoning it. The call deadline includes iteration.");
+        text.push_str("\n\nOpens a typed response stream. Consume it with await-for or close it when abandoning it. Modeled errors can arrive during opening or iteration. The call deadline includes iteration.");
     }
     let errors = docs::operation_errors(service, op);
     if !errors.is_empty() {

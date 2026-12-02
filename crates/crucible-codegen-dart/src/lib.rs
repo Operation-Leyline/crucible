@@ -523,7 +523,11 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         ] {
             files.push(File {
                 path: format!("lib/src/runtime/{name}.dart"),
-                contents: crucible_codegen_common::service_exception_runtime(service, contents),
+                contents: error_docs::runtime(
+                    service,
+                    name,
+                    &crucible_codegen_common::service_exception_runtime(service, contents),
+                ),
             });
         }
     }

@@ -12,8 +12,6 @@ extension StreamingRuntime on ClientRuntime {
       final op = _operation(name);
       final prepared = _prepare(name, op, _input(op, input));
       final limit = config.maxStreamEventBytes;
-      if (limit < 256)
-        throw ArgumentError('maxStreamEventBytes must be at least 256');
       final transport = _transport;
       if (!_owned && transport is! StreamingHttpTransport) {
         throw StateError(
@@ -59,8 +57,17 @@ extension StreamingRuntime on ClientRuntime {
               transferred = true;
               return stream;
             }
-            final error =
-                _failure(op, await response.openingError(limit, scope));
+            final HttpResponse openingError;
+            try {
+              openingError = await response.openingError(limit, scope);
+            } on NetworkException {
+              response.close();
+              scope.check();
+              if (!safe || attempt == config.maxAttempts) rethrow;
+              await scope.sleep(retryDelay(attempt, null));
+              continue;
+            }
+            final error = _failure(op, openingError);
             response.close();
             scope.check();
             final retry = error.metadata.throttling ||

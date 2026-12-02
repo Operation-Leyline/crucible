@@ -18,9 +18,8 @@ public final class StreamsClient: Sendable {
     /// Not idempotent: not retried after a network failure or server error, since repeating it could repeat its effect. Throttling responses are still retried.
     ///
     /// - Parameter input: The ``PublishInput`` to send.
-    /// - Returns: The ``Progress`` the service returned.
+    /// - Returns: A single-consumer ``ResponseStream`` of ``Progress`` items. Use `for try await` to read it and cancel it if abandoning it.
     /// - Throws: ``ValidationError``, ``WorkFailed``, or another ``StreamsException`` when the service responds with an error.
-    /// Consume the response with for-try-await. Cancel it if abandoning it.
     public func `publish`(_ input: `PublishInput`) async throws -> ResponseStream<`Progress`> {
         try await runtime.openStream("Publish", input: input, as: `Progress`.self)
     }
@@ -37,9 +36,8 @@ public final class StreamsClient: Sendable {
     /// Read-only: retried automatically after transient failures.
     ///
     /// - Parameter input: The ``Unit`` to send.
-    /// - Returns: The ``Progress`` the service returned.
+    /// - Returns: A single-consumer ``ResponseStream`` of ``Progress`` items. Use `for try await` to read it and cancel it if abandoning it.
     /// - Throws: ``ValidationError``, ``WorkFailed``, or another ``StreamsException`` when the service responds with an error.
-    /// Consume the response with for-try-await. Cancel it if abandoning it.
     public func `watch`(_ input: Unit = .init()) async throws -> ResponseStream<`Progress`> {
         try await runtime.openStream("Watch", input: input, as: `Progress`.self)
     }

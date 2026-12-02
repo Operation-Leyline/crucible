@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'cancellation.dart';
+import 'errors.dart';
 import 'stream_platform_web.dart' if (dart.library.io) 'stream_platform_io.dart'
     as platform;
 import 'stream_sse.dart';
@@ -34,7 +35,15 @@ final class StreamingHttpResponse {
         bytes.add(chunk);
       }
     } on FormatException {
+      scope.check();
       throw const StreamProtocolError('Invalid compressed opening error');
+    } on StreamProtocolError {
+      scope.check();
+      rethrow;
+    } catch (error) {
+      scope.check();
+      if (error is CancelledException || error is TimeoutException) rethrow;
+      throw NetworkException(error);
     }
     return HttpResponse(
         status: metadata.status,

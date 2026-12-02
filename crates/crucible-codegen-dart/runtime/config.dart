@@ -30,7 +30,7 @@ final class ClientConfig {
   /// delay. Exceeding it fails the call with a `TimeoutException`.
   final Duration timeout;
 
-  /// The byte limit for one SSE frame or stream opening error body.
+  /// The byte limit for an SSE frame or opening error body. At least 256 bytes.
   final int maxStreamEventBytes;
 
   /// The most times a request is sent, the first attempt included. 1 disables
@@ -73,6 +73,9 @@ final class ClientConfig {
         baseDelay < Duration.zero ||
         maxDelay < Duration.zero) {
       throw ArgumentError('Invalid timeout, retry delay or attempt limit');
+    }
+    if (maxStreamEventBytes < 256) {
+      throw ArgumentError('maxStreamEventBytes must be at least 256');
     }
   }
 }

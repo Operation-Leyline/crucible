@@ -15,6 +15,24 @@ internal final class StreamHTTPBody: NSObject, URLSessionDataDelegate, @unchecke
     private var outcome: Result<Void, any Error>?
     private var abortReason: (any Error)?
     private var untrack: (@Sendable () -> Void)?
+    private var timer: Task<Void, Never>?
+
+    func armDeadline(_ deadline: TimeInterval) {
+        let timer = Task { [weak self] in
+            do {
+                try await sleep(seconds: max(0, deadline - ProcessInfo.processInfo.systemUptime))
+                self?.cancel(TimeoutError())
+            } catch {}
+        }
+        condition.lock()
+        if outcome == nil {
+            self.timer = timer
+            condition.unlock()
+        } else {
+            condition.unlock()
+            timer.cancel()
+        }
+    }
 
     func track(in transport: URLSessionTransport) throws {
         let untrack = try transport.trackStream { [weak self] in self?.cancel() }
@@ -101,14 +119,17 @@ internal final class StreamHTTPBody: NSObject, URLSessionDataDelegate, @unchecke
         let session = session
         let task = task
         let untrack = untrack
+        let timer = timer
         opening = nil
         reader = nil
         self.session = nil
         self.task = nil
         self.untrack = nil
+        self.timer = nil
         condition.broadcast()
         condition.unlock()
         untrack?()
+        timer?.cancel()
         if abort { task?.cancel(); session?.invalidateAndCancel() }
         else { session?.finishTasksAndInvalidate() }
         open?.resume(throwing: result.failure ?? StreamProtocolError("Missing HTTP response"))
@@ -126,9 +147,9 @@ internal final class StreamHTTPBody: NSObject, URLSessionDataDelegate, @unchecke
         condition.lock()
         let continuation = opening
         opening = nil
+        continuation?.resume(returning: HTTPResponse(status: response.statusCode, headers: headers))
         condition.unlock()
         completionHandler(continuation == nil ? .cancel : .allow)
-        continuation?.resume(returning: HTTPResponse(status: response.statusCode, headers: headers))
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {

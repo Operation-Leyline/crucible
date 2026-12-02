@@ -21,6 +21,9 @@ Future<void> fails<E>(
 }
 
 Future<void> main(List<String> args) async {
+  await fails<ArgumentError>(() async {
+    ClientConfig(maxStreamEventBytes: 255);
+  }, (_) {});
   final vectors = jsonDecode(File(args[1]).readAsStringSync())['cases'] as List;
   StreamsClient client(String scenario,
           {required Duration timeout, required int limit}) =>
@@ -108,7 +111,9 @@ Future<void> main(List<String> args) async {
       check(
           count == 1 &&
               error.message == 'late' &&
-              error.reason == FailureReason.broken,
+              error.reason == FailureReason.broken &&
+              error.metadata.docUrl ==
+                  'https://docs.example.test/errors/HeaderFailure',
           'typed terminal error');
     });
   });
@@ -116,7 +121,9 @@ Future<void> main(List<String> args) async {
     'unsupported-profile',
     'large-frame',
     'large-error',
-    'corrupt-gzip'
+    'corrupt-gzip',
+    'malformed-late',
+    'body-io',
   ]) {
     await test(
         scenario,
@@ -125,9 +132,11 @@ Future<void> main(List<String> args) async {
               await stream.drain<void>();
             }, (_) {}));
   }
-  await test('retry', (sdk) async {
-    check((await (await sdk.watch()).toList()).isEmpty, 'opening retry');
-  });
+  for (final scenario in ['retry', 'opening-io', 'trailing-profile']) {
+    await test(scenario, (sdk) async {
+      check((await (await sdk.watch()).toList()).isEmpty, scenario);
+    });
+  }
   await test('close-unread', (sdk) async {
     (await sdk.watch()).close();
   });

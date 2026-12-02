@@ -23,6 +23,9 @@ internal final class ClientRuntime: Sendable {
               config.baseDelay.isFinite, config.baseDelay >= 0, config.maxDelay.isFinite, config.maxDelay >= 0 else {
             throw WireError("Invalid timeout, retry delays or attempt limit")
         }
+        guard config.maxStreamEventBytes >= 256 else {
+            throw WireError("maxStreamEventBytes must be at least 256")
+        }
         self.endpoint = endpoint
         if let injected = config.transport { transport = injected; owned = nil }
         else {
