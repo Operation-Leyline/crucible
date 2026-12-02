@@ -1,8 +1,8 @@
 <?php
 declare(strict_types=1);
 
-use Streams\{HeaderFailure, ProgressReady, ProgressUnknownVariant, ProgressUpdate, PublishInput, StreamsClient, StreamsException, WorkFailed};
-use Streams\Runtime\{CancellationToken, CancelledException, ClientConfig, HttpRequest, ServiceError, StreamProtocolError, TimeoutException};
+use Streams\{HeaderFailure, ProgressReady, ProgressUnknownVariant, ProgressUpdate, PublishInput, StreamsClient, WorkFailed};
+use Streams\Runtime\{CancellationToken, CancelledException, ClientConfig, HttpRequest, ServiceError, StreamProtocolError, TimeoutException, UnknownServiceError};
 use Streams\Runtime\{CallScope, CurlTransport, HttpResponse, HttpTransport, StreamingHttpTransport, StreamingResponseBody};
 
 require getenv('CRUCIBLE_STREAM_PACKAGE') . '/vendor/autoload.php';
@@ -77,9 +77,8 @@ foreach (['oversized-error', 'oversized-wire-error', 'gzip-partial-header', 'gzi
     $sdk->close();
 }
 $sdk = client('oversized-payload', maxAttempts: 1, maxStreamEventBytes: 256);
-$error = throws(StreamsException::class, fn() => $sdk->watch());
-check($error::class === StreamsException::class && $error->metadata->name === 'BlobFailure' && $error->metadata->status === 451,
-    'Discarded response manufactured a modeled payload');
+$error = throws(UnknownServiceError::class, fn() => $sdk->watch());
+check($error->metadata->name === 'BlobFailure' && $error->metadata->status === 451, 'Discarded response lost HTTP metadata');
 $sdk->close();
 $sdk = client('unsafe-oversized', maxStreamEventBytes: 256);
 $error = throws(ServiceError::class, fn() => $sdk->publish(new PublishInput(topic: 'test')));
