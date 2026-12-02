@@ -777,8 +777,8 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
                         if let Some(method) = clear_methods.get(m.name.as_str()) {
                             model.push_str(&xmldoc(
                                 "    ",
-                                None,
-                                &[format!("Sends explicit null for `{}`.", m.name)],
+                                Some(&format!("Sends explicit null for `{}`.", m.name)),
+                                &[],
                                 &[],
                             ));
                             model.push_str(&format!("    public void {method}() => @{f}Presence = global::{ns}.Optional<{t}>.Null;\n"));
