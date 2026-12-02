@@ -10,6 +10,7 @@ import shutil
 import socket
 import tempfile
 from threading import Thread
+import time
 import zlib
 
 from sdk_test_support import ROOT, run
@@ -28,6 +29,7 @@ def fixture():
     requests = Counter()
     closed = set()
     failures = []
+    opening_attempts = []
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -44,6 +46,8 @@ def fixture():
         def handle_call(self):
             scenario = self.headers.get("x-scenario")
             requests[scenario] += 1
+            if scenario == "opening-io":
+                opening_attempts.append(time.monotonic())
             try:
                 assert self.path == "/events"
                 assert self.headers.get("authorization") == "Bearer streaming-test"
@@ -87,6 +91,8 @@ def fixture():
                 elif scenario in {"opening-io", "body-io"}:
                     self.send_response(503 if scenario == "opening-io" else 200)
                     self.send_header("Content-Type", PROFILE)
+                    if scenario == "opening-io":
+                        self.send_header("Retry-After", "1")
                     self.send_header("Content-Length", str(len(ITEM) + 40))
                     self.send_header("Connection", "close")
                     self.end_headers()
@@ -149,6 +155,7 @@ def fixture():
     assert closed == HOLDS, closed
     assert all(count == (2 if case in {"retry", "opening-io"} else 1)
                for case, count in requests.items()), requests
+    assert len(opening_attempts) == 2 and opening_attempts[1] - opening_attempts[0] >= 0.9, opening_attempts
     assert requests.keys() == cases.keys() | HOLDS | {
         "gzip", "deflate", "corrupt-gzip", "large-error", "retry", "multi", "late",
         "unsupported-profile", "invalid-utf8", "large-frame", "malformed-late",

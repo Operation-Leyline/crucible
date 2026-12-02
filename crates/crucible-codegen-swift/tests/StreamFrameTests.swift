@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import Streams
 
@@ -12,5 +13,10 @@ final class StreamFrameTests: XCTestCase {
         XCTAssertThrowsError(try frames.push(10)) {
             XCTAssertTrue($0 is StreamProtocolError)
         }
+    }
+
+    func testCompressedOpeningErrorDistinguishesTransportAndDecoderFailures() {
+        XCTAssertTrue(openingBodyFailure(URLError(.networkConnectionLost), encoded: true) is NetworkError)
+        XCTAssertTrue(openingBodyFailure(URLError(.cannotDecodeContentData), encoded: true) is StreamProtocolError)
     }
 }

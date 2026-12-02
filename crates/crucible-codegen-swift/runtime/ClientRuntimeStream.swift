@@ -51,7 +51,7 @@ extension ClientRuntime {
                     } catch let error as NetworkError {
                         body.cancel()
                         guard safe && attempt < config.maxAttempts else { throw error }
-                        try await sleep(seconds: retryDelay(attempt, header: nil))
+                        try await sleep(seconds: retryDelay(attempt, header: metadata.header("retry-after")))
                         continue
                     }
                     let error = failure(op, response)
@@ -90,8 +90,7 @@ extension ClientRuntime {
             try Task.checkCancellation()
             try body.checkCancellation()
             if let error = error as? StreamProtocolError { throw error }
-            if encoding == "identity" { throw NetworkError(underlying: error) }
-            throw StreamProtocolError("Invalid or interrupted compressed opening error", underlying: error)
+            throw openingBodyFailure(error, encoded: encoding != "identity")
         }
         return HTTPResponse(status: metadata.status, headers: metadata.headers, body: data)
     }
@@ -119,4 +118,16 @@ extension ClientRuntime {
         }
         return UnknownServiceError(metadata: metadata)
     }
+}
+
+// Foundation can perform content decoding before delivering body data. Keep
+// transport errors retryable when Foundation identifies them as such.
+internal func openingBodyFailure(_ error: any Error, encoded: Bool) -> any Error {
+    let transportCodes: Set<URLError.Code> = [
+        .networkConnectionLost, .notConnectedToInternet, .cannotConnectToHost, .timedOut,
+    ]
+    if !encoded || (error as? URLError).map({ transportCodes.contains($0.code) }) == true {
+        return NetworkError(underlying: error)
+    }
+    return StreamProtocolError("Invalid or interrupted compressed opening error", underlying: error)
 }

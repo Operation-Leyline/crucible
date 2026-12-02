@@ -64,7 +64,8 @@ extension StreamingRuntime on ClientRuntime {
               response.close();
               scope.check();
               if (!safe || attempt == config.maxAttempts) rethrow;
-              await scope.sleep(retryDelay(attempt, null));
+              await scope.sleep(
+                  retryDelay(attempt, metadata.headers['retry-after']));
               continue;
             }
             final error = _failure(op, openingError);

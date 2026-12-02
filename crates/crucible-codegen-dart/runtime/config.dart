@@ -54,7 +54,7 @@ final class ClientConfig {
   final List<Middleware> middleware;
 
   /// Throws [ArgumentError] when [timeout] is not positive, [maxAttempts] is
-  /// below 1, or a delay is negative.
+  /// below 1, a delay is negative, or [maxStreamEventBytes] is below 256.
   ClientConfig(
       {this.endpoint,
       this.token,
