@@ -1400,6 +1400,23 @@ fn operation_example(op: &Value, key: &str, message: &Value, status: &Value) -> 
     fence("http", &wire)
 }
 
+fn sample_warnings(sample: &Value, output_only: bool) -> String {
+    let paths: Vec<_> = list(&sample["fallbacks"])
+        .iter()
+        .map(|fallback| string(&fallback["path"]))
+        .filter(|path| !output_only || path.starts_with("output"))
+        .map(code)
+        .collect();
+    if paths.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Placeholders that do not meet their constraints: {}.\n\n",
+            paths.join(", ")
+        )
+    }
+}
+
 fn operation(d: &Description, op: &Value) -> String {
     let mut out = format!(
         "# {}\n\n{}{}{}",
@@ -1505,6 +1522,7 @@ fn operation(d: &Description, op: &Value) -> String {
         }
         if streaming && examples.iter().all(|example| example["output"].is_null()) {
             out.push_str("### Generated response stream\n\nThe item comes from the model's types and constraints.\n\n");
+            out.push_str(&sample_warnings(&op["sample"], true));
             out.push_str(&operation_example(
                 op,
                 "output",
@@ -1515,17 +1533,7 @@ fn operation(d: &Description, op: &Value) -> String {
     } else if !op["sample"].is_null() {
         // Without an example, the sample the model implies, marked as such.
         out.push_str(&format!("## Generated sample\n\n{GENERATED_NOTE}\n\n"));
-        // The same warning the static reference shows.
-        let fallbacks: Vec<String> = list(&op["sample"]["fallbacks"])
-            .iter()
-            .map(|f| code(string(&f["path"])))
-            .collect();
-        if !fallbacks.is_empty() {
-            out.push_str(&format!(
-                "Placeholders that do not meet their constraints: {}.\n\n",
-                fallbacks.join(", ")
-            ));
-        }
+        out.push_str(&sample_warnings(&op["sample"], false));
         for (key, label) in [
             ("input", "Request"),
             (

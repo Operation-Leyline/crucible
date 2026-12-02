@@ -91,10 +91,13 @@ test("stream wire examples preserve integer precision and fall back for request-
   const watch = description.operations[id];
   watch.sample.output.item = JSON.parse('{"update":{"count":9007199254740993}}');
   watch.sample.output.itemJson = '{"update":{"count":9007199254740993}}';
+  watch.sample.fallbacks = [{ path: "input.discarded" }, { path: "output.update" }];
   watch.examples = [{ title: "Request only", input: watch.sample.input }];
   const view = x.operationView(x.index(description), id);
   assert.match(textOf(view), /Request only/);
   assert.match(textOf(view), /Generated response stream/);
+  assert.match(textOf(view), /Placeholders that do not meet their constraints: output.update/);
+  assert.doesNotMatch(textOf(view), /input.discarded/);
   const wire = elements(view, "button").map((b) => b.attrs["data-copy"]).find((copy) => copy?.includes("event: message"));
   assert.match(wire, /9007199254740993/);
 });
@@ -510,6 +513,25 @@ test("a plain documentation fragment keeps the current page", () => {
   assert.doesNotMatch(app.textContent, /Not found|Unknown address/);
   win.setHash("#/nowhere");
   assert.match(app.textContent, /Not found/);
+});
+
+test("a failing panel cleanup leaves other cleanups and navigation working", () => {
+  const { win, doc, app } = createWindow({ description: STREAMS, hash: "#/op/example.streams%23Watch" });
+  const failures = [];
+  win.console = { error: (_, error) => failures.push(error.message) };
+  let cleaned = 0;
+  const removeFirst = x.registerOperationPanel(() => () => { throw new Error("cleanup failed"); });
+  const removeSecond = x.registerOperationPanel(() => () => { cleaned++; });
+  try {
+    x.start(app, STREAMS, { window: win });
+    win.setHash("#/shape/example.streams%23Progress");
+    assert.match(doc.title, /^Progress/);
+    assert.deepEqual(failures, ["cleanup failed"]);
+    assert.equal(cleaned, 1);
+  } finally {
+    removeFirst();
+    removeSecond();
+  }
 });
 
 test("search filters the sidebar, Escape clears it, Enter opens the first match", () => {

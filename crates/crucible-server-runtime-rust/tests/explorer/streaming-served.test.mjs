@@ -143,6 +143,17 @@ test("an oversized opening error shows its HTTP status and stops reading at the 
   assert.equal(stream.response.body.locked, false);
 });
 
+test("an opening response held at the exact preview cap releases its reader", async () => {
+  const stream = streamingBody({ status: 503 });
+  const { app } = await local("Watch", async () => stream.response);
+  const done = send(app);
+  stream.write("x".repeat(1024 * 1024));
+  await until(() => stream.cancelled === 1, "the reader waited for EOF at the preview cap");
+  await done;
+  assert.match(app.querySelector(".cx-try-response").textContent, /Response preview limited to 1 MiB/);
+  assert.equal(stream.response.body.locked, false);
+});
+
 test("an optional LF at the byte limit cannot publish an oversized item", async () => {
   const stream = streamingBody();
   const { app } = await local("Watch", async () => stream.response);
@@ -219,6 +230,20 @@ test("a late terminal waits for EOF and the viewer bounds retained items", async
   assert.equal(state(app), "Modeled late stream error: WorkFailed (status 503)");
   assert.match(app.querySelectorAll(".cx-try-response")[1].textContent, /<b>failed<\/b>/);
   assert.equal(app.querySelectorAll("b").length, 0);
+});
+
+test("the viewer evicts items when their combined frame bytes exceed its budget", async () => {
+  const stream = streamingBody();
+  const { app } = await local("Watch", async () => stream.response);
+  const done = send(app);
+  const first = `{"ready":"${"a".repeat(600 * 1024)}"}`;
+  const second = `{"ready":"${"b".repeat(600 * 1024)}"}`;
+  stream.write(`data: ${first}\n\ndata: ${second}\n\nevent: crucible.complete\ndata: {}\n\n`);
+  stream.close();
+  await done;
+  assert.equal(state(app), "Stream completed.");
+  assert.deepEqual(items(app), [second]);
+  assert.match(app.textContent, /2 items received \(showing the latest 1\)/);
 });
 
 test("malformed or interrupted streams fail explicitly and release the reader", async (t) => {

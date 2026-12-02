@@ -195,6 +195,22 @@ fn stream_item_schema_follows_reference_schema_modes() {
 }
 
 #[test]
+fn a_stream_without_an_item_shape_returns_a_diagnostic() {
+    let mut service = documented("server-stream");
+    let watch = service
+        .operations
+        .iter_mut()
+        .find(|op| op.name() == "Watch")
+        .unwrap();
+    watch.output = None;
+    let error = generate(&service).unwrap_err().to_string();
+    assert!(
+        error.contains("example.streams#Watch: describe.target: missing stream item shape"),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_named_structure_stream_preserves_a_modeled_accept_header() {
     let mut package = crucible_lang::load_package(&package_dir("server-stream")).unwrap();
     for file in &mut package.files {
@@ -207,7 +223,7 @@ fn a_named_structure_stream_preserves_a_modeled_accept_header() {
                 "example \"Ready\" { output { ready: \"ready\" } }",
                 "example \"Precise\" { output { update: { text: \"progress\", count: 9007199254740993 } } }",
             )
-            .replace("text: string { length 1..64 }", "text: string { length 1..64 }\n    count: long");
+            .replace("text: string { length 1..64 }", "text: string { length 1..64 }\n    count: long\n    tooLong?: string { length 1025..2048 }");
     }
     let compiled = crucible_lang::compile(&package, None);
     let diagnostics = compiled.render();
@@ -222,6 +238,12 @@ fn a_named_structure_stream_preserves_a_modeled_accept_header() {
     assert!(page.contains("Accept: {accept}"), "{page}");
     assert!(page.contains("Accept: custom"), "{page}");
     assert!(page.contains("Generated response stream"), "{page}");
+    assert!(
+        page.contains(
+            "Placeholders that do not meet their constraints: <code>output.tooLong</code>"
+        ),
+        "{page}"
+    );
     assert!(page.contains("data: {\"count\":"), "{page}");
     assert!(!page.contains("Accept: text/event-stream"), "{page}");
     let description: Value = serde_json::from_str(

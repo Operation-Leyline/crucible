@@ -681,6 +681,11 @@
     return out;
   }
 
+  function sampleWarnings(sample, outputOnly) {
+    const paths = list(sample.fallbacks).map((f) => text(f.path)).filter((path) => !outputOnly || path.startsWith("output"));
+    return paths.length ? h("p", { class: "cx-muted" }, `Placeholders that do not meet their constraints: ${paths.join(", ")}.`) : null;
+  }
+
   // With no examples, the description's generated sample stands in, marked
   // as generated: the model implies it, nobody wrote it.
   function sampleSection(op) {
@@ -689,9 +694,8 @@
     const out = [
       sectionHeading(op, "examples", "Generated sample"),
       h("p", { class: "cx-muted cx-generated" }, "This operation has no examples. Generated from the model's types and constraints, not written by the API's authors. Nothing beyond those constraints was checked, so the service may still refuse a value (a query its parser rejects, an id that does not exist)."),
+      sampleWarnings(s, false),
     ];
-    const fallbacks = list(s.fallbacks).map((f) => text(f.path));
-    if (fallbacks.length) out.push(h("p", { class: "cx-muted" }, `Placeholders that do not meet their constraints: ${fallbacks.join(", ")}.`));
     out.push(codeBlock("generated sample request", exampleMessage(s.input, true), "http"));
     if (s.output) out.push(codeBlock(op.stream ? "generated sample response stream" : "generated sample response", exampleMessage(s.output, false, op.status, op.stream), "http"));
     return h("section", { id: sectionId("examples") }, out);
@@ -714,6 +718,7 @@
     if (op.stream && examples.every((e) => e.output == null) && op.sample?.output) {
       out.push(h("h3", {}, "Generated response stream"),
         h("p", { class: "cx-muted" }, "The item comes from the model's types and constraints."),
+        sampleWarnings(op.sample, true),
         codeBlock("generated sample response stream", exampleMessage(op.sample.output, false, op.status, op.stream), "http"));
     }
     return h("section", { id: sectionId("examples") }, out);
@@ -1129,7 +1134,9 @@
     };
 
     function render() {
-      for (const cleanup of panelCleanups.splice(0)) cleanup();
+      for (const cleanup of panelCleanups.splice(0)) {
+        try { cleanup(); } catch (error) { win.console?.error("Explorer panel cleanup failed", error); }
+      }
       const route = parseRoute(win.location.hash);
       const panels = route.kind === "op" && m.operations[route.id] && operationPanels.length ? h("div", { class: "cx-panels", id: "cx-panels" }) : null;
       const page = pageFor(m, route, panels);

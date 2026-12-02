@@ -589,6 +589,9 @@ fn describe_inner(
         {
             diagnostics.push(&op.id, "describe.resources: resource metadata is missing");
         }
+        if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream && op.output.is_none() {
+            diagnostics.push(&op.id, "describe.target: missing stream item shape");
+        }
         for id in op.input.iter().chain(&op.output).chain(&op.errors) {
             if service.shape(id).is_none() {
                 diagnostics.push(&op.id, format!("describe.target: missing shape {id}"));

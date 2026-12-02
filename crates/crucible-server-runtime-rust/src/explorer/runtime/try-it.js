@@ -225,6 +225,7 @@
         remaining -= bytes.length;
         text += decoder.decode(bytes, { stream: true });
       }
+      // Stop at the cap even if the peer keeps the response open at that size.
       return { text, limited: true };
     } finally { reader.close(); }
   }
