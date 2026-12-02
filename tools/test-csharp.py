@@ -86,7 +86,10 @@ def check_snippets(output, weather_feed):
     for model, namespace in (("weather", "Example.Weather"), *extras):
         table = (f'[sdk.csharp]\nout = "generated/csharp"\nnamespace = "{namespace}"\n'
                  f'package_id = "{namespace}"\n')
-        for _, operation, variant, text in snippets(describe_sdk(table, ROOT / "tests/models" / model)):
+        examples = list(snippets(describe_sdk(table, ROOT / "tests/models" / model)))
+        if not examples:
+            raise RuntimeError(f"no C# snippets described for {model}")
+        for _, operation, variant, text in examples:
             project = root / model / f"{operation}{'Pages' if variant == 'pages' else ''}"
             project.mkdir(parents=True)
             name = f"{model.title()}{project.name}"
@@ -96,8 +99,6 @@ def check_snippets(output, weather_feed):
     </Project>''', encoding="utf-8")
             (project / "Program.cs").write_text(text, encoding="utf-8")
             projects.append(str(project / f"{name}.csproj"))
-    if not projects:
-        raise RuntimeError("no C# snippets described")
     run("dotnet", "new", "sln", "--name", "Snippets", cwd=root)
     solution = next(root.glob("Snippets.sln*"))
     run("dotnet", "sln", str(solution), "add", *projects, cwd=root)

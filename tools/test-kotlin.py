@@ -210,16 +210,15 @@ def check_snippets(output, package, model_path):
         cases.append((name, path, table))
         artifacts.append(artifact)
     project = output / "snippets"
-    count = 0
     for model, path, table in cases:
-        for _, operation, variant, text in snippets(describe_sdk(table, path)):
+        examples = list(snippets(describe_sdk(table, path)))
+        if not examples:
+            raise RuntimeError(f"no Kotlin snippets described for {path.name}")
+        for _, operation, variant, text in examples:
             name = f"{operation}{'Pages' if variant == 'pages' else ''}".lower()
             source = project / "src/main/kotlin/snippets" / model / f"{name}.kt"
             source.parent.mkdir(parents=True, exist_ok=True)
             source.write_text(f"package snippets.{model}.{name}\n\n{text}", encoding="utf-8")
-            count += 1
-    if count == 0:
-        raise RuntimeError("no Kotlin snippets described")
     ns = "{http://maven.apache.org/POM/4.0.0}"
     pom = ET.parse(package / "pom.xml")
     pom.getroot().find(ns + "artifactId").text = "kotlin-snippets"

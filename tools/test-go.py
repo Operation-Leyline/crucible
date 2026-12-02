@@ -208,7 +208,6 @@ def check_snippets(output):
         "replace example.com/weather => ../sdk\n"
         "replace example.com/samples => ../samples\n"
         "replace example.com/clearable => ../clearable-snippets\n", encoding="utf-8")
-    count = 0
     for model, table in (
         (ROOT / "tests/models/weather",
          '[sdk.go]\nout = "generated/go"\npackage = "weather"\nmodule_path = "example.com/weather"\n'
@@ -218,13 +217,13 @@ def check_snippets(output):
         (ROOT / "tests/models/clearable-snippets",
          '[sdk.go]\nout = "generated/go"\npackage = "clearable"\nmodule_path = "example.com/clearable"\n'),
     ):
-        for _, operation, variant, text in snippets(describe_sdk(table, model)):
+        examples = list(snippets(describe_sdk(table, model)))
+        if not examples:
+            raise RuntimeError(f"no Go snippets described for {model.name}")
+        for _, operation, variant, text in examples:
             directory = consumer / model.name / f"{operation}-{variant}".lower()
             directory.mkdir(parents=True)
             (directory / "main.go").write_text(text, encoding="utf-8")
-            count += 1
-    if count == 0:
-        raise RuntimeError("no Go snippets described")
     run(GO, "vet", "./...", cwd=consumer)
 
 
