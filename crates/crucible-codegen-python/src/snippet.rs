@@ -467,9 +467,6 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         first included; 1 turns retries off), and `retry_mode=\"standard\"` or `\"adaptive\"` \
         for a retry quota."
         .to_owned();
-    guide.links.push((
-        "The Python client guide".to_owned(),
-        "https://github.com/Operation-Leyline/crucible/blob/main/docs/clients/python.md".to_owned(),
-    ));
+    guide.add_client_guide("python");
     guide
 }

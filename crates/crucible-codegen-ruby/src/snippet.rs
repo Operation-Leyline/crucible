@@ -407,9 +407,6 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
          (3, the first included; 1 turns retries off), and `base_delay:` and `max_delay:` for \
          the backoff."
     );
-    guide.links.push((
-        "The Ruby client guide".to_owned(),
-        "https://github.com/Operation-Leyline/crucible/blob/main/docs/clients/ruby.md".to_owned(),
-    ));
+    guide.add_client_guide("ruby");
     guide
 }

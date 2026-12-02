@@ -33,7 +33,13 @@ pub fn package(
     };
     let mut files = crate::docs(service, docs.audience, &options)
         .map_err(|diagnostics| format!("cannot generate docs:\n{diagnostics}"))?;
-    files.push(crate::sdks::file_at(file, service, docs.audience, sdks)?);
+    files.push(crate::sdks::file_with_provenance(
+        file,
+        service,
+        docs.audience,
+        sdks,
+        docs.provenance,
+    )?);
     if docs.openapi {
         files.push(openapi(docs, service)?);
     }

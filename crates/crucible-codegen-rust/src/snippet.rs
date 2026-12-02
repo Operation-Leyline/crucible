@@ -480,10 +480,7 @@ pub(crate) fn guide(service: &Service, options: &ClientOptions) -> Guide {
         guide.errors.push_str(" Streaming calls return ResponseStream<Item, OperationError>; next().await returns each item or a late error with the same operation error enum. Drop or cancel the stream when abandoning it.");
         guide.retries.push_str(" Streaming operations retry eligible opening failures only; they never reconnect after successful response headers.");
     }
-    guide.links.push((
-        "The Rust client guide".to_owned(),
-        "https://github.com/Operation-Leyline/crucible/blob/main/docs/clients/rust.md".to_owned(),
-    ));
+    guide.add_client_guide("rust");
     guide
 }
 

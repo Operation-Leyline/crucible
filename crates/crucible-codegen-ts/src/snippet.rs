@@ -421,11 +421,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
              nanoseconds.",
         );
     }
-    guide.links.push((
-        "The TypeScript client guide".to_owned(),
-        "https://github.com/Operation-Leyline/crucible/blob/main/docs/clients/typescript.md"
-            .to_owned(),
-    ));
+    guide.add_client_guide("typescript");
     guide
 }
 

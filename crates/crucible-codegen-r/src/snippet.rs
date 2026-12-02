@@ -525,9 +525,6 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
     guide.retries = "Set `max_attempts` in `client_config()` to change the attempt limit (3, \
         the first included); `max_attempts = 1` turns retries off."
         .to_owned();
-    guide.links.push((
-        "The R client guide".to_owned(),
-        "https://github.com/Operation-Leyline/crucible/blob/main/docs/clients/r.md".to_owned(),
-    ));
+    guide.add_client_guide("r");
     guide
 }

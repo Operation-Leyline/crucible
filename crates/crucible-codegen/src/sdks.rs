@@ -5,6 +5,7 @@
 //! language's casing, collision suffixes, type mapping, package names,
 //! endpoint and default middleware.
 
+use crucible_codegen_common::provenance::Provenance;
 use crucible_ir::Audience;
 use crucible_ir::ir::Service;
 use serde_json::{Value, json};
@@ -80,6 +81,16 @@ pub fn document_at(
     selected: &[&Sdk],
     versions: &Versions,
 ) -> Result<Value, String> {
+    document_with_provenance(file, service, selected, versions, Provenance::Full)
+}
+
+fn document_with_provenance(
+    file: &SdkFile,
+    service: &Service,
+    selected: &[&Sdk],
+    versions: &Versions,
+    provenance: Provenance,
+) -> Result<Value, String> {
     let unknown: Vec<_> = versions
         .keys()
         .filter(|name| !file.sdks.contains_key(*name))
@@ -111,7 +122,7 @@ pub fn document_at(
         let version = versions.get(&sdk.name).map(String::as_str);
         match sdk
             .model(current)
-            .and_then(|line| entry(file, &line, sdk, version))
+            .and_then(|line| entry(file, &line, sdk, version, provenance))
         {
             Ok(entry) => {
                 sdks.insert(sdk.name.clone(), entry);
@@ -213,9 +224,19 @@ pub fn file_at(
     audience: Audience,
     versions: &Versions,
 ) -> Result<crate::File, String> {
+    file_with_provenance(file, service, audience, versions, Provenance::Full)
+}
+
+pub(crate) fn file_with_provenance(
+    file: &SdkFile,
+    service: &Service,
+    audience: Audience,
+    versions: &Versions,
+    provenance: Provenance,
+) -> Result<crate::File, String> {
     let visible = visible_in(file, audience);
     let described = lines_of(service, &visible);
-    let mut document = document_at(file, service, &described, versions)?;
+    let mut document = document_with_provenance(file, service, &described, versions, provenance)?;
     let current = crucible_ir::versions::line_current(service);
     let current = crucible_ir::versions::current_name(current.as_ref().unwrap_or(service));
     let mut lines: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
@@ -240,8 +261,12 @@ fn entry(
     service: &Service,
     sdk: &Sdk,
     version: Option<&str>,
+    provenance: Provenance,
 ) -> Result<Value, String> {
     let mut sdk = sdk.clone();
+    if provenance == Provenance::Minimal {
+        sdk.metadata.provenance = Provenance::Minimal;
+    }
     let endpoint_env = match &sdk.options.endpoint {
         Some(Endpoint::Env { name, .. }) => Some(name.clone()),
         _ => None,

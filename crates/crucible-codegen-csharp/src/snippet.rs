@@ -537,9 +537,6 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         // Python and Go guides, streaming guidance goes with the errors.
         guide.errors.push_str(" Streaming operations expose only `<Operation>Async`, returning `ResponseStream<T>`: use `await using` and `await foreach`. Opening HTTP `Metadata` is immediately available. The call token and total timeout remain active before and between reads; disposal or `Cancel()` releases the response while preserving a supplied HttpClient. Streams have one consumer and never replay after successful headers. `MaxStreamEventBytes` bounds physical events and opening errors (default 1 MiB, minimum 256). Malformed framing or values throw `StreamProtocolError`; late modeled failures retain their exception type and document fields.");
     }
-    guide.links.push((
-        "The C# client guide".to_owned(),
-        "https://github.com/Operation-Leyline/crucible/blob/main/docs/clients/csharp.md".to_owned(),
-    ));
+    guide.add_client_guide("csharp");
     guide
 }

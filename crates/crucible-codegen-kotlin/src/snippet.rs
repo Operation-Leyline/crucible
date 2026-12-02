@@ -508,9 +508,6 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         budget and backoff, and `retryMode` to `RetryMode.STANDARD` or `RetryMode.ADAPTIVE` for a \
         shared retry quota or client-side rate limiting."
         .to_owned();
-    guide.links.push((
-        "The Kotlin client guide".to_owned(),
-        "https://github.com/Operation-Leyline/crucible/blob/main/docs/clients/kotlin.md".to_owned(),
-    ));
+    guide.add_client_guide("kotlin");
     guide
 }

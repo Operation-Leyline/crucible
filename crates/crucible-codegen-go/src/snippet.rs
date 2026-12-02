@@ -749,10 +749,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
          retries off) and `Config.RetryMode` to `{alias}.RetryModeStandard` or \
          `{alias}.RetryModeAdaptive` for a shared retry quota or client-side rate limiting."
     );
-    guide.links.push((
-        "The Go client guide".to_owned(),
-        "https://github.com/Operation-Leyline/crucible/blob/main/docs/clients/go.md".to_owned(),
-    ));
+    guide.add_client_guide("go");
     guide
 }
 
