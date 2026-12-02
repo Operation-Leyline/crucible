@@ -1,17 +1,17 @@
-//! `models.ts`: a type for every shape the service reaches. Error shapes are
-//! classes in `errors.ts` instead.
+//! `models.ts`: data types for the service's shapes. Errors used as data
+//! get fields interfaces here. Thrown errors have classes in `errors.ts`.
 
 use crucible_ir::ShapeId;
 use crucible_ir::ir::{Service, Shape, SimpleKind, Structure};
 
-use crate::names::{Links, documented_linked, literal, optional, property, ts_type};
+use crate::names::{Links, ModelTypes, documented_linked, literal, optional, property};
 
 pub(crate) fn emit(service: &Service, links: &Links<'_>) -> String {
     let links = &links.naming("", crate::names::CLIENT_SCOPE, crate::names::ERRORS_SCOPE);
     let mut out = String::new();
-    for (id, shape) in model_shapes(service) {
+    for (id, shape) in model_shapes(service, links.types) {
         out.push('\n');
-        let name = service.name_of(id);
+        let name = links.types.name(id);
         match shape {
             Shape::IntEnum(values) => {
                 documented_linked(&mut out, links, "", values.docs.as_deref(), &values.notes);
@@ -74,7 +74,7 @@ pub(crate) fn emit(service: &Service, links: &Links<'_>) -> String {
                     crucible_codegen_common::documentation::model(shape).as_deref(),
                     &list.notes,
                 );
-                let item = ts_type(service, &list.member.target, "");
+                let item = links.types.ts_type(&list.member.target, "");
                 let item = if list.sparse {
                     format!("({item} | null)")
                 } else {
@@ -90,7 +90,7 @@ pub(crate) fn emit(service: &Service, links: &Links<'_>) -> String {
                     crucible_codegen_common::documentation::model(shape).as_deref(),
                     &map.notes,
                 );
-                let value = ts_type(service, &map.value.target, "");
+                let value = links.types.ts_type(&map.value.target, "");
                 let value = if map.sparse {
                     format!("{value} | null")
                 } else {
@@ -99,7 +99,7 @@ pub(crate) fn emit(service: &Service, links: &Links<'_>) -> String {
                 let record = match service.shape(&map.key.target) {
                     Some(Shape::Enum(_)) => format!(
                         "globalThis.Partial<globalThis.Record<{}, {value}>>",
-                        ts_type(service, &map.key.target, "")
+                        links.types.ts_type(&map.key.target, "")
                     ),
                     _ => format!("globalThis.Record<string, {value}>"),
                 };
@@ -114,13 +114,13 @@ pub(crate) fn emit(service: &Service, links: &Links<'_>) -> String {
                     &structure.notes,
                 );
                 out.push_str(&format!("export interface {name} {{\n"));
-                fields(&mut out, service, links, structure, "");
+                fields(&mut out, links, structure);
                 out.push_str("}\n");
             }
             Shape::Union(union) => {
                 documented_linked(&mut out, links, "", union.docs.as_deref(), &union.notes);
                 out.push_str(&format!("export type {name} =\n"));
-                union_arms(&mut out, service, links, union);
+                union_arms(&mut out, links, union);
             }
         }
     }
@@ -130,27 +130,23 @@ pub(crate) fn emit(service: &Service, links: &Links<'_>) -> String {
     header + &out
 }
 
-/// Shapes with a type of their own here: everything but the prelude and errors.
-pub(crate) fn model_shapes(service: &Service) -> Vec<(&ShapeId, &Shape)> {
+/// Errors only need a data type when another model or operation names it.
+fn model_shapes<'a>(service: &'a Service, types: &ModelTypes<'_>) -> Vec<(&'a ShapeId, &'a Shape)> {
     let mut shapes: Vec<(&ShapeId, &Shape)> = service
         .shapes
         .iter()
         .filter(|(id, shape)| {
-            !id.is_prelude() && !matches!(shape, Shape::Structure(s) if s.error.is_some())
+            !id.is_prelude()
+                && (!matches!(shape, Shape::Structure(s) if s.error.is_some())
+                    || types.error_fields(id).is_some())
         })
         .collect();
-    shapes.sort_by_key(|(id, _)| service.name_of(id));
+    shapes.sort_by_key(|(id, _)| types.name(id));
     shapes
 }
 
 /// Interface members, one per line, each with its docs.
-pub(crate) fn fields(
-    out: &mut String,
-    service: &Service,
-    links: &Links<'_>,
-    structure: &Structure,
-    prefix: &str,
-) {
+fn fields(out: &mut String, links: &Links<'_>, structure: &Structure) {
     for member in &structure.members {
         documented_linked(
             out,
@@ -168,13 +164,13 @@ pub(crate) fn fields(
         out.push_str(&format!(
             "  {}{marker}: {}{clear};\n",
             property(&member.name),
-            ts_type(service, &member.target, prefix)
+            links.types.ts_type(&member.target, "")
         ));
     }
 }
 
 /// One arm per member, each forbidding the others: exactly one is set.
-fn union_arms(out: &mut String, service: &Service, links: &Links<'_>, union: &Structure) {
+fn union_arms(out: &mut String, links: &Links<'_>, union: &Structure) {
     for member in &union.members {
         let others: String = union
             .members
@@ -187,7 +183,7 @@ fn union_arms(out: &mut String, service: &Service, links: &Links<'_>, union: &St
         out.push_str(&format!(
             "      {}: {};{others} $unknown?: never;\n    }}\n",
             property(&member.name),
-            ts_type(service, &member.target, "")
+            links.types.ts_type(&member.target, "")
         ));
     }
     let absent: String = union

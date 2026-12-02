@@ -18,6 +18,7 @@ version's section when it is prepared.
 ### Fixed
 
 - Preserve Python task cancellation during response stream opening and cleanup. (#438)
+- Generate TypeScript types for error fields embedded in models and collections. (#435)
 
 ## [0.10.1] - 2026-12-02
 

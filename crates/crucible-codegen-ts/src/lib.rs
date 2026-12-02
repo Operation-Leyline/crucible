@@ -279,8 +279,10 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         .into_iter()
         .map(|(id, (method, _))| (id, method))
         .collect();
+    let types = names::ModelTypes::new(service, &client);
     let links = names::Links {
         service,
+        types: &types,
         client: &client,
         methods: &methods,
         models: "",

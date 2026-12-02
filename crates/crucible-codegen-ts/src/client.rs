@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crucible_ir::ShapeId;
 use crucible_ir::ir::{Operation, Service, Shape};
 
-use crate::names::{Links, doc, documented_linked, literal, method_name, optional};
+use crate::names::{Links, ModelTypes, doc, documented_linked, literal, method_name, optional};
 use crate::{Middleware, Options};
 
 pub(crate) fn emit(service: &Service, options: &Options, links: &Links<'_>) -> String {
@@ -59,7 +59,7 @@ pub(crate) fn emit(service: &Service, options: &Options, links: &Links<'_>) -> S
             out.push('\n');
             paginator(
                 &mut out,
-                service,
+                &links,
                 operation,
                 name,
                 paginator_name.as_deref().unwrap(),
@@ -138,11 +138,11 @@ fn allocate(base: String, reserved: &BTreeSet<String>, used: &mut BTreeSet<Strin
 
 /// `(input: m.XInput, options?)`, with `input` defaulting to `{}` when every
 /// member is optional.
-fn parameters(service: &Service, operation: &Operation) -> (String, String) {
+fn parameters(links: &Links<'_>, operation: &Operation) -> (String, String) {
     let Some(id) = &operation.input else {
         return ("options?: RequestOptions".to_owned(), "{}".to_owned());
     };
-    let all_optional = match service.shape(id) {
+    let all_optional = match links.service.shape(id) {
         Some(Shape::Structure(input)) => input.members.iter().all(|m| optional(input, m)),
         _ => false,
     };
@@ -150,17 +150,17 @@ fn parameters(service: &Service, operation: &Operation) -> (String, String) {
     (
         format!(
             "input: m.{}{default}, options?: RequestOptions",
-            service.name_of(id)
+            links.types.name(id)
         ),
         "input".to_owned(),
     )
 }
 
-fn output_type(service: &Service, operation: &Operation) -> String {
+fn output_type(types: &ModelTypes<'_>, operation: &Operation) -> String {
     operation
         .output
         .as_ref()
-        .map_or("void".to_owned(), |id| format!("m.{}", service.name_of(id)))
+        .map_or("void".to_owned(), |id| format!("m.{}", types.name(id)))
 }
 
 fn method(out: &mut String, links: &Links<'_>, operation: &Operation, name: &str) {
@@ -170,25 +170,25 @@ fn method(out: &mut String, links: &Links<'_>, operation: &Operation, name: &str
         docs.push_str("\n\nOpens a single-consumer response stream. Iterate to establish completion; modeled errors can be thrown during iteration. Break, abort or cancel to release it. Successful opening is never retried.");
     }
     documented_linked(out, links, "  ", Some(&docs), &operation.notes);
-    let (params, input) = parameters(service, operation);
+    let (params, input) = parameters(links, operation);
     if operation.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
         out.push_str(&format!(
             "  {name}({params}): Promise<ResponseStream<{}>> {{\n    return this.#transport.stream(spec.{}, {input}, options);\n  }}\n",
-            output_type(service, operation), operation.name(),
+            output_type(links.types, operation), operation.name(),
         ));
         return;
     }
     out.push_str(&format!(
         "  {}({params}): Promise<{}> {{\n    return this.#transport.send(spec.{}, {input}, options);\n  }}\n",
         name,
-        output_type(service, operation),
+        output_type(links.types, operation),
         operation.name(),
     ));
 }
 
 fn paginator(
     out: &mut String,
-    service: &Service,
+    links: &Links<'_>,
     operation: &Operation,
     name: &str,
     paginator_name: &str,
@@ -199,12 +199,12 @@ fn paginator(
         operation.name(),
         paginated.output_token
     ));
-    let (params, _) = parameters(service, operation);
+    let (params, _) = parameters(links, operation);
     let path: Vec<String> = paginated.output_token.split('.').map(literal).collect();
     out.push_str(&format!(
         "  {paginator_name}({params}): AsyncGenerator<{}, void, undefined> {{\n    \
          return paginate(page => this.{name}(page, options), input, {}, [{}]);\n  }}\n",
-        output_type(service, operation),
+        output_type(links.types, operation),
         literal(&paginated.input_token),
         path.join(", "),
     ));
