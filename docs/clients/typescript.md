@@ -195,6 +195,7 @@ successful JSON fail without retrying.
 
 An error declaration used as a member gets a plain interface such as
 `BlobProblemFields`. The generator adds a numeric suffix when the name is in use.
+The SDK decodes an embedded error's blob payload field from its JSON base64 value.
 
 Shapes may share a name with a JavaScript global such as `Record`, `Partial`,
 `Promise`, `Map`, `Date`, `Uint8Array`, `Error`, or `Object`: generated code

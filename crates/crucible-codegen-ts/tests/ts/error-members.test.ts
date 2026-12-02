@@ -34,4 +34,17 @@ test("embedded error fields are ordinary models in responses and exceptions", as
     checkFields(error);
     return true;
   });
+
+  const rawFailure = new ErrorMembersClient({
+    endpoint: "https://example.test",
+    fetch: async () => new Response(new Uint8Array([0, 1, 255]), {
+      status: 400,
+      headers: { "x-crucible-error": "BlobProblem", "content-type": "application/octet-stream" },
+    }),
+  });
+  await assert.rejects(rawFailure.read(), error => {
+    assert(error instanceof BlobProblem);
+    assert.deepEqual(error.data, expectedBlob.data);
+    return true;
+  });
 });

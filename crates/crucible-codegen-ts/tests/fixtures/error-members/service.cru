@@ -15,6 +15,7 @@ readonly operation Read {
 
 error BlobProblem {
     status 400
+    @payload
     data: blob
 }
 

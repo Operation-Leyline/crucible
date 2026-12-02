@@ -304,7 +304,7 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         file("src/runtime.ts", runtime(service)),
         file("src/models.ts", models::emit(service, &links)),
         file("src/errors.ts", errors),
-        file("src/schemas.ts", schemas::emit(service)),
+        file("src/schemas.ts", schemas::emit(service, &types)),
         file("src/client.ts", client::emit(service, options, &links)),
         file(
             "src/index.ts",

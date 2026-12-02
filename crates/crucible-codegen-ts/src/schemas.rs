@@ -7,7 +7,7 @@ use crucible_ir::ShapeId;
 use crucible_ir::ir::{Binding, Member, Operation, Service, Shape, SimpleKind, Structure};
 
 use crate::errors::error_shapes;
-use crate::names::{literal, property};
+use crate::names::{ModelTypes, literal, property};
 
 /// Everything `schemas.ts` can import, whether or not this service needs it.
 /// An operation with one of these names is declared under another local name
@@ -32,9 +32,21 @@ pub(crate) const IMPORTS: &[&str] = &[
     "union",
 ];
 
-pub(crate) fn emit(service: &Service) -> String {
+pub(crate) fn emit(service: &Service, types: &ModelTypes<'_>) -> String {
     let converting = converting(service);
-    let document_names = document_schema_names(service, &converting);
+    let embedded_blob_errors: BTreeSet<_> = error_shapes(service)
+        .into_iter()
+        .filter(|(id, shape)| {
+            types.error_fields(id).is_some()
+                && shape
+                    .error
+                    .as_ref()
+                    .and_then(|error| error.payload.as_ref())
+                    .is_some_and(|payload| payload.kind == crucible_ir::ir::PayloadKind::Blob)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    let document_names = document_schema_names(service, &converting, &embedded_blob_errors);
     let mut out = String::new();
     let mut structures: Vec<&ShapeId> = converting.iter().collect();
     structures.sort_by_key(|id| service.name_of(id));
@@ -46,7 +58,9 @@ pub(crate) fn emit(service: &Service) -> String {
     );
     for (id, document) in schemas {
         let member_schema = |member: &Member| {
-            if document && let Some(name) = document_names.get(&member.target) {
+            if (document || embedded_blob_errors.contains(&member.target))
+                && let Some(name) = document_names.get(&member.target)
+            {
                 name.clone()
             } else {
                 body_schema(service, &converting, member).unwrap()
@@ -184,19 +198,40 @@ pub(crate) fn schema_name(service: &Service, id: &ShapeId) -> String {
     format!("S_{}", service.name_of(id))
 }
 
-/// HTTP blob payloads already contain bytes. A late error instead carries a
-/// complete JSON document, including payloads nested through recursive shapes.
-/// Emit a second schema only where the HTTP exclusion changes conversion.
+/// A bound blob uses raw bytes at the HTTP boundary and base64 when embedded
+/// in a JSON document. Allocate a second schema where conversion differs.
 fn document_schema_names(
     service: &Service,
     converting: &BTreeSet<ShapeId>,
+    embedded_blob_errors: &BTreeSet<ShapeId>,
 ) -> BTreeMap<ShapeId, String> {
+    let mut affected = late_document_shapes(service, converting);
+    affected.extend(embedded_blob_errors.iter().cloned());
+    let mut reserved: BTreeSet<String> = converting
+        .iter()
+        .map(|id| schema_name(service, id))
+        .chain(service.operations.iter().map(|op| op.name().to_owned()))
+        .collect();
+    affected
+        .into_iter()
+        .map(|id| {
+            let mut name = format!("{}_document", schema_name(service, &id));
+            while !reserved.insert(name.clone()) {
+                name.push('_');
+            }
+            (id, name)
+        })
+        .collect()
+}
+
+/// Late errors can carry bound blobs through recursive JSON structures.
+fn late_document_shapes(service: &Service, converting: &BTreeSet<ShapeId>) -> BTreeSet<ShapeId> {
     if !service
         .operations
         .iter()
         .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
     {
-        return BTreeMap::new();
+        return BTreeSet::new();
     }
     let mut affected = BTreeSet::new();
     loop {
@@ -234,21 +269,7 @@ fn document_schema_names(
         }
     }
     affected.retain(|id| reachable.contains(id));
-    let mut reserved: BTreeSet<String> = converting
-        .iter()
-        .map(|id| schema_name(service, id))
-        .chain(service.operations.iter().map(|op| op.name().to_owned()))
-        .collect();
     affected
-        .into_iter()
-        .map(|id| {
-            let mut name = format!("{}_document", schema_name(service, &id));
-            while !reserved.insert(name.clone()) {
-                name.push('_');
-            }
-            (id, name)
-        })
-        .collect()
 }
 
 /// Whether `member` of `structure` is an operation's blob payload: its bytes
