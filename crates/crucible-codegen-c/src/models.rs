@@ -185,7 +185,12 @@ pub fn emit(service: &Service, options: &Options) -> Vec<File> {
                     let value_type = slot_type(service, &member.target, p);
                     let [set, get, has, clear, null] =
                         ["set", "get", "has", "clear", "null"].map(|h| helper(&native, h, &field));
-                    header.push_str(&format!("/** Sets {field} present; referenced data is borrowed. */\nstatic inline void {set}({native} *model, {value_type} value) {{ model->{field}.value = value; model->{field}.state = {p}_present; }}\n/** Returns the value when present, or a zero value otherwise. */\nstatic inline {value_type} {get}(const {native} *model) {{ {value_type} empty = {{0}}; return model->{field}.state == {p}_present ? model->{field}.value : empty; }}\n/** Tests value presence; null and absent both return false. */\nstatic inline bool {has}(const {native} *model) {{ return model->{field}.state == {p}_present; }}\n/** Omits this member from serialization. */\nstatic inline void {clear}({native} *model) {{ model->{field}.state = {p}_absent; }}\n/** Sets explicit JSON null for this member. */\nstatic inline void {null}({native} *model) {{ model->{field}.state = {p}_null; }}\n"));
+                    let null_docs = if member.clearable {
+                        "Clears this input member by sending explicit JSON null."
+                    } else {
+                        "Sets explicit JSON null for this member."
+                    };
+                    header.push_str(&format!("/** Sets {field} present; referenced data is borrowed. */\nstatic inline void {set}({native} *model, {value_type} value) {{ model->{field}.value = value; model->{field}.state = {p}_present; }}\n/** Returns the value when present, or a zero value otherwise. */\nstatic inline {value_type} {get}(const {native} *model) {{ {value_type} empty = {{0}}; return model->{field}.state == {p}_present ? model->{field}.value : empty; }}\n/** Tests value presence; null and absent both return false. */\nstatic inline bool {has}(const {native} *model) {{ return model->{field}.state == {p}_present; }}\n/** Omits this member from serialization. */\nstatic inline void {clear}({native} *model) {{ model->{field}.state = {p}_absent; }}\n/** {null_docs} */\nstatic inline void {null}({native} *model) {{ model->{field}.state = {p}_null; }}\n"));
                 }
             }
             Shape::List(list) => {

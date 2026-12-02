@@ -135,6 +135,9 @@ pub fn emit(service: &Service, namespace: &str) -> Vec<File> {
                         tag.push(' ');
                         tag.push_str(&text.replace("*/", "*\u{5c}/"));
                     }
+                    if member.clearable {
+                        tag.push_str(" Omit to leave unchanged or pass null to clear.");
+                    }
                     for (index, line) in tag.lines().enumerate() {
                         let text = if line.is_empty() {
                             "     *".to_string()

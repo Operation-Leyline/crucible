@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 from sdk_test_support import ROOT, describe_sdk, run, snippets, weather
-from sdk_conformance_model import qualification_model
+from sdk_conformance_model import add_clearable_inputs, qualification_model
 from sdk_cru_packages import copy_package, rename_shapes, replace_once, write_package
 from sdk_http_fixture import fixture
 
@@ -80,7 +80,7 @@ def qualify(output):
     check_snippets(output)
     package = output / "sdk"
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "php",
-        str(qualification_model(output)), "--out", str(package), "--package-name", "example/weather-client",
+        str(add_clearable_inputs(qualification_model(output))), "--out", str(package), "--package-name", "example/weather-client",
         "--namespace", "Example\\Weather")
     for path in sorted(package.rglob("*.php")):
         run(PHP, "-l", str(path))
@@ -91,7 +91,8 @@ def qualify(output):
     run(PHP, str(ROOT / "crates/crucible-codegen-php/tests/serialization.php"), env=dict(os.environ, PHP_PACKAGE=str(package)))
     with weather() as endpoint, fixture() as fixture_url:
         run(PHP, str(ROOT / "crates/crucible-codegen-php/tests/runtime.php"),
-            env=dict(os.environ, PHP_PACKAGE=str(package), WEATHER_URL=endpoint, FIXTURE_URL=fixture_url, RETRY_CASES=str(ROOT / "tests/conformance/retry.json")))
+            env=dict(os.environ, PHP_PACKAGE=str(package), WEATHER_URL=endpoint, FIXTURE_URL=fixture_url, RETRY_CASES=str(ROOT / "tests/conformance/retry.json"),
+            CLEARABLE_CASES=str(ROOT / "tests/conformance/clearable-serialization.json")))
         run(PHP, str(ROOT / "crates/crucible-codegen-php/tests/proxy.php"),
             env=dict(os.environ, PHP_PACKAGE=str(package), HTTPS_PROXY=fixture_url, https_proxy=fixture_url, NO_PROXY="", no_proxy=""))
     archives = output / "archives"

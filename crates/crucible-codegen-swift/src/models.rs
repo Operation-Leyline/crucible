@@ -1,6 +1,7 @@
 use super::{enum_constant, field, literal, method, model_name, ty};
 use crucible_codegen_common::docs;
 use crucible_ir::ir::{DocNotes, Member, Service, Shape};
+use std::collections::BTreeSet;
 
 /// Doc comment with the model's notes, then the native deprecation attribute
 /// so the compiler flags use sites.
@@ -160,6 +161,30 @@ pub fn emit(service: &Service, module: &str) -> String {
                         ));
                         parameters.push(format!("`{field}`: {value_type}"));
                     }
+                }
+                let mut used = BTreeSet::new();
+                for member in &structure.members {
+                    let field = field(&member.name);
+                    if presence(member) {
+                        used.insert(format!("{field}Presence"));
+                    }
+                    used.insert(field);
+                }
+                for member in structure.members.iter().filter(|m| m.clearable) {
+                    let field = field(&member.name);
+                    let mut chars = member.name.chars();
+                    let base = format!(
+                        "clear{}{}",
+                        chars.next().expect("member name").to_ascii_uppercase(),
+                        chars.as_str()
+                    );
+                    let mut name = base.clone();
+                    let mut suffix = 2;
+                    while !used.insert(name.clone()) {
+                        name = format!("{base}{suffix}");
+                        suffix += 1;
+                    }
+                    out.push_str(&format!("        /// Clears this input member by sending explicit JSON null.\n        public mutating func {name}() {{ self.`{field}Presence` = .null }}\n"));
                 }
                 if structure.error.is_some() {
                     out.push_str("        /// Status, request ID and retry classification of the failed response.\n        public var metadata: ErrorMetadata\n");

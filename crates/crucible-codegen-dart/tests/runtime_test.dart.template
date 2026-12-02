@@ -29,6 +29,33 @@ WeatherClient client(Fake transport, {int maxAttempts = 3, TokenProvider? token,
   WeatherClient(ClientConfig(endpoint:'http://127.0.0.1', transport:transport, maxAttempts:maxAttempts,
     baseDelay:Duration.zero, token:token, middleware:middleware, timeout:timeout));
 void main() {
+  test('clearable member and JSON payload request states', () async {
+    final fake = Fake((_, request, read) => response(204, ''));
+    final sdk = client(fake);
+    final rows = (jsonDecode(clearableCases) as Map)['cases'] as List;
+    for (final row in rows) {
+      final input = switch (row['expect']['states']['description']) {
+        'absent' => const UpdateClearableInput(),
+        'null' => const UpdateClearableInput().clearDescription(),
+        'value' => const UpdateClearableInput(description: 'set'),
+        _ => throw StateError('Unexpected clearable test state'),
+      };
+      await sdk.updateClearable(input);
+    }
+    for (final input in [
+      const UpdateClearablePayloadInput(),
+      const UpdateClearablePayloadInput().clearValue(),
+      const UpdateClearablePayloadInput(value: ClearablePayload(marker: 'set')),
+    ]) {
+      await sdk.updateClearablePayload(input);
+    }
+    await sdk.updateOptionalPayload(const UpdateOptionalPayloadInput(valuePresence: Field.nullValue()));
+    expect(fake.requests.map((request) => request.body == null ? null : utf8.decode(request.body!)), [
+      ...rows.map((row) => row['expect']['json']),
+      null, 'null', '{"marker":"set"}', null,
+    ]);
+    expect(fake.requests[rows.length + 1].headers['content-type'], 'application/json');
+  });
   test('public auth and dot labels', () async {
     final public = Fake((_, request, read) {
       expect(request.headers.containsKey('authorization'), isFalse);

@@ -1,6 +1,7 @@
 use super::{enum_constant, field, literal, ty};
 use crucible_codegen_common::docs;
 use crucible_ir::ir::{DocNotes, Member, Service, Shape, SimpleKind};
+use std::collections::BTreeSet;
 
 /// Doc comment with the model's notes, then the native deprecation attribute
 /// so the compiler flags use sites.
@@ -167,6 +168,34 @@ pub fn emit(service: &Service) -> String {
                 let params = if params.is_empty() {String::new()} else {format!("{{{}}}", params.join(", "))};
                 let initialization = if initializers.is_empty() { String::new() } else { format!(" : {}", initializers.join(", ")) };
                 out.push_str(&format!("  const {name}({params}){initialization};\n"));
+                let mut used = BTreeSet::new();
+                for member in &structure.members {
+                    let field = field(&member.name);
+                    if member.optional_on_client() {
+                        used.insert(format!("{field}Presence"));
+                    }
+                    used.insert(field);
+                }
+                for member in structure.members.iter().filter(|m| m.clearable) {
+                    let base = format!("clear{}", variant(&field(&member.name)));
+                    let mut method = base.clone();
+                    let mut suffix = 2;
+                    while !used.insert(method.clone()) {
+                        method = format!("{base}{suffix}");
+                        suffix += 1;
+                    }
+                    out.push_str(&format!("  /// Returns a copy that clears this member by sending JSON null.\n  {name} {method}() => {name}(\n"));
+                    for other in &structure.members {
+                        let field = field(&other.name);
+                        if other.name == member.name {
+                            out.push_str(&format!("    {field}Presence: const wire.Field.nullValue(),\n"));
+                        } else {
+                            let parameter = if other.optional_on_client() { format!("{field}Presence") } else { field };
+                            out.push_str(&format!("    {parameter}: this.{parameter},\n"));
+                        }
+                    }
+                    out.push_str("  );\n");
+                }
                 out.push_str(&format!("  factory {name}.fromWire(core.Object? value, wire.WireContext context{}) {{\n    {}wire.wireObject(value);\n    return {name}(\n", if error {", {errors.ErrorMetadata metadata = const errors.ErrorMetadata()}"} else {""}, if structure.members.is_empty() { "" } else { "final object = " }));
                 for member in &structure.members {
                     out.push_str(&format!("      {}{}: context.{}<{}>({}, object),\n", field(&member.name), if member.optional_on_client() { "Presence" } else { "" }, if member.optional_on_client() {"optional"} else {"read"}, ty(service, &member.target), literal(&member.name)));

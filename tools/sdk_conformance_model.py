@@ -59,3 +59,29 @@ def qualification_model(output):
     (package / "conformance.cru").write_text(EXTRA, encoding="utf-8", newline="\n")
     add_operations(package, "RetrySafe", "RetryUnsafe", "PublicPing")
     return package
+
+
+def add_clearable_inputs(package):
+    """Exercise member and whole JSON payload clearing in an installed SDK."""
+    (package / "clearable.cru").write_text('''anonymous operation UpdateClearable {
+    http PATCH "/clearable" -> 204
+    input {
+        clearable description?: string
+        other?: string
+    }
+}
+
+structure ClearablePayload { marker: string }
+
+anonymous operation UpdateClearablePayload {
+    http PATCH "/clearable-payload" -> 204
+    input { @payload clearable value?: ClearablePayload }
+}
+
+anonymous operation UpdateOptionalPayload {
+    http PATCH "/optional-payload" -> 204
+    input { @payload value?: ClearablePayload }
+}
+''', encoding="utf-8", newline="\n")
+    add_operations(package, "UpdateClearable", "UpdateClearablePayload", "UpdateOptionalPayload")
+    return package

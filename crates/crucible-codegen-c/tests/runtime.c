@@ -136,6 +136,60 @@ static weather_client *client_new(weather_client_config settings) {
     weather_client *client = NULL; weather_error error = {0};
     good(weather_client_new(&settings, &client, &error), &error); return client;
 }
+static weather_status send_clearable(void *user, const weather_request *request, bool read_body,
+    const weather_scope *scope, weather_arena *arena, weather_response *response, weather_error *error) {
+    const weather_string expected = *(const weather_string *)user;
+    good(weather_scope_check(scope, error), error);
+    check(!read_body && request->has_body == (expected.data != NULL), "Clearable request body presence");
+    if (expected.data) {
+        weather_string actual = {(const char *)request->body.data, request->body.length};
+        check(weather_string_equal(actual, expected), "Clearable request body bytes");
+        check(equal(header(request, "content-type"), "application/json"), "Clearable JSON content type");
+    }
+    respond(arena, response, 204, VIEW(""), error);
+    return weather_ok;
+}
+static void clearable_cases(void) {
+    weather_arena *arena = weather_arena_new();
+    const weather_json *rows = get(fixture(arena, "CLEARABLE_CASES"), "cases");
+    weather_string expected = {0};
+    weather_client_config settings = config(NULL);
+    settings.send = send_clearable; settings.transport_user = &expected;
+    weather_client *client = client_new(settings);
+    weather_error error = {0};
+    for (size_t i = 0; i < weather_json_size(rows); ++i) {
+        const weather_json *row = get(weather_json_at(rows, i), "expect");
+        const weather_string state = text(get(get(row, "states"), "description"));
+        weather_models_update_clearable_input input = {0};
+        if (equal(state, "null")) weather_models_update_clearable_input_null_description(&input);
+        else if (equal(state, "value")) weather_models_update_clearable_input_set_description(&input, VIEW("set"));
+        else check(equal(state, "absent"), "Unknown clearable state");
+        expected = text(get(row, "json"));
+        weather_result result = {0};
+        good(weather_client_call(client, VIEW("UpdateClearable"), &input, NULL, NULL, &result, &error), &error);
+        weather_result_free(&result);
+    }
+    weather_models_update_clearable_payload_input input = {0};
+    weather_models_clearable_payload value = {0};
+    weather_models_clearable_payload_set_marker(&value, VIEW("set"));
+    const weather_string payloads[] = {{0}, VIEW("null"), VIEW("{\"marker\":\"set\"}")};
+    for (size_t i = 0; i < sizeof(payloads) / sizeof(payloads[0]); ++i) {
+        expected = payloads[i];
+        if (i == 1) weather_models_update_clearable_payload_input_null_value(&input);
+        if (i == 2) weather_models_update_clearable_payload_input_set_value(&input, &value);
+        weather_result result = {0};
+        good(weather_client_call(client, VIEW("UpdateClearablePayload"), &input, NULL, NULL, &result, &error), &error);
+        weather_result_free(&result);
+    }
+    weather_models_update_optional_payload_input optional = {0};
+    weather_models_update_optional_payload_input_null_value(&optional);
+    expected = (weather_string){0};
+    weather_result result = {0};
+    good(weather_client_call(client, VIEW("UpdateOptionalPayload"), &optional, NULL, NULL, &result, &error), &error);
+    weather_result_free(&result);
+    weather_client_free(client);
+    weather_arena_free(arena);
+}
 static void shared_cases(void) {
     weather_arena *arena = weather_arena_new(); weather_error error = {0};
     const weather_json *rows = fixture(arena, "RETRY_CASES");
@@ -381,6 +435,7 @@ static void real_http(void) {
       weather_client_free(client); }
 }
 int main(void) {
+    clearable_cases();
     shared_cases(); runtime_cases(); real_http();
     puts("C shared fixtures, typed models, cancellation, pagination and native HTTP passed"); return 0;
 }

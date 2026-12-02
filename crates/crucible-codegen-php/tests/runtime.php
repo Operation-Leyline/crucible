@@ -25,6 +25,23 @@ final class Fake implements HttpTransport {
 function sdk(Fake $fake, int $maxAttempts = 3, ?Closure $token = null,array $middleware = [],float $timeout = 5): WeatherClient {
     return new WeatherClient(new ClientConfig(endpoint:'http://127.0.0.1',transport:$fake,maxAttempts:$maxAttempts,baseDelay:0,token:$token,middleware:$middleware,timeout:$timeout));
 }
+$fake = new Fake(fn() => new HttpResponse(204, [], ''));
+$client = sdk($fake);
+$rows = json_decode(file_get_contents(getenv('CLEARABLE_CASES')), true, flags: JSON_THROW_ON_ERROR)['cases'];
+foreach ($rows as $row) {
+    $value = match ($row['expect']['states']['description']) { 'absent' => Absent::Value, 'null' => null, 'value' => 'set' };
+    $client->updateClearable(new \Example\Weather\UpdateClearableInput(description: $value));
+}
+check(array_map(fn($request) => $request->body, $fake->requests) === array_column(array_column($rows, 'expect'), 'json'), 'Clearable member request states');
+$fake = new Fake(fn() => new HttpResponse(204, [], ''));
+$client = sdk($fake);
+foreach ([Absent::Value, null, new \Example\Weather\ClearablePayload(marker: 'set')] as $value) {
+    $client->updateClearablePayload(new \Example\Weather\UpdateClearablePayloadInput(value: $value));
+}
+$client->updateOptionalPayload(new \Example\Weather\UpdateOptionalPayloadInput(value: null));
+check(array_map(fn($request) => $request->body, $fake->requests) === [null, 'null', '{"marker":"set"}', null], 'Clearable JSON payload request states');
+check($fake->requests[1]->headers['content-type'] === 'application/json', 'Content type of a cleared payload');
+
 $fake = new Fake(function($attempt, $request): HttpResponse {
     check(!isset($request->headers['authorization']), 'Public operation has no bearer header');
     return new HttpResponse(204, [], '');

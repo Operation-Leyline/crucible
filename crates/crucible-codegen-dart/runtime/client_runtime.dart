@@ -238,8 +238,9 @@ final class ClientRuntime {
       headers['content-type'] = 'application/json';
     }
     if (bindings['payload'] case final List payload) {
-      final value = values[wireString(payload[0])];
-      if (value != null) {
+      final member = wireString(payload[0]);
+      final value = values[member];
+      if (value != null || (bindings['clearablePayload'] == true && values.containsKey(member))) {
         final kind = bindings['payloadKind'] ?? 'blob';
         final bytes = kind == 'string' ? Uint8List.fromList(utf8.encode(wireString(value)))
             : kind == 'document' ? Uint8List.fromList(utf8.encode(exactJsonEncode(codec.document(_payloadTarget(wireString(op['input']), payload), value, encode: true))))

@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 from sdk_test_support import ROOT, describe_sdk, run, snippets, weather
-from sdk_conformance_model import qualification_model
+from sdk_conformance_model import add_clearable_inputs, qualification_model
 from sdk_cru_packages import copy_package, rename_shapes, replace_once, write_package
 from sdk_http_fixture import fixture
 
@@ -48,7 +48,7 @@ def qualify(output):
     error_documentation(output)
     package = output / "sdk"
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "ruby",
-        str(qualification_model(output)), "--out", str(package), "--package-name", "weather_client",
+        str(add_clearable_inputs(qualification_model(output))), "--out", str(package), "--package-name", "weather_client",
         "--module-name", "Weather")
     for source in sorted(package.rglob("*.rb")):
         run(RUBY, "-c", str(source))
@@ -57,6 +57,7 @@ def qualify(output):
         run(RUBY, "-I", str(package / "lib"), str(ROOT / "crates/crucible-codegen-ruby/tests/runtime.rb"),
             env=dict(os.environ, WEATHER_URL=endpoint, FIXTURE_URL=fixture_url,
                      RETRY_CASES=str(ROOT / "tests/conformance/retry.json"),
+                     CLEARABLE_CASES=str(ROOT / "tests/conformance/clearable-serialization.json"),
                      HEADER_CASES=str(ROOT / "tests/conformance/header-lists.json")))
         run(RUBY, "-I", str(package / "lib"), str(ROOT / "crates/crucible-codegen-ruby/tests/proxy.rb"),
             env=dict(os.environ, http_proxy=fixture_url, https_proxy=fixture_url, HTTP_PROXY=fixture_url,

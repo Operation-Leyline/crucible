@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 
 from sdk_cru_packages import copy_package, rename_shapes, replace_once
+from sdk_conformance_model import add_clearable_inputs
 from sdk_native_docs_model import qualification_model
 from sdk_http_fixture import fixture
 from sdk_test_support import ROOT, describe_sdk, run, snippets, weather
@@ -166,7 +167,7 @@ def qualify(output):
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "cpp",
         str(ROOT / "tests/models/roles-granted-by"), "--out", str(output / "roles"),
         "--package-name", "notes_client", "--namespace", "notes")
-    model = qualification_model(output)
+    model = add_clearable_inputs(qualification_model(output))
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "cpp",
         str(model), "--out", str(package), "--package-name", "weather_client",
         "--namespace", "crucible_generated")
@@ -236,6 +237,7 @@ endforeach()
     with weather() as endpoint, fixture() as fixture_url:
         run(str(executable(consumer_build, "runtime")), env=dict(runtime_env, WEATHER_URL=endpoint,
             FIXTURE_URL=fixture_url, RETRY_CASES=str(ROOT / "tests/conformance/retry.json"),
+            CLEARABLE_CASES=str(ROOT / "tests/conformance/clearable-serialization.json"),
             HEADER_CASES=str(ROOT / "tests/conformance/header-lists.json")))
         run(str(executable(consumer_build, "proxy")), env=dict(runtime_env, https_proxy=fixture_url,
             HTTPS_PROXY=fixture_url, http_proxy=fixture_url, HTTP_PROXY=fixture_url, no_proxy="", NO_PROXY=""))

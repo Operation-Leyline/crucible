@@ -36,6 +36,24 @@ def sdk(fake, **config)
   Weather::WeatherClient.new(ClientConfig.new(endpoint: 'https://example.invalid', transport: fake, base_delay: 0, **config))
 end
 
+# Check the generated request path against the same three-state corpus as Rust and TypeScript.
+clearable = Fake.new { HttpResponse.new(204, headers: {}, body: '') }
+client = sdk(clearable)
+rows = JSON.parse(File.read(ENV.fetch('CLEARABLE_CASES'))).fetch('cases')
+rows.each do |row|
+  value = {'absent' => UNSET, 'null' => nil, 'value' => 'set'}.fetch(row.fetch('expect').fetch('states').fetch('description'))
+  client.update_clearable(UpdateClearableInput.new(description: value))
+end
+check(clearable.requests.map(&:body) == rows.map { |row| row.fetch('expect').fetch('json') }, 'Clearable member request states')
+payload = Fake.new { HttpResponse.new(204, headers: {}, body: '') }
+client = sdk(payload)
+[UNSET, nil, ClearablePayload.new(marker: 'set')].each do |value|
+  client.update_clearable_payload(UpdateClearablePayloadInput.new(value: value))
+end
+client.update_optional_payload(UpdateOptionalPayloadInput.new(value: nil))
+check(payload.requests.map(&:body) == [nil, 'null', '{"marker":"set"}', nil], 'Clearable JSON payload request states')
+check(payload.requests[1].headers['content-type'] == 'application/json', 'Content type of a cleared payload')
+
 codec = Weather.codec
 fake = Fake.new do |_, request|
   check(!request.headers.key?('authorization'), 'Public operation has no bearer header')

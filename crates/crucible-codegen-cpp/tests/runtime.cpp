@@ -23,7 +23,36 @@ struct Fake : Transport {
 };
 ClientConfig config(const std::shared_ptr<Transport>& transport = {}) { ClientConfig result; result.endpoint = "https://example.invalid"; result.transport = transport; result.base_delay = 0; return result; }
 std::string bytes(const Blob& value) { std::string result; for (const auto byte : value) result += static_cast<char>(byte); return result; }
+static void clearable_cases() {
+    const auto rows = fixture("CLEARABLE_CASES");
+    const auto fake = std::make_shared<Fake>([](unsigned, const HttpRequest&) { return HttpResponse{204, {}, ""}; });
+    WeatherClient client(config(fake));
+    std::vector<std::optional<std::string>> expected;
+    for (const auto& row : rows.at("cases").array()) {
+        const auto& expect = row.at("expect");
+        const auto& state = expect.at("states").at("description").string();
+        UpdateClearableInput input{};
+        if (state == "null") input.clear_description();
+        else if (state == "value") input.description = Field<std::string>{"set"};
+        else check(state == "absent", "Unknown clearable state");
+        client.update_clearable(input);
+        expected.emplace_back(expect.at("json").string());
+    }
+    UpdateClearablePayloadInput payload{};
+    client.update_clearable_payload(payload);
+    payload.clear_value();
+    client.update_clearable_payload(payload);
+    payload.value = Field<ClearablePayload>{ClearablePayload{"set"}};
+    client.update_clearable_payload(payload);
+    client.update_optional_payload(UpdateOptionalPayloadInput{Field<ClearablePayload>::null()});
+    expected.insert(expected.end(), {std::nullopt, "null", R"({"marker":"set"})", std::nullopt});
+    check(fake->requests.size() == expected.size(), "Clearable request count");
+    for (std::size_t i = 0; i < expected.size(); ++i)
+        check(fake->requests[i].body == expected[i], "Clearable request body states");
+    check(fake->requests[expected.size() - 3].headers.at("content-type") == "application/json", "Clearable JSON content type");
+}
 int main() {
+    clearable_cases();
     {
         const auto model = Codec<models::DebugModel>::decode(Json::parse(R"({"label":"visible","secret":"SECRET-MEMBER","ticket":"SECRET-TARGET","nested":{"label":"nested-visible","secret":"SECRET-NESTED"},"items":[{"secret":"SECRET-LIST"}],"values":["SECRET-ELEMENT"],"choice":{"secret":"SECRET-UNION"},"enumeration":"SECRET-ENUM"})"), schema().context("example.weather#DebugModel"));
         const auto text = debug_string(model);

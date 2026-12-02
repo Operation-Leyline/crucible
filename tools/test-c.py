@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 
 from sdk_cru_packages import add_operations, copy_package, rename_shapes, write_package
+from sdk_conformance_model import add_clearable_inputs
 from sdk_native_docs_model import qualification_model
 from sdk_http_fixture import fixture
 from sdk_test_support import ROOT, describe_sdk, run, snippets, weather
@@ -111,7 +112,7 @@ def models(output):
         generate(ROOT / "tests/models" / fixture_name, output / name, f"{prefix}_client", prefix)
     # Payload Content-Type precedence, from the model shared with the Python generator's tests.
     generate(ROOT / "tests/models/payload-bindings", output / "payload", "payload_client", "payload")
-    source = qualification_model(output)
+    source = add_clearable_inputs(qualification_model(output))
     (source / "header.cru").write_text(HEADER_ECHO + FLOAT_HEADER_ECHO, encoding="utf-8", newline="\n")
     add_operations(source, "HeaderEcho", "FloatHeaderEcho")
     generate(source, output / "sdk")
@@ -297,6 +298,7 @@ endforeach()
     with weather() as endpoint, fixture() as fixture_url:
         run(str(executable(consumer_build, "runtime")), env=dict(runtime_env, WEATHER_URL=endpoint,
             FIXTURE_URL=fixture_url, RETRY_CASES=str(ROOT / "tests/conformance/retry.json"),
+            CLEARABLE_CASES=str(ROOT / "tests/conformance/clearable-serialization.json"),
             HEADER_CASES=str(ROOT / "tests/conformance/header-lists.json"), MALFORMED_CASES=str(ROOT / "tests/conformance/malformed-errors.json")))
         run(str(executable(consumer_build, "proxy")), env=dict(runtime_env, https_proxy=fixture_url,
             HTTPS_PROXY=fixture_url, http_proxy=fixture_url, HTTP_PROXY=fixture_url, no_proxy="", NO_PROXY=""))

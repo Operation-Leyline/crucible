@@ -11,7 +11,7 @@ import time
 
 from sdk_test_support import ROOT, describe_sdk, run, snippets, weather
 from sdk_error_docs_fixture import error_docs_fixture, required_document_model
-from sdk_conformance_model import qualification_model
+from sdk_conformance_model import add_clearable_inputs, qualification_model
 from sdk_cru_packages import copy_package, rename_shapes, replace_once, write_package
 
 SWIFT = os.environ.get("SWIFT", "swift")
@@ -207,7 +207,7 @@ def qualify(output):
     qualify_error_documentation(output)
     package = output / "sdk"
     scratch = Path(os.environ.get("SWIFT_TEST_SCRATCH", output / "build")).resolve()
-    generate(qualification_model(output), package)
+    generate(add_clearable_inputs(qualification_model(output)), package)
     manifest = package / "Package.swift"
     manifest.write_text(manifest.read_text().replace(
         'resources: [.process("Resources")])]',
@@ -219,6 +219,7 @@ def qualify(output):
     with weather() as endpoint, fixture() as fixture_url:
         swift("test", package, scratch, env=dict(os.environ, WEATHER_URL=endpoint,
             FIXTURE_URL=fixture_url, RETRY_CASES=str(ROOT / "tests/conformance/retry.json"),
+            CLEARABLE_CASES=str(ROOT / "tests/conformance/clearable-serialization.json"),
             HEADER_CASES=str(ROOT / "tests/conformance/header-lists.json"),
             SERIALIZATION_CASES=str(ROOT / "tests/conformance/serialization.json")))
     void_path = void_package(output)

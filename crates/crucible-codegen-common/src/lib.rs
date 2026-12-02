@@ -211,6 +211,13 @@ pub fn schema(service: &Service, field: impl Fn(&str) -> String) -> Value {
             "request":bindings(&op.request),"response":bindings(&op.response),"errors":op.errors.iter().map(ToString::to_string).collect::<Vec<_>>(),
             "safe":op.readonly || op.idempotent || op.idempotency_token.is_some(),"token":op.idempotency_token,"pagination":pagination,
             "bearer":op.auth.iter().any(|id|service.is_bearer(id))});
+        if let Some(payload) = &op.request.payload
+            && payload.kind == crucible_ir::ir::PayloadKind::Document
+            && let Some(Shape::Structure(input)) = op.input.as_ref().and_then(|id| service.shape(id))
+            && input.member(&payload.member).is_some_and(|member| member.clearable)
+        {
+            value["request"]["clearablePayload"] = json!(true);
+        }
         if !op.uri.greedy_labels.is_empty() { value["greedyLabels"] = json!(op.uri.greedy_labels); }
         (op.name().into(),value)
     }).collect();
