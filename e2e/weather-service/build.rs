@@ -149,6 +149,13 @@ fn main() {
             .unwrap(),
     )
     .unwrap();
+    let streams = "../../tests/models/versioned-stream";
+    println!("cargo::rerun-if-changed={streams}");
+    std::fs::write(
+        out.join("versioned_stream.rs"),
+        crucible_build::model(streams).server().render().unwrap(),
+    )
+    .unwrap();
     // The same model with an addition that reaches a hooked shape: an
     // operation whose output reaches `Label`, whose size the migration to v4
     // retypes by hook, and a member appended to `Label`. Copied from

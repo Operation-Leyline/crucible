@@ -624,6 +624,11 @@ impl Undo<'_> {
                 e.values.retain(|v| v.name != value);
                 wires
             }
+            Some(Shape::Union(union)) if union.member(value).is_some() => {
+                union.members.retain(|member| member.name != value);
+                self.changed.insert(enumeration.clone());
+                return;
+            }
             _ => (None, None),
         };
         let (Some(added), downgraded) = wires else {

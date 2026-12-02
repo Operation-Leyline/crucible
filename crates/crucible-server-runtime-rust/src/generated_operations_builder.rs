@@ -2,13 +2,14 @@ use crate::OperationMetadata;
 use crate::error::{Error, Result};
 use crate::operation::{Input, Operation, Output, Segment, ServiceInfo};
 use crate::operations::{
-    Entry, Invoke, MissingOperations, OlderVersion, OperationOutput, Operations, OutputFromJson,
-    decode, decode_bound, decode_json, output_from_json,
+    Entry, Invoke, InvokeStream, MissingOperations, OlderVersion, OperationOutput, Operations,
+    OutputFromJson, decode, decode_bound, decode_json, output_from_json,
 };
 use crate::validate::Validator;
 use crate::versioning::{
     self, ApiVersion, Conversion, Downgrade, DowngradeError, HookFn, Hooks, Upgrade,
 };
+use futures_util::StreamExt;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -30,7 +31,7 @@ pub struct OperationsBuilder {
 pub(crate) struct Versioned {
     version: ApiVersion,
     name: &'static str,
-    /// Not served at this version: a stream.
+    /// The chain contains a conversion that cannot be served.
     refused: bool,
     /// Served by the handler of the last version that had the operation,
     /// named for a missing-handler report; otherwise by the current one.
@@ -42,6 +43,36 @@ pub(crate) struct Versioned {
 
 /// Builds an older version's entry from the entry that serves it.
 type BuildEntry = Box<dyn Fn(&Entry, &'static ServiceInfo, &Arc<Hooks>) -> Entry + Send + Sync>;
+
+fn stream_entry<O, S, Fut>(
+    implementation: Arc<S>,
+    call: impl Fn(Arc<S>, O::Input) -> Fut + Send + Sync + 'static,
+) -> Entry
+where
+    O: Operation,
+    O::Output: crate::validate::Validate,
+    S: Send + Sync + 'static,
+    Fut: Future<Output = Result<crate::EventStream<O::Output>>> + Send + 'static,
+{
+    let mut registered = entry::<O, S, _>(implementation.clone(), |_, _| async {
+        Err(Error::internal("stream registered as a unary operation"))
+    });
+    registered.output_from_json = None;
+    registered.metadata.replays_output = false;
+    registered.invoke_stream = Some(Arc::new(move |input| {
+        let input = match input.into_any().downcast::<O::Input>() {
+            Ok(input) => *input,
+            Err(_) => {
+                return Box::pin(std::future::ready(Err(Error::internal(
+                    "stream input type mismatch",
+                ))));
+            }
+        };
+        let future = call(implementation.clone(), input);
+        Box::pin(async move { Ok(crate::StreamingOutput::new(future.await?.erase())) })
+    }));
+    registered
+}
 
 /// The entry for `O`, served by `call` on `implementation`.
 fn entry<O, S, Fut>(
@@ -97,24 +128,10 @@ impl OperationsBuilder {
         S: Send + Sync + 'static,
         Fut: Future<Output = Result<crate::EventStream<O::Output>>> + Send + 'static,
     {
-        let mut registered = entry::<O, S, _>(implementation.clone(), |_, _| async {
-            Err(Error::internal("stream registered as a unary operation"))
-        });
-        registered.output_from_json = None;
-        registered.metadata.replays_output = false;
-        registered.invoke_stream = Some(Arc::new(move |input| {
-            let input = match input.into_any().downcast::<O::Input>() {
-                Ok(input) => *input,
-                Err(_) => {
-                    return Box::pin(std::future::ready(Err(Error::internal(
-                        "stream input type mismatch",
-                    ))));
-                }
-            };
-            let future = call(implementation.clone(), input);
-            Box::pin(async move { Ok(crate::StreamingOutput::new(future.await?.erase())) })
-        }));
-        self.operations.entries.insert(O::INFO.name, registered);
+        self.operations.entries.insert(
+            O::INFO.name,
+            stream_entry::<O, S, Fut>(implementation, call),
+        );
         self
     }
     /// Registers `O`, served by `call` on `implementation`. Generated code
@@ -183,6 +200,27 @@ impl OperationsBuilder {
         self
     }
 
+    /// Registers a stream handler kept by a release that removed the operation.
+    #[doc(hidden)]
+    pub fn add_legacy_stream<O, S, Fut>(
+        mut self,
+        version: ApiVersion,
+        release: &'static ServiceInfo,
+        implementation: Arc<S>,
+        call: impl Fn(Arc<S>, O::Input) -> Fut + Send + Sync + 'static,
+    ) -> Self
+    where
+        O: Operation,
+        O::Output: crate::validate::Validate,
+        S: Send + Sync + 'static,
+        Fut: Future<Output = Result<crate::EventStream<O::Output>>> + Send + 'static,
+    {
+        let mut entry = stream_entry::<O, S, Fut>(implementation, call);
+        entry.errors = Some(release);
+        self.legacy.insert((version, O::INFO.name), entry);
+        self
+    }
+
     /// Registers `Old`, an operation as an older `version` declared it,
     /// served through `chain` (that version's conversion and every later
     /// one's, oldest first) by `Current`: the current operation, or, with
@@ -190,10 +228,37 @@ impl OperationsBuilder {
     /// Generated.
     #[doc(hidden)]
     pub fn add_versioned<Old: Operation, Current: Operation>(
+        self,
+        version: ApiVersion,
+        chain: &'static [&'static Conversion],
+        served_by: Option<(ApiVersion, &'static str)>,
+    ) -> Self
+    where
+        Old::Output: serde::de::DeserializeOwned,
+    {
+        self.add_versioned_with::<Old, Current>(version, chain, served_by, None)
+    }
+
+    /// Registers a historical stream with a pull-based item downgrade.
+    #[doc(hidden)]
+    pub fn add_versioned_stream<Old: Operation, Current: Operation>(
+        self,
+        version: ApiVersion,
+        chain: &'static [&'static Conversion],
+        served_by: Option<(ApiVersion, &'static str)>,
+    ) -> Self
+    where
+        Old::Output: serde::de::DeserializeOwned + crate::validate::Validate,
+    {
+        self.add_versioned_with::<Old, Current>(version, chain, served_by, Some(Validator::check))
+    }
+
+    fn add_versioned_with<Old: Operation, Current: Operation>(
         mut self,
         version: ApiVersion,
         chain: &'static [&'static Conversion],
         served_by: Option<(ApiVersion, &'static str)>,
+        validate_item: Option<ItemValidator<Old::Output>>,
     ) -> Self
     where
         Old::Output: serde::de::DeserializeOwned,
@@ -213,7 +278,13 @@ impl OperationsBuilder {
             served_by,
             hooks,
             entry: Box::new(move |current, service, hooks| {
-                versioned_entry::<Old, Current>(current, service, chain, hooks.clone())
+                versioned_entry::<Old, Current>(
+                    current,
+                    service,
+                    chain,
+                    hooks.clone(),
+                    validate_item,
+                )
             }),
         });
         self
@@ -224,9 +295,34 @@ impl OperationsBuilder {
     /// Keep its description and metadata, but use the current typed codecs.
     #[doc(hidden)]
     pub fn add_versioned_identity<Old: Operation, Current: Operation>(
+        self,
+        version: ApiVersion,
+        chain: &'static [&'static Conversion],
+    ) -> Self
+    where
+        Old::Output: serde::de::DeserializeOwned,
+    {
+        self.add_identity_with::<Old, Current>(version, chain, None)
+    }
+
+    /// Reuses the current stream codecs for an identical historical operation.
+    #[doc(hidden)]
+    pub fn add_versioned_stream_identity<Old: Operation, Current: Operation>(
+        self,
+        version: ApiVersion,
+        chain: &'static [&'static Conversion],
+    ) -> Self
+    where
+        Old::Output: serde::de::DeserializeOwned + crate::validate::Validate,
+    {
+        self.add_identity_with::<Old, Current>(version, chain, Some(Validator::check))
+    }
+
+    fn add_identity_with<Old: Operation, Current: Operation>(
         mut self,
         version: ApiVersion,
         chain: &'static [&'static Conversion],
+        validate_item: Option<ItemValidator<Old::Output>>,
     ) -> Self
     where
         Old::Output: serde::de::DeserializeOwned,
@@ -239,7 +335,7 @@ impl OperationsBuilder {
                 || !conversion.errors.is_empty()
                 || conversion.refused.is_some()
         }) {
-            return self.add_versioned::<Old, Current>(version, chain, None);
+            return self.add_versioned_with::<Old, Current>(version, chain, None, validate_item);
         }
         self.versioned.push(Versioned {
             version,
@@ -362,7 +458,7 @@ fn identity_entry<Old: Operation>(serving: &Entry) -> Entry {
         decode_json: serving.decode_json,
         decode_bound: serving.decode_bound,
         invoke: serving.invoke.clone(),
-        invoke_stream: None,
+        invoke_stream: serving.invoke_stream.clone(),
         output_from_json: serving.output_from_json,
         body_limit: serving.body_limit,
         upgrade: None,
@@ -372,6 +468,8 @@ fn identity_entry<Old: Operation>(serving: &Entry) -> Entry {
     }
 }
 
+type ItemValidator<T> = fn(&T) -> std::result::Result<(), crate::validate::Rejection>;
+
 /// The entry of `Old`, an older version's operation, served by `serving`
 /// through `chain`: it decodes as `Old`, converts its input up to
 /// `Current`'s, and converts the outcome back down before encoding.
@@ -380,6 +478,7 @@ fn versioned_entry<Old: Operation, Current: Operation>(
     service: &'static ServiceInfo,
     chain: &'static [&'static Conversion],
     hooks: Arc<Hooks>,
+    validate_item: Option<ItemValidator<Old::Output>>,
 ) -> Entry
 where
     Old::Output: serde::de::DeserializeOwned,
@@ -408,22 +507,32 @@ where
                 versioning::apply_with(&mut value, conversion.downgrade, &hooks).await?;
             }
             let output: Old::Output = serde_json::from_value(value).map_err(|error| {
+                let message = error.to_string();
+                let error = if validate_item.is_some() {
+                    crucible_wire::text::without_values(&message)
+                } else {
+                    std::borrow::Cow::Borrowed(message.as_str())
+                };
                 Error::internal(format!(
                     "{}: the output does not convert to its older version: {error}",
                     Old::INFO.name
                 ))
             })?;
+            if let Some(validate) = validate_item {
+                validate(&output).map_err(|_| Error::internal("invalid historical stream item"))?;
+                return Ok(Box::new(output) as Box<dyn Output>);
+            }
             Ok(Box::new(OperationOutput::<Old>(output)) as Box<dyn Output>)
         })
     });
     let classify = service.classify;
     // A legacy handler answers with its own release's errors.
     let release = serving.errors.map(|release| release.classify);
-    let downgrade_error: DowngradeError = Arc::new(move |mut error: Error| {
+    let downgrade_error = Arc::new(move |mut error: Error| {
         for conversion in chain.iter().rev() {
             for known in conversion.errors {
-                let Some(modelled) = release
-                    .and_then(|classify| classify(error.get_ref()))
+                let Some(modelled) = versioning::historical_stream_error(&error)
+                    .or_else(|| release.and_then(|classify| classify(error.get_ref())))
                     .or_else(|| classify(error.get_ref()))
                 else {
                     return error;
@@ -448,10 +557,38 @@ where
                         known.from
                     ))
                 });
+                if validate_item.is_some() {
+                    // One mapping per edge. Its result belongs to the older release.
+                    break;
+                }
             }
         }
         error
     });
+    let invoke_stream = serving
+        .invoke_stream
+        .as_ref()
+        .filter(|_| validate_item.is_some())
+        .map(|invoke| -> InvokeStream {
+            let invoke = invoke.clone();
+            let downgrade = downgrade.clone();
+            Arc::new(move |input| {
+                let future = invoke(input);
+                let downgrade = downgrade.clone();
+                Box::pin(async move {
+                    let mut stream = future.await?;
+                    if let Some(source) = stream.source.take() {
+                        stream.source = Some(crate::EventStream::from_try_stream(source.then(
+                            move |item| {
+                                let downgrade = downgrade.clone();
+                                async move { downgrade(item?).await }
+                            },
+                        )));
+                    }
+                    Ok(stream)
+                })
+            })
+        });
     Entry {
         info: Old::INFO,
         // The interceptors see the current version's input, and a replay
@@ -467,12 +604,15 @@ where
         decode_json: decode_json::<Old>,
         decode_bound: decode_bound::<Old>,
         invoke: serving.invoke.clone(),
-        invoke_stream: None,
+        invoke_stream,
         output_from_json: serving.output_from_json,
         body_limit: serving.body_limit,
         upgrade: Some(upgrade),
         downgrade: Some(downgrade),
-        downgrade_error: Some(downgrade_error),
+        downgrade_error: Some(DowngradeError {
+            apply: downgrade_error,
+            stream_handler: validate_item.map(|_| serving.info),
+        }),
         errors: serving.errors,
     }
 }
@@ -579,13 +719,15 @@ mod tests {
         assert!(current.metadata.idempotency_token_sent);
         assert!(current.metadata.replays_output);
 
-        let before = versioned_entry::<Untokened, Current>(&current, &SERVICE, &[], Arc::default());
+        let before =
+            versioned_entry::<Untokened, Current>(&current, &SERVICE, &[], Arc::default(), None);
         // The decoded input is the current version's, so the member is the
         // current one; but this version's clients cannot send it.
         assert_eq!(before.metadata.idempotency_token, Some(TOKEN));
         assert!(!before.metadata.idempotency_token_sent);
 
-        let since = versioned_entry::<Tokened, Current>(&current, &SERVICE, &[], Arc::default());
+        let since =
+            versioned_entry::<Tokened, Current>(&current, &SERVICE, &[], Arc::default(), None);
         assert!(since.metadata.idempotency_token_sent);
         // A replay reads the current output, which converts down as the
         // operation's own would.
@@ -627,18 +769,21 @@ mod tests {
         let current = entry::<Paged, (), _>(Arc::new(()), |_, _| std::future::ready(Ok(Unit {})));
         // The interceptors read the token from the upgraded input, which
         // names it as the current version does.
-        let renamed = versioned_entry::<Renamed, Paged>(&current, &SERVICE, &[], Arc::default());
+        let renamed =
+            versioned_entry::<Renamed, Paged>(&current, &SERVICE, &[], Arc::default(), None);
         assert_eq!(renamed.metadata.pagination, Paged::PAGINATION);
         // A version from before the operation paged still reaches one that
         // does, whose implementation asks for its cursor.
-        let unpaged = versioned_entry::<Untokened, Paged>(&current, &SERVICE, &[], Arc::default());
+        let unpaged =
+            versioned_entry::<Untokened, Paged>(&current, &SERVICE, &[], Arc::default(), None);
         assert_eq!(unpaged.metadata.pagination, Paged::PAGINATION);
     }
 
     #[test]
     fn an_older_version_is_authorized_by_the_current_requirements() {
         let current = entry::<Current, (), _>(Arc::new(()), |_, _| std::future::ready(Ok(Unit {})));
-        let before = versioned_entry::<Untokened, Current>(&current, &SERVICE, &[], Arc::default());
+        let before =
+            versioned_entry::<Untokened, Current>(&current, &SERVICE, &[], Arc::default(), None);
         // The interceptors see the current input, so the current version's
         // requirements and bindings authorize it, though the older version
         // declared none.

@@ -125,6 +125,9 @@ impl StreamingBody {
                 self.job.fail(error);
             }
             crate::permissions::answer_not_found(&mut self.job);
+            if let Err(error) = recover(|| self.job.downgrade_failure()) {
+                self.job.fail(error);
+            }
             StreamEnd::Failed
         } else {
             StreamEnd::Completed

@@ -1,0 +1,6 @@
+# Written by `crucible freeze`: each frozen release's digest. A release
+# is never edited; the build refuses one that no longer matches.
+
+[releases]
+"v1.json" = "sha256:4b244ad4558254559fe86eb0a81ad7950c01906fef891f8fb6cdfdf31b9c5252"
+"v2.json" = "sha256:cac20e6f9d76cbe0b6c3bc3be1ebc065f687b19e4b226edbfedcf654e4a7e591"

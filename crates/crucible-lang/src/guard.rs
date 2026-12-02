@@ -1069,11 +1069,29 @@ impl<'a> Context<'a> {
                     // Older clients get the downgrade error built from the
                     // new one's members: it needs every member it requires.
                     let newer = new_op.errors.iter().find(|e| e.name() == added.name());
+                    let stream =
+                        old_op.response_mode == crucible_ir::ir::ResponseMode::ServerStream;
                     if let (Some(Shape::Structure(older)), Some(Shape::Structure(newer))) = (
                         self.old.shapes.get(older),
                         newer.and_then(|id| self.new.shapes.get(id)),
                     ) {
                         for (to, from) in mapping {
+                            if stream
+                                && let (Some(target), Some(source)) =
+                                    (older.member(&to.name), newer.member(&from.name))
+                                && !crucible_policy::output_member_compatible(
+                                    (self.old, target),
+                                    (self.new, source),
+                                )
+                            {
+                                return Err(error(
+                                    from.span,
+                                    format!(
+                                        "`{}` on {} cannot supply the older stream error member `{}` on {}",
+                                        from.name, error_name.name, to.name, downgrade.name
+                                    ),
+                                ));
+                            }
                             if let (Some(target), Some(source)) =
                                 (older.member(&to.name), newer.member(&from.name))
                                 && target.required
@@ -1120,11 +1138,22 @@ impl<'a> Context<'a> {
                             ));
                         }
                     }
-                    Ok(vec![
-                        Cover::exact(old_op.id.clone(), ERROR),
-                        Cover::exact(new_op.id.clone(), ERROR),
-                        Cover::within(added, ERROR),
-                    ])
+                    if stream {
+                        Ok(vec![
+                            Cover::exact(
+                                old_op.id.with_member(&error_name.name),
+                                &["compatibility.error"],
+                            ),
+                            Cover::exact(old_op.id.clone(), &["compatibility.sdk"]),
+                            Cover::within(added, &["compatibility.sdk"]),
+                        ])
+                    } else {
+                        Ok(vec![
+                            Cover::exact(old_op.id.clone(), ERROR),
+                            Cover::exact(new_op.id.clone(), ERROR),
+                            Cover::within(added, ERROR),
+                        ])
+                    }
                 }
                 // `add Enum.VALUE downgrade OLD`
                 None => {
@@ -1148,6 +1177,23 @@ impl<'a> Context<'a> {
                                 old.shape.name(),
                                 downgrade.name,
                                 self.older
+                            ),
+                        ));
+                    }
+                    if let (Some(Shape::Union(older)), Some(Shape::Union(newer))) =
+                        (self.old.shape(&old.shape), self.new.shape(&new.shape))
+                        && let (Some(target), Some(source)) =
+                            (older.member(&downgrade.name), newer.member(value))
+                        && !crucible_policy::output_member_compatible(
+                            (self.old, target),
+                            (self.new, source),
+                        )
+                    {
+                        return Err(error(
+                            downgrade.span,
+                            format!(
+                                "union variant `{value}` cannot supply the older variant `{}`",
+                                downgrade.name
                             ),
                         ));
                     }

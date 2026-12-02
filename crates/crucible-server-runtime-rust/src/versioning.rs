@@ -105,6 +105,11 @@ pub enum Transform {
         at: &'static [Seg],
         values: &'static [(&'static str, &'static str)],
     },
+    /// A union at `at` changes tag, keeping the variant's payload.
+    MapVariant {
+        at: &'static [Seg],
+        tags: &'static [(&'static str, &'static str)],
+    },
     /// Every value at `at` becomes what the service's hook `hook` makes of
     /// it: a `reshape` or `retype` step.
     Hook {
@@ -185,6 +190,34 @@ where
     E: serde::de::DeserializeOwned + std::error::Error + Send + Sync + 'static,
 {
     serde_json::from_value::<E>(members).ok().map(Error::new)
+}
+
+/// An error constructed from a historical stream's model. It can cross
+/// another migration even when the current service has no Rust type for it.
+#[derive(Debug)]
+struct HistoricalStreamError(Box<dyn crate::ModelledError>);
+
+impl std::fmt::Display for HistoricalStreamError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl std::error::Error for HistoricalStreamError {}
+
+#[doc(hidden)]
+pub fn stream_downgrade_to<E>(members: Value) -> Option<Error>
+where
+    E: serde::de::DeserializeOwned + crate::ModelledError,
+{
+    let error = serde_json::from_value::<E>(members).ok()?;
+    Some(Error::new(HistoricalStreamError(Box::new(error))))
+}
+
+pub(crate) fn historical_stream_error(error: &Error) -> Option<&dyn crate::ModelledError> {
+    error
+        .downcast_ref::<HistoricalStreamError>()
+        .map(|error| error.0.as_ref())
 }
 
 impl Conversion {
@@ -303,7 +336,9 @@ pub(crate) fn apply(value: &mut Value, transforms: &[Transform]) {
     for transform in transforms {
         let (at, last) = match transform {
             Transform::Hook { .. } | Transform::Fill { .. } => continue,
-            Transform::Rename { at, .. } | Transform::Default { at, .. } => (*at, None),
+            Transform::Rename { at, .. }
+            | Transform::Default { at, .. }
+            | Transform::MapVariant { at, .. } => (*at, None),
             Transform::Map { at, .. } => match at.split_last() {
                 Some((last, parent)) => (parent, Some(*last)),
                 None => (*at, None),
@@ -336,6 +371,14 @@ pub(crate) fn apply(value: &mut Value, transforms: &[Transform]) {
                 match last {
                     None => swap(target),
                     Some(segment) => visit(target, &[segment], &mut swap),
+                }
+            }
+            Transform::MapVariant { tags, .. } => {
+                if let Value::Object(map) = target
+                    && let Some((from, to)) = tags.iter().find(|(from, _)| map.contains_key(*from))
+                    && let Some(payload) = map.remove(*from)
+                {
+                    map.insert((*to).to_owned(), payload);
                 }
             }
             Transform::Hook { .. } | Transform::Fill { .. } => {}
@@ -379,7 +422,13 @@ pub(crate) type Downgrade = Arc<
         + Sync,
 >;
 /// The current version's error, as an older version knows it.
-pub(crate) type DowngradeError = Arc<dyn Fn(Error) -> Error + Send + Sync>;
+#[derive(Clone)]
+pub(crate) struct DowngradeError {
+    pub(crate) apply: Arc<dyn Fn(Error) -> Error + Send + Sync>,
+    /// Streaming hooks and exception rules see the serving operation's
+    /// declarations until the failure is converted for the requested one.
+    pub(crate) stream_handler: Option<&'static crate::OperationInfo>,
+}
 
 /// Picks the version of a request that names none.
 pub type Resolver = Arc<dyn Fn(&Parts) -> Option<String> + Send + Sync>;

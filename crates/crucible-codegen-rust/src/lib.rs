@@ -170,17 +170,10 @@ pub fn generate_with_explorer_model(
         adapters.push(projected);
     }
     let mut unsupported = Diagnostics::default();
-    // Additive operations reach older projections even if their frozen release
-    // predates the operation; new streams still need historical adapters.
-    for model in adapters.iter().chain(
-        (!service.versions.is_empty())
-            .then_some(service)
-            .into_iter()
-            .chain(service.versions.iter().map(|version| &*version.service)),
-    ) {
+    for model in &adapters {
         for op in &model.operations {
             if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
-                unsupported.push(&op.id, "server-response streaming is not yet supported by MCP, the explorer, or historical-version adapters; generate a direct HTTP server without those adapters");
+                unsupported.push(&op.id, "server-response streaming is not yet supported by MCP or the explorer; generate an HTTP server without those adapters");
             }
         }
     }

@@ -72,6 +72,35 @@ fn the_versioned_fixture_matches_golden() {
     );
 }
 
+#[test]
+fn historical_operations_cannot_cross_response_cardinalities() {
+    use crucible_ir::ir::ResponseMode;
+
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models/versioned-stream");
+    for historical_unary in [false, true] {
+        let mut service = lower(&fixture);
+        let model = if historical_unary {
+            &mut *service.versions[0].service
+        } else {
+            &mut service
+        };
+        let watch = model
+            .operations
+            .iter_mut()
+            .find(|op| op.name() == "Watch")
+            .unwrap();
+        assert_eq!(watch.response_mode, ResponseMode::ServerStream);
+        watch.response_mode = ResponseMode::Unary;
+        let diagnostics = generate(&service, &Options::default())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            diagnostics.contains("response cardinality changed between unary and streaming"),
+            "{diagnostics}"
+        );
+    }
+}
+
 const V1: &str = r#"service Shop {
     version "v1"
     protocol json

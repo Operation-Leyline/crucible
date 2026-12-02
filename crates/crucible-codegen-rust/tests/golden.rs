@@ -23,7 +23,7 @@ fn response_stream_server_bindings_match_golden() {
 /// Streaming is refused only when an enabled adapter can see it.
 #[test]
 fn only_adapter_visible_streams_are_diagnosed() {
-    use crucible_ir::{Audience, ir::ResponseMode};
+    use crucible_ir::Audience;
     let internal = common::load_with("server-stream", |package| {
         for file in &mut package.files {
             file.text = file
@@ -47,27 +47,11 @@ fn only_adapter_visible_streams_are_diagnosed() {
     };
     assert!(generate(&internal, &options).is_err());
 
-    let old = common::load("server-stream");
-    let mut current = old.clone();
-    for operation in &mut current.operations {
-        operation.response_mode = ResponseMode::Unary;
-    }
-    current.versions.push(crucible_ir::ir::ApiVersion {
-        name: "old".into(),
-        service: Box::new(old.clone()),
-        release: Box::new(old),
-        steps: vec![],
-        sunset: None,
-        sunset_docs: None,
-        docs: None,
-        retired: vec![],
-        restored: vec![],
-        external: false,
-    });
-    let errors = generate(&current, &Options::default()).unwrap_err();
+    let service = common::load("server-stream");
+    let errors = generate(&service, &options).unwrap_err();
     assert!(
-        format!("{errors:?}").contains("historical-version adapters"),
-        "{errors:?}"
+        errors.to_string().contains("MCP or the explorer"),
+        "{errors}"
     );
 }
 
@@ -107,11 +91,8 @@ fn newly_added_streams_also_need_adapters_in_older_projected_releases() {
                 && op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
     );
     current.versions.push(version);
-    let errors = generate(&current, &Options::default()).unwrap_err();
-    assert!(
-        format!("{errors:?}").contains("historical-version adapters"),
-        "{errors:?}"
-    );
+    let code = generate(&current, &Options::default()).unwrap();
+    assert!(code.contains(".add_versioned_stream_identity::<old::Watch, super::Watch>"));
 }
 
 /// The typed permissions fixture with its source rewritten first.

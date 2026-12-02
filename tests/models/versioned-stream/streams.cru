@@ -1,0 +1,60 @@
+service Streams {
+    version "v3"
+    protocol json
+    operations [Watch, Probe]
+    errors [ValidationException, InternalServerException]
+}
+
+anonymous operation Watch {
+    http POST "/watch"
+    input { choice: string }
+    output stream Event
+    errors [OldFailure, MidFailure, NewFailure]
+}
+
+union Event {
+    update: Detail
+    ready: string
+    extended: string
+}
+
+structure Detail {
+    message: integer
+}
+
+error OldFailure {
+    status 409
+    message: string
+}
+
+error MidFailure {
+    status 429
+    summary: string
+}
+
+migration "v2" from "v1" {
+    rename Watch.input.mode -> choice
+    rename Event.notice -> update
+    add Watch.errors MidFailure downgrade OldFailure { message <- summary }
+    remove operation Legacy
+}
+
+error NewFailure {
+    status 503
+    detail: string
+}
+
+readonly anonymous operation Probe {
+    http GET "/probe"
+    output stream ProbeItem
+}
+
+structure ProbeItem {
+    value: string
+}
+
+migration "v3" from "v2" {
+    retype Detail.message -> integer by async hook
+    add Event.extended downgrade ready
+    add Watch.errors NewFailure downgrade MidFailure { summary <- detail }
+}

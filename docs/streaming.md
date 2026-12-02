@@ -48,6 +48,42 @@ its own bounded channel and overflow policy. Dropping the response drops its
 source, even if never consumed. Detached tasks must arrange their own
 cancellation through ownership or channel closure.
 
+## Historical API releases
+
+The Rust HTTP server serves the requested release's route and decodes its
+input before calling the current handler. The same version header selects
+the stream item and error shapes. A stream added in a newer release is also
+available on older projections. To remove a stream while serving older
+releases, declare `remove operation` and implement its legacy handler with
+the older release's `Result<EventStream<Item>>` signature.
+
+Stream items follow the usual directional output compatibility rules. An
+optional field appended to an item structure is additive. Removing an
+existing field or widening its allowed values can break older readers.
+Adding a union variant can deliver an unknown tag to those readers. Removing
+an output-only variant is safe on the wire and can still break generated SDK
+source. The wire and SDK checks both apply when a release is projected.
+
+Use a migration to rename fields or variants and to declare typed
+`reshape` or `retype` hooks where needed. An added stream union variant
+can use `add Event.progress downgrade ready` when its payload fits the
+older variant. The downgrade changes the tag and retains the payload.
+Adding a modeled error to a stream operation needs its own
+`add Watch.errors NewError downgrade OldError { message <- detail }`
+step. The same mapping applies to an HTTP opening failure and an SSE
+terminal error. Removing an error narrows the wire outcomes and can change
+the SDK error type. The existing migration limits for changes inside error
+structures apply to streams as well.
+
+The server validates each current item, applies the downgrade chain as the
+body pulls it, then validates and encodes it for the requested release. An
+async migration hook uses the same request context and total deadline as
+the producer. A failed conversion ends the stream with an error frame.
+Dropping the body cancels both the producer and any in-flight conversion.
+Response cardinality is part of the contract. For a unary-to-stream or
+stream-to-unary change, give the new operation a distinct name and keep a
+legacy handler if older releases still serve the original operation.
+
 ## TypeScript client
 
 ```ts
@@ -365,13 +401,7 @@ Rust servers, Rust clients, TypeScript web/Node clients, Python sync/async clien
 Go clients and C# clients implement profile 1. Other clients diagnose `server-streaming`
 instead of emitting a unary API. OpenAPI includes
 SSE and `x-crucible-stream` item/control metadata. Static references, explorer,
-MCP, historical server adapters, and direct invocation do not yet serve
-streams; unsupported generators or protocols refuse them. Changing response
-cardinality is a breaking change in the compatibility guard.
-
-New operations also appear in older projected releases. Adding a stream to a
-versioned service therefore needs historical adapters even when the frozen
-release predates that operation; this initial implementation diagnoses it.
+MCP, and direct invocation still refuse streams.
 
 [Backlog #389](https://github.com/Operation-Leyline/crucible/issues/389) tracks
 client parity and the remaining tooling and host qualification.

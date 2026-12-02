@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use crate::ShapeId;
-use crate::ir::{Operation, ResponseMode, Service};
+use crate::ir::{Operation, Service};
 
 /// The shared input/output/error closure when every lowered record and wire
 /// binding is identical. Missing shapes or differences, even documentation,
@@ -19,8 +19,7 @@ pub fn identical_operation_closure(
     current: &Service,
     new: &Operation,
 ) -> Option<BTreeSet<ShapeId>> {
-    if old.response_mode != ResponseMode::Unary
-        || new.response_mode != ResponseMode::Unary
+    if old.response_mode != new.response_mode
         || old.input != new.input
         || old.output != new.output
         || old.method != new.method
