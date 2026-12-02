@@ -46,6 +46,9 @@ pub fn generate(service: &Service, options: &Options) -> Result<String, Diagnost
         .require_capabilities(&capabilities())
         .err()
         .unwrap_or_default();
+    for channel in &service.channels {
+        crucible_ir::validate::channel(service, channel, &mut diagnostics);
+    }
     // OpenAPI has one operation per path/method, regardless of literal queries,
     // and forbids differently named templates at the same path hierarchy.
     let mut routes = BTreeSet::new();

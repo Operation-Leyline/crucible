@@ -295,6 +295,12 @@ fn external(service: &Service, lenient: bool) -> Result<Service, Diagnostics> {
     for channel in &result.channels {
         for target in channel.message_roots() {
             check_target(service, &channel.id, target, &mut diagnostics);
+            if matches!(service.shape(target), Some(Shape::Union(union))
+                if union.members.iter().all(|member| member.internal))
+            {
+                diagnostics.push(&channel.id,
+                    format!("audience.channel_message: message union {target} must have at least one public variant"));
+            }
         }
     }
     while let Some(id) = pending.pop() {
@@ -514,12 +520,9 @@ fn drop_dangling(service: &mut Service) -> bool {
         });
         changed |= service.operations.len() != before;
         let before = service.channels.len();
-        service.channels.retain(|channel| {
-            channel
-                .message_roots()
-                .iter()
-                .all(|id| present.contains(*id))
-        });
+        service.channels.retain(|channel| channel.message_roots().iter().all(|id| {
+            matches!(service.shapes.get(*id), Some(Shape::Union(union)) if !union.members.is_empty())
+        }));
         changed |= service.channels.len() != before;
         for op in &mut service.operations {
             let before = op.errors.len();

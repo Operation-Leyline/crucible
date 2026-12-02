@@ -626,7 +626,7 @@ impl<'a> Checker<'a> {
 
     // ---- roles.ungranted ------------------------------------------------------
 
-    /// A permission some operation requires that no role grants: no binding
+    /// A permission an operation or channel requires that no role grants: no binding
     /// could ever satisfy it. Off with `custom` (a customer's role may) and
     /// `direct` (the service grants permissions outside roles).
     fn ungranted(&mut self) {
@@ -636,14 +636,24 @@ impl<'a> Checker<'a> {
             return;
         }
         let mut required: BTreeMap<(&ShapeId, &str), &str> = BTreeMap::new();
-        for op in &service.operations {
-            for clause in op.requirements.clauses() {
+        let sites = service
+            .operations
+            .iter()
+            .map(|op| (&op.id, &op.requirements))
+            .chain(
+                service
+                    .channels
+                    .iter()
+                    .map(|channel| (&channel.id, &channel.requirements)),
+            );
+        for (site, requirements) in sites {
+            for clause in requirements.clauses() {
                 required
                     .entry((&clause.resource, clause.permission.as_str()))
-                    .or_insert(op.id.name());
+                    .or_insert(site.name());
             }
         }
-        for ((resource, permission), operation) in required {
+        for ((resource, permission), site) in required {
             if crate::roles::granted_by_any(service, resource, permission) {
                 continue;
             }
@@ -651,7 +661,7 @@ impl<'a> Checker<'a> {
                 "roles.ungranted",
                 RoleSite::Permission(resource.with_member(permission)),
                 format!(
-                    "no role grants `{permission}` on `{}`, which `{operation}` requires, so no binding could satisfy it: grant it in a role; or say the service grants permissions outside roles, `roles [..] direct`, or lets customers define roles, `roles [..] custom`",
+                    "no role grants `{permission}` on `{}`, which `{site}` requires, so no binding could satisfy it: grant it in a role; or say the service grants permissions outside roles, `roles [..] direct`, or lets customers define roles, `roles [..] custom`",
                     resource.name()
                 ),
             );

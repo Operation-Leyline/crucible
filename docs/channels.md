@@ -41,13 +41,17 @@ The path is a literal absolute URI path such as `/runner/socket`. It must be
 unique within the service and distinct from its literal HTTP GET routes.
 Use nonempty segments without labels, dot segments, percent escapes, a query,
 or a fragment. The root path `/` is also valid.
-Use a named union for each direction. A message uses the normal JSON union
+Use a named union with at least one variant for each direction. Public
+channels need a public variant in each union. A message uses the normal JSON union
 encoding, for example `{"hello":{"name":"runner-7"}}`.
 
 A service in a single-service package includes the package's channels by
 default. The service can select a subset with `channels [RunnerChannel]`.
 Use an explicit list when a package declares several services. Declare an
 `internal channel` to include it only in the server audience.
+
+Upgrade the CLI, language server, and other snapshot readers before
+committing a release snapshot that contains channels.
 
 ## Connect authentication and permissions
 

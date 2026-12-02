@@ -574,14 +574,7 @@ fn describe_inner(
         }
     }
     for channel in &service.channels {
-        for id in channel.message_roots() {
-            if !matches!(service.shape(id), Some(Shape::Union(_))) {
-                diagnostics.push(
-                    &channel.id,
-                    format!("describe.target: missing message union {id}"),
-                );
-            }
-        }
+        crucible_ir::validate::channel(service, channel, &mut diagnostics);
     }
     if !diagnostics.is_empty() {
         return Err(diagnostics);

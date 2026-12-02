@@ -28,6 +28,7 @@ pub use authorization::{
     derived_authorization_name, needs_not_found, not_found_id, permission_value_valid, permissions,
     permissions_from_ir,
 };
+pub use channels::channel;
 pub use roles::{RoleFinding, RoleList, RoleSite, roles};
 
 /// Headers the HTTP layer owns: framing and hop-by-hop headers (decision

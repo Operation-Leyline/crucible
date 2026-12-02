@@ -735,14 +735,29 @@ impl<'a> Checker<'a> {
             // A literal handshake path supplies no modeled input members.
             // Only an unscoped root wildcard, or a handler obligation, can
             // state a requirement independently of subsequent messages.
-            let available_at_connect = match clause.mode {
-                Mode::Check => resource.identifiers.len() == 1 && clause.bindings == [Binding::All],
-                Mode::Handler => clause.bindings.is_empty(),
-                Mode::Filter => false,
+            if clause.when.is_some() {
+                self.error(
+                    "permissions.channel-binding",
+                    id,
+                    Some(index),
+                    "remove `when`: a channel handshake has no input members to test",
+                );
+            }
+            let problem = match clause.mode {
+                Mode::Check if resource.identifiers.len() > 1 => Some(
+                    "use `on Resource by handler` for a nested resource: its parent identifiers cannot come from a channel handshake",
+                ),
+                Mode::Check if clause.bindings != [Binding::All] => Some(
+                    "use `on Resource(*)` or `on Resource by handler`: a channel handshake cannot bind message members",
+                ),
+                Mode::Handler if !clause.bindings.is_empty() => Some(
+                    "remove the bindings from `by handler`: the connect handler supplies the resource",
+                ),
+                Mode::Filter => Some("`filters` belongs on a listing operation"),
+                _ => None,
             };
-            if !available_at_connect || clause.when.is_some() {
-                self.error("permissions.channel-binding", id, Some(index),
-                    "connect requirements cannot read message members or filter a listing; use `on Resource(*)` for a root resource, or `on Resource by handler`");
+            if let Some(problem) = problem {
+                self.error("permissions.channel-binding", id, Some(index), problem);
             }
             if !seen.insert((
                 &clause.resource,

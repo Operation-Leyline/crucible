@@ -1096,6 +1096,9 @@ impl<'a> Lowerer<'a> {
         let others = self.reached_by_other_services(probe.id.name());
         let mut drafts = probe.clone();
         drafts.operations.retain(|op| !others.contains(&op.id));
+        drafts
+            .channels
+            .retain(|channel| !others.contains(&channel.id));
         // The enum names the service's resources; a draft is not one yet.
         drafts.permission_types = None;
         for (id, permissions) in &self.declared_permissions {
@@ -1133,11 +1136,12 @@ impl<'a> Lowerer<'a> {
         self.report_permission_findings(findings);
     }
 
-    /// The operations and resources other services of the package reach:
-    /// the operations they list, the resources under the roots they list,
-    /// and the operations attached to those.
+    /// The operations, channels and resources other services reach:
+    /// the declarations they list, the resources under the roots they list,
+    /// and the operations attached to those resources.
     fn reached_by_other_services(&self, chosen: &str) -> BTreeSet<ShapeId> {
         let mut operations: BTreeSet<&str> = BTreeSet::new();
+        let mut channels: BTreeSet<&str> = BTreeSet::new();
         let mut roots: BTreeSet<&str> = BTreeSet::new();
         for decl in self.decls.values() {
             let Decl::Service(block) = &decl.item.decl else {
@@ -1149,6 +1153,7 @@ impl<'a> Lowerer<'a> {
             for clause in &block.clauses {
                 let into = match clause.name.name.as_str() {
                     "operations" => &mut operations,
+                    "channels" => &mut channels,
                     "resources" => &mut roots,
                     _ => continue,
                 };
@@ -1161,7 +1166,7 @@ impl<'a> Lowerer<'a> {
             }
         }
         let mut reached = BTreeSet::new();
-        if operations.is_empty() && roots.is_empty() {
+        if operations.is_empty() && channels.is_empty() && roots.is_empty() {
             return reached;
         }
         let under_root = |resource: &str| {
@@ -1174,6 +1179,9 @@ impl<'a> Lowerer<'a> {
                 continue;
             }
             match &decl.item.decl {
+                Decl::Channel(channel) if channels.contains(channel.name.name.as_str()) => {
+                    reached.insert(self.ref_id(&channel.name.name));
+                }
                 Decl::Resource(resource) if under_root(&resource.name.name) => {
                     reached.insert(self.ref_id(&resource.name.name));
                 }

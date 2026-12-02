@@ -5576,6 +5576,7 @@ impl<'a> Lowerer<'a> {
         let Some(decl) = chosen else {
             // Still check every declaration, so one run lists every problem.
             let lowered = self.check_unreached(&BTreeSet::new(), &[], &JsonMap::new(), &[]);
+            self.unreached_channels(&[], &[], &mut BTreeMap::new());
             self.report_unplaced();
             let shapes = std::mem::take(&mut self.shapes);
             let operations: Vec<&IrOperation> = lowered.iter().collect();
@@ -6009,15 +6010,19 @@ impl<'a> Lowerer<'a> {
         // its errors, default pagination and auth, and the shared rules.
         let errors = service.errors.clone();
         let unreached = self.check_unreached(&included, &errors, &pagination, &auth);
+        let mut probe = service.clone();
+        probe.channels = self.unreached_channels(&service.channels, &auth, &mut probe.auth_schemes);
         // Every structure is lowered now, so which are used as types is known.
         self.report_unplaced();
-        let mut probe = service.clone();
         probe.operations = unreached;
         probe.shapes = std::mem::take(&mut self.shapes);
         self.check_unreached_permissions(&probe);
         let mut issues = crucible_ir::Diagnostics::default();
         for operation in &probe.operations {
             crucible_ir::validate::operation(&probe, operation, &mut issues);
+        }
+        for channel in &probe.channels {
+            crucible_ir::validate::channel(&probe, channel, &mut issues);
         }
         for issue in issues.iter() {
             self.error_at(&issue.shape, &issue.message);

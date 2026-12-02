@@ -52,11 +52,12 @@ fn generated_describe_json_lists_channel_contracts() {
 #[test]
 fn unfinished_infrastructure_reports_channels() {
     let service = common::load("channels");
-    let error = Generator::Cdk {
-        bindings: crucible_codegen::ProvisioningBindings {
-            resources: Default::default(),
+    let error = crucible_codegen_cdk::emit(
+        &service,
+        &crucible_codegen_infra::Plan {
+            resources: Vec::new(),
         },
-        options: crucible_codegen::CdkOptions {
+        &crucible_codegen::CdkOptions {
             package_name: "test-channels".into(),
             package_version: "1.0.0".into(),
             author: "Test".into(),
@@ -64,8 +65,7 @@ fn unfinished_infrastructure_reports_channels() {
             license: "MIT".into(),
             targets: Default::default(),
         },
-    }
-    .emit(&service)
+    )
     .unwrap_err()
     .to_string();
     assert!(error.contains("RunnerChannel"));

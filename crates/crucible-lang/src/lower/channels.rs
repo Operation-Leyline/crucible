@@ -61,6 +61,29 @@ impl<'a> Lowerer<'a> {
         channels
     }
 
+    /// Lower drafts for diagnostics without adding them to the service contract.
+    pub(super) fn unreached_channels(
+        &mut self,
+        reached: &[Channel],
+        default_auth: &[ShapeId],
+        auth_schemes: &mut BTreeMap<ShapeId, AuthScheme>,
+    ) -> Vec<Channel> {
+        let declarations: Vec<_> = self
+            .decls
+            .values()
+            .filter(|decl| {
+                decl.file < self.own_files
+                    && matches!(&decl.item.decl, Decl::Channel(channel)
+                if !reached.iter().any(|bound| bound.id.name() == channel.name.name))
+            })
+            .copied()
+            .collect();
+        declarations
+            .into_iter()
+            .filter_map(|decl| self.channel(decl, default_auth, auth_schemes))
+            .collect()
+    }
+
     fn channel(
         &mut self,
         decl: DeclRef<'a>,

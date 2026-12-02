@@ -133,7 +133,7 @@ pub fn unsupported_channels(service: &Service) -> Diagnostics {
 
 /// Select and resolve model members once, before invoking any emitter.
 pub fn resolve(service: &Service, bindings: &Bindings) -> Result<Plan, Diagnostics> {
-    let mut diagnostics = unsupported_channels(service);
+    let mut diagnostics = Diagnostics::default();
     let mut names = BTreeSet::new();
     let mut resources = Vec::new();
     if bindings.resources.is_empty() {

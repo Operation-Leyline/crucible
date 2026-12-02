@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Diagnostics;
-use crate::ir::{Segment, Service, Shape};
+use crate::ir::{Channel, Segment, Service, Shape};
 
 pub(super) fn validate(service: &Service, diagnostics: &mut Diagnostics) {
     let mut ids = BTreeSet::new();
@@ -12,9 +12,7 @@ pub(super) fn validate(service: &Service, diagnostics: &mut Diagnostics) {
         }
         let path_site = channel.id.with_member("path");
         let path = channel.path.as_str();
-        if !static_path(path) {
-            diagnostics.push(&path_site, "a channel path must be an absolute literal URI path with no empty or dot segments, percent escapes, query, fragment or labels");
-        }
+        self::channel(service, channel, diagnostics);
         if let Some(previous) = paths.insert(path, &channel.id) {
             diagnostics.push(
                 &path_site,
@@ -42,24 +40,37 @@ pub(super) fn validate(service: &Service, diagnostics: &mut Diagnostics) {
                 );
             }
         }
-        for (direction, id) in [
-            ("client", &channel.client_message),
-            ("server", &channel.server_message),
-        ] {
-            if !matches!(service.shape(id), Some(Shape::Union(_))) {
-                diagnostics.push(
-                    &channel.id,
-                    format!("channel {direction} message must name a union: {id}"),
-                );
-            }
+    }
+}
+
+/// Checks one declaration independently of the service's routing table.
+pub fn channel(service: &Service, channel: &Channel, diagnostics: &mut Diagnostics) {
+    if !static_path(&channel.path) {
+        diagnostics.push(&channel.id.with_member("path"),
+            "a channel path must be an absolute literal URI path with no empty or dot segments, percent escapes, query, fragment or labels");
+    }
+    for (direction, id) in [
+        ("client", &channel.client_message),
+        ("server", &channel.server_message),
+    ] {
+        match service.shape(id) {
+            Some(Shape::Union(union)) if !union.members.is_empty() => {}
+            Some(Shape::Union(_)) => diagnostics.push(
+                &channel.id,
+                format!("channel {direction} message union {id} must have at least one variant"),
+            ),
+            _ => diagnostics.push(
+                &channel.id,
+                format!("channel {direction} message must name a union: {id}"),
+            ),
         }
-        for scheme in &channel.auth {
-            if !service.auth_schemes.contains_key(scheme) {
-                diagnostics.push(
-                    &channel.id,
-                    format!("channel names unknown authentication scheme {scheme}"),
-                );
-            }
+    }
+    for scheme in &channel.auth {
+        if !service.auth_schemes.contains_key(scheme) {
+            diagnostics.push(
+                &channel.id,
+                format!("channel names unknown authentication scheme {scheme}"),
+            );
         }
     }
 }

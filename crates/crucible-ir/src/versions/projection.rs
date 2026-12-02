@@ -1595,8 +1595,8 @@ impl Undo<'_> {
     }
 }
 
-/// Every shape the operations' inputs, outputs and errors and the
-/// service's errors reach, as the audience projection computes it.
+/// Shapes reached from HTTP operations, channel messages, service errors,
+/// and explicit exports.
 fn reached(service: &Service) -> BTreeSet<ShapeId> {
     crate::audience::reached(
         &service.shapes,

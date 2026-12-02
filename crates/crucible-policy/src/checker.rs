@@ -246,12 +246,23 @@ impl Checker<'_> {
             if old.path != new.path {
                 self.push("compatibility.channel", &old.id, "channel path changed");
             }
-            if new.internal
-                && self.external_old.is_some_and(|service| {
-                    service.channels.iter().any(|channel| channel.id == old.id)
-                })
-            {
-                self.push("compatibility.channel", &old.id, "channel became internal");
+            let was_public = self
+                .external_old
+                .is_some_and(|service| service.channels.iter().any(|channel| channel.id == old.id));
+            if was_public {
+                if new.internal {
+                    self.push("compatibility.channel", &old.id, "channel became internal");
+                } else {
+                    for target in new.message_roots() {
+                        if self.new.shape(target).is_some_and(Shape::internal) {
+                            self.push(
+                                "compatibility.channel",
+                                &old.id,
+                                format!("public channel message union {target} became internal"),
+                            );
+                        }
+                    }
+                }
             }
             let tightened_auth = !new.auth.is_empty()
                 && (old.auth.is_empty()
@@ -286,6 +297,10 @@ impl Checker<'_> {
                     "channel connect gained a permission requirement",
                 );
             }
+            // Each channel has its own extensible envelope. The same union
+            // can be an ordinary payload inside a different channel.
+            self.seen.clear();
+            let first = self.report.findings.len();
             self.shape(
                 &old.client_message,
                 &new.client_message,
@@ -294,6 +309,12 @@ impl Checker<'_> {
                 None,
             );
             self.server_messages(&old.id, &old.server_message, &new.server_message);
+            // HTTP migrations can account for an ordinary shape finding,
+            // but their conversions never apply to a channel frame.
+            for finding in &mut self.report.findings[first..] {
+                finding.rule = "compatibility.channel-message".into();
+                finding.message = format!("channel `{}`: {}", old.id.name(), finding.message);
+            }
         }
     }
 
