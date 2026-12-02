@@ -200,8 +200,10 @@ framing, invalid item data, and EOF without a terminal produce
 and opening error body. The default is 1 MiB and the minimum is 256 bytes.
 URLSession decompresses gzip and deflate before the SDK checks the decoded
 size. Compression integrity checks follow the platform's URLSession behavior.
-Eligible failures can retry during opening. Reading a successful response
-never replays the operation. Streaming calls use `URLSessionTransport`.
+Decoding failures reported by URLSession raise `StreamProtocolError`.
+The opening retry policy covers eligible failures, including recognized
+network interruptions. Reading a successful response never replays the
+operation. Streaming calls use `URLSessionTransport`.
 
 See the [response stream profile](../streaming.md).
 
