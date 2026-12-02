@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "generator": "crucible",
   "generatorVersion": "0.10.1",
-  "generatorChanges": 36,
+  "generatorChanges": 37,
   "language": "rust",
   "package": "weather-sdk",
   "packageVersion": "1.2.3",

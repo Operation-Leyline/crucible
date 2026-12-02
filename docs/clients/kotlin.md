@@ -139,6 +139,10 @@ has no URL. Recognized errors with malformed fields retain the code page. The
 property is added only for configured services; a configured error member cannot
 claim the same property name.
 
+If an optional input member is marked `clearable`, use `client.update { clearDescription() }`
+to send JSON null for `description`. Leave the property untouched to omit it, or
+assign `description = "New description"` to send a replacement value.
+
 Optional members expose `T?`. A builder tracks assignment internally: leaving a
 property untouched omits it, assigning `null` sends explicit null, and assigning
 a value sends that value. Use `hasLocation()` when the distinction matters on a

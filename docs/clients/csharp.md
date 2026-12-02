@@ -132,6 +132,10 @@ have no URL. Recognized errors with malformed fields retain the code page. This
 property is added only for configured services; a configured error member cannot
 claim the same property name.
 
+If an optional input member is marked `clearable`, call `input.ClearDescription()`
+to send JSON null for `description`. A fresh input omits the property, and
+`input.Description = "New description"` sends a replacement value.
+
 Optional members expose ordinary nullable properties: assign `input.Name = "London"`
 and read `output.Caption` directly. A property left untouched is absent; assigning
 `null` makes it explicitly null. For advanced control, its companion

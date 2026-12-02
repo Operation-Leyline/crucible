@@ -13,7 +13,10 @@ use crucible_ir::ShapeId;
 use crucible_ir::ir::{Service, Shape, SimpleKind};
 
 use crate::surface::identifier;
-use crate::{Options, async_method_name, client_name, field, literal, pages_method_name, pascal};
+use crate::{
+    Options, async_method_name, clear_methods, client_name, field, literal, pages_method_name,
+    pascal,
+};
 
 const INDENT: &str = "    ";
 
@@ -365,7 +368,27 @@ fn input(values: &mut Literal<'_>, call: &Call<'_>, body: &mut String) -> String
         return String::new();
     };
     body.push_str(&provenance(call));
-    body.push_str(&format!("var input = {};\n\n", values.expr(node, "")));
+    let mut clears = Vec::new();
+    let mut initial = node.clone();
+    if let Kind::Structure(members) = &mut initial.kind
+        && let Some(shape) = values.service.shape(node.target)
+    {
+        let methods = clear_methods(shape, values.service.name_of(node.target));
+        members.retain(|(member, value)| {
+            if matches!(value.kind, Kind::Null)
+                && let Some(method) = methods.get(member.name.as_str())
+            {
+                clears.push(method.clone());
+                return false;
+            }
+            true
+        });
+    }
+    body.push_str(&format!("var input = {};\n", values.expr(&initial, "")));
+    for method in clears {
+        body.push_str(&format!("input.{method}();\n"));
+    }
+    body.push('\n');
     "input".to_owned()
 }
 

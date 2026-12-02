@@ -83,6 +83,10 @@ optional member is absent or null; `HasRequestId()` distinguishes absence, and
 Required fields remain native public fields and their getters return those
 values directly. Setters do not change the modeled defaults or validation.
 
+If an optional input member is marked `clearable`, call `input.ClearDescription()`
+to send JSON null for `description`. A fresh input omits the member, and
+`input.SetDescription("New description")` sends a replacement value.
+
 Optional fields use `Optional[T]`: its zero value omits a member, `Some(value)`
 sends a value, and `Null[T]()` sends JSON null. This also applies to client
 optional input members settled by lowering. Required output members

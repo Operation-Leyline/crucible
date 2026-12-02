@@ -232,3 +232,9 @@ id = 36
 languages = ["go", "java", "kotlin", "csharp", "swift", "dart", "php", "ruby", "cpp", "c", "r"]
 kind = "patch"
 summary = "SDKs read header-bound response and error members only from the corresponding HTTP headers."
+
+[[change]]
+id = 37
+languages = ["go", "java", "kotlin", "csharp"]
+kind = "additive"
+summary = "Go, Java, Kotlin, and C# SDKs expose explicit clear methods for clearable operation input members."

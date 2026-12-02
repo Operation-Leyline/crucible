@@ -216,6 +216,15 @@ pub fn emit(links: &Links<'_>) -> (Vec<(String, String)>, String) {
                             &[],
                         ));
                         builder.push_str(&format!("        fun unset{}() {{ {storage} = {package}.OptionalValue.unset() }}\n", variant(&f)));
+                        if m.clearable {
+                            builder.push_str(&kdoc(
+                                "        ",
+                                None,
+                                &[format!("Sends explicit null for {}.", code(&m.name))],
+                                &[],
+                            ));
+                            builder.push_str(&format!("        fun clear{}() {{ {storage} = {package}.OptionalValue.of(null) }}\n", variant(&f)));
+                        }
                         build.push_str(&format!("            {storage} = {storage},\n"));
                         copy.push_str(&format!("        builder.{storage} = {storage}\n"));
                         (storage, cast)

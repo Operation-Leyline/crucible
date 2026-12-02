@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+from sdk_clearable import endpoint as clearable_endpoint, model as clearable_model
 from sdk_cru_packages import copy_package, rename_shapes, replace_once
 from sdk_test_support import ROOT, describe_sdk, run, snippets, weather
 
@@ -109,7 +110,13 @@ def check_snippets(output, weather_feed):
     run("dotnet", "build", str(solution), "--no-restore", "--nologo", "-v", "quiet", cwd=root)
 
 
+def clearable(output):
+    with clearable_endpoint() as endpoint:
+        consume(output, clearable_model(output), "clearable", "Example.Clearable", "Clearable.cs", (endpoint,))
+
+
 def qualify(output):
+    clearable(output)
     consume(output, version_header_model(output), "error-docs", "Example.ErrorDocs", "ErrorDocumentation.cs",
             (str(ROOT / "tests/conformance/error-docs.json"),))
     # Doc comments and ToString of the generated models; pack runs with -warnaserror, so a malformed comment fails.

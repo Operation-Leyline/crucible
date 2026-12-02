@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 from sdk_test_support import describe_sdk, generator_command, snippets
+from sdk_clearable import endpoint as clearable_endpoint, model as clearable_model
 
 ROOT = Path(__file__).resolve().parents[1]
 GO = os.environ.get("GO", "go")
@@ -19,7 +20,24 @@ def run(*args, **kwargs):
     subprocess.run(generator_command(args), cwd=kwargs.pop("cwd", ROOT), check=True, **kwargs)
 
 
+def clearable(output):
+    package = output / "clearable-sdk"
+    run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "go",
+        str(clearable_model(output)), "--out", str(package),
+        "--module-path", "example.com/clearable", "--package-name", "clearable")
+    consumer = output / "clearable-consumer"
+    consumer.mkdir()
+    (consumer / "go.mod").write_text(
+        'module example.com/clearable-consumer\n\ngo 1.24.0\n'
+        'require example.com/clearable v0.0.0\n'
+        'replace example.com/clearable => ../clearable-sdk\n', encoding="utf-8")
+    shutil.copyfile(ROOT / "crates/crucible-codegen-go/tests/clearable_test.go", consumer / "clearable_test.go")
+    with clearable_endpoint() as endpoint:
+        run(GO, "test", "-count=1", "-v", "./...", cwd=consumer, env=dict(os.environ, CLEARABLE_URL=endpoint))
+
+
 def qualify(output):
+    clearable(output)
     error_docs = output / "error-docs"
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "go",
         str(version_header_model(output)), "--out", str(error_docs),

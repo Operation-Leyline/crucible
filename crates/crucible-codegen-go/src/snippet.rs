@@ -420,6 +420,44 @@ fn provenance(call: &Call<'_>) -> String {
     }
 }
 
+fn input(values: &mut Literal<'_>, call: &Call<'_>, body: &mut String) -> String {
+    let Some(node) = &call.input else {
+        return format!("{}Unit{{}}", values.qualifier);
+    };
+    body.push_str(&provenance(call));
+    let mut clears = Vec::new();
+    let mut initial = node.clone();
+    if let Kind::Structure(members) = &mut initial.kind
+        && let Some(shape @ Shape::Structure(s)) = values.service.shape(node.target)
+        && members
+            .iter()
+            .any(|(member, value)| member.clearable && matches!(value.kind, Kind::Null))
+    {
+        let methods = accessors(shape, s);
+        members.retain(|(member, value)| {
+            if member.clearable && matches!(value.kind, Kind::Null) {
+                let index = s
+                    .members
+                    .iter()
+                    .position(|m| m.name == member.name)
+                    .unwrap();
+                clears.push(methods[index][4].clone().expect("clearable member"));
+                return false;
+            }
+            true
+        });
+    }
+    body.push_str(&format!(
+        "\tinput := {}\n",
+        values.expr(&initial, "\t", false)
+    ));
+    for method in clears {
+        body.push_str(&format!("\tinput.{method}()\n"));
+    }
+    body.push('\n');
+    "input".to_owned()
+}
+
 /// The local variable a modelled error is matched into: the type's name
 /// in lower camel case, unless that is a keyword or a name the program
 /// already uses.
@@ -507,17 +545,7 @@ pub(crate) fn snippets(
 
     let mut values = Literal::new(service, &q);
     let mut body = start.clone();
-    let argument = match &call.input {
-        Some(node) => {
-            body.push_str(&provenance(call));
-            body.push_str(&format!(
-                "\tinput := {}\n\n",
-                values.expr(node, "\t", false)
-            ));
-            "input".to_owned()
-        }
-        None => format!("{q}Unit{{}}"),
-    };
+    let argument = input(&mut values, call, &mut body);
     let output_shape = operation
         .output
         .as_ref()
@@ -633,17 +661,7 @@ pub(crate) fn snippets(
     let paginated = call.pages.map(|pages| {
         let mut values = Literal::new(service, &q);
         let mut body = start.clone();
-        let argument = match &call.input {
-            Some(node) => {
-                body.push_str(&provenance(call));
-                body.push_str(&format!(
-                    "\tinput := {}\n\n",
-                    values.expr(node, "\t", false)
-                ));
-                "input".to_owned()
-            }
-            None => format!("{q}Unit{{}}"),
-        };
+        let argument = input(&mut values, call, &mut body);
         body.push_str(&format!(
             "\t// Each page is one response; the paginator sends `{}` for the next.\n",
             pages.paginated.input_token

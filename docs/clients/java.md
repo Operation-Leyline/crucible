@@ -145,6 +145,10 @@ remain omitted until assigned, even when the model declares a default.
 Reusing a builder creates fresh mutable defaults for each result. Explicitly
 supplied values retain normal Java reference semantics.
 
+If an optional input member is marked `clearable`, call `builder.clearDescription()`
+to send JSON null for `description`. A fresh builder omits the member, and
+`builder.description("New description")` sends a replacement value.
+
 A builder setter accepts the native type; not calling it omits an optional
 member, while passing `null` sends explicit null. Accessors return the value or
 `null`. The public presence fields remain available for advanced code that must

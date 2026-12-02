@@ -175,7 +175,12 @@ impl Literal<'_> {
                 }
                 let mut out = format!("{class} {{\n");
                 for (member, value) in members {
-                    let name = escape(&field(&member.name));
+                    let native = field(&member.name);
+                    if member.clearable && matches!(value.kind, Kind::Null) {
+                        out.push_str(&format!("{inner}clear{}()\n", variant(&native)));
+                        continue;
+                    }
+                    let name = escape(&native);
                     // A local variable shadows the builder's property of
                     // the same name: `client` is the snippet's.
                     let target = if name == "client" {

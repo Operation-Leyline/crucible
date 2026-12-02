@@ -387,13 +387,15 @@ internal sealed partial class ClientRuntime : IDisposable
             foreach (var m in request["body"]!.AsArray()) { var key = Text(m)!; if (values.ContainsKey(key)) obj[key] = values[key]?.DeepClone(); }
             body = Encoding.UTF8.GetBytes(obj.ToJsonString(JsonOptions)); headers["Content-Type"] = "application/json";
         }
-        if (request["payload"] is JsonArray payload && values[Text(payload[0])!] is JsonNode encoded)
+        if (request["payload"] is JsonArray payload
+            && values.TryGetPropertyValue(Text(payload[0])!, out var encoded)
+            && (encoded is not null || Flag(request["clearablePayload"])))
         {
             body = Text(request["payloadKind"]) switch
             {
-                "string" => StrictUtf8.GetBytes(encoded.GetValue<string>()),
-                "document" => Encoding.UTF8.GetBytes(encoded.ToJsonString(JsonOptions)),
-                _ => Convert.FromBase64String(encoded.GetValue<string>())
+                "string" => StrictUtf8.GetBytes(encoded!.GetValue<string>()),
+                "document" => Encoding.UTF8.GetBytes(encoded?.ToJsonString(JsonOptions) ?? "null"),
+                _ => Convert.FromBase64String(encoded!.GetValue<string>())
             };
             if (!modelledContentType) headers["Content-Type"] = Text(payload[1])!;
         }

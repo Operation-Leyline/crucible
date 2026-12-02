@@ -15,8 +15,8 @@ use crucible_codegen_common::surface::Middleware;
 use crucible_ir::ir::{Service, Shape, SimpleKind};
 
 use crate::{
-    Options, accessor, client_name, field, literal, member_field, method, pages_name,
-    recursive_collection,
+    Options, accessor, clear_methods, client_name, field, literal, member_field, method,
+    pages_name, recursive_collection,
 };
 
 const INDENT: &str = "    ";
@@ -182,9 +182,18 @@ impl Literal<'_> {
             }
             Kind::Structure(members) => {
                 let class = self.model(node.target);
+                let clear = match self.service.shape(node.target) {
+                    Some(Shape::Structure(s)) => clear_methods(s, self.package),
+                    _ => BTreeMap::new(),
+                };
                 let setters: Vec<(String, String)> = members
                     .iter()
                     .map(|(member, value)| {
+                        if matches!(value.kind, Kind::Null)
+                            && let Some(method) = clear.get(member.name.as_str())
+                        {
+                            return (method.clone(), String::new());
+                        }
                         (
                             member_field(&member.name, self.package),
                             self.expr(value, &inner),

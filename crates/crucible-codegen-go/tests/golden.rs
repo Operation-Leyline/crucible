@@ -197,6 +197,45 @@ fn accessor_names_do_not_collide_with_fields_or_other_accessors() {
 }
 
 #[test]
+fn clearable_inputs_match_golden() {
+    let service = crucible_lang::load_service(&model_dir("clearable-snippets")).unwrap();
+    let options = Options {
+        metadata: Default::default(),
+        module_path: "example.com/clearable".into(),
+        package_name: "clearable".into(),
+        endpoint: None,
+    };
+    let models = emit(&service, &options)
+        .unwrap()
+        .into_iter()
+        .find(|file| file.path == "models.go")
+        .unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/clearable/models.go");
+    if std::env::var_os("CRUCIBLE_BLESS").is_some() {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, format!("{}\n", models.contents.trim_end())).unwrap();
+    }
+    assert_eq!(
+        fs::read_to_string(path)
+            .unwrap()
+            .replace("\r\n", "\n")
+            .trim_end(),
+        models.contents.trim_end()
+    );
+    let surface = crucible_codegen_go::surface(&service, &options);
+    assert!(
+        surface.operations["example.clearable#Clear"]
+            .snippet
+            .contains("input.ClearDescription()")
+    );
+    assert!(
+        surface.operations["example.clearable#Collision"]
+            .snippet
+            .contains("input.ClearDescription2()")
+    );
+}
+
+#[test]
 fn weather_matches_goldens() {
     let service = weather();
     let files = emit(

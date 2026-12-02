@@ -99,6 +99,38 @@ fn response_stream_has_native_async_api_and_owned_runtime() {
     );
 }
 #[test]
+fn clearable_inputs_match_goldens() {
+    let service = crucible_lang::load_service(&model_dir("clearable-snippets")).unwrap();
+    let files = emit(&service, &options()).unwrap();
+    for name in ["ClearInput.cs", "CollisionInput.cs"] {
+        let file = files.iter().find(|file| file.path.ends_with(name)).unwrap();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/golden/clearable")
+            .join(name);
+        if std::env::var_os("CRUCIBLE_BLESS").is_some() {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, &file.contents).unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(path).unwrap().replace("\r\n", "\n"),
+            file.contents,
+            "{name}"
+        );
+    }
+    let surface = crucible_codegen_csharp::surface(&service, &options());
+    assert!(
+        surface.operations["example.clearable#Clear"]
+            .snippet
+            .contains("input.ClearDescription();")
+    );
+    assert!(
+        surface.operations["example.clearable#Collision"]
+            .snippet
+            .contains("input.ClearDescription2();")
+    );
+}
+
+#[test]
 fn weather_matches_goldens() {
     let service = weather();
     for file in emit(&service, &options()).unwrap() {
