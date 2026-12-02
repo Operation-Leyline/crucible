@@ -169,14 +169,21 @@ bool ClientRuntime::authenticate(const Json& operation, HttpRequest& request, co
     return true;
 }
 Json ClientRuntime::apply_headers(const std::string& target, const Json& bindings, const HttpResponse& response, const Json& body) const {
-    auto object = body.object();
-    const auto& members = schema_->shape(target).at("members");
+    const auto& shape = schema_->shape(target);
+    const auto& members = shape.at("members");
+    Json::Object object;
+    std::set<std::string_view> header_members;
     for (const auto& binding : bindings.at("headers").array()) {
         const auto& pair = binding.array();
         const auto& member = pair[0].string();
+        header_members.insert(member);
         const auto found = response.headers.find(lower(pair[1].string()));
-        if (found == response.headers.end()) object.erase(member);
-        else object.insert_or_assign(member, media(header(*schema_, members.at(member), found->second, binding_format(bindings, member)), bindings, member, false));
+        if (found != response.headers.end()) object.insert_or_assign(member, media(header(*schema_, members.at(member), found->second, binding_format(bindings, member)), bindings, member, false));
+    }
+    // Structures discard unknown fields, while unions retain unknown variants.
+    const bool structure = shape.at("kind").string() == "structure";
+    for (const auto& [member, value] : body.object()) {
+        if (!header_members.contains(member) && (!structure || members.find(member))) object.emplace(member, value);
     }
     auto fields = Json(std::move(object));
     const auto* payload = bindings.find("payload");
@@ -217,8 +224,15 @@ std::pair<ErrorMetadata, std::exception_ptr> ClientRuntime::failure(const Json& 
     if (shape) {
         try {
             const auto* payload = traits->find("payload");
-            auto modeled = payload ? Json(Json::Object{{payload->array()[0].string(), payload_value(*schema_, matches[0], *traits, response.body)}}) : body;
-            const auto error = errors_(matches[0], apply_headers(matches[0], *traits, response, modeled), metadata); if (error) return {metadata, error};
+            Json modeled;
+            if (payload) {
+                Json::Object payload_fields;
+                payload_fields.emplace(payload->array()[0].string(), payload_value(*schema_, matches[0], *traits, response.body));
+                modeled = apply_headers(matches[0], *traits, response, Json(std::move(payload_fields)));
+            } else {
+                modeled = apply_headers(matches[0], *traits, response, body);
+            }
+            if (const auto error = errors_(matches[0], modeled, metadata)) return {metadata, error};
         }
         catch (const std::invalid_argument&) { /* Preserve metadata if modeled members are malformed. */ }
     }

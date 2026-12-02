@@ -29,6 +29,7 @@ if (($argv[2] ?? '') === 'serve') {
                 $headers = "HTTP/1.1 {$case['status']} Fixture\r\nConnection: close\r\nContent-Length: " . strlen($case['body']) . "\r\nx-request-id: documentation-consumer\r\n";
                 if ($case['identity'] !== null) $headers .= "x-crucible-error: {$case['identity']}\r\n";
                 if ($case['header'] !== null) $headers .= "X-Error-Reason: {$case['header']}\r\n";
+                if (isset($case['labelsHeader'])) $headers .= "X-Labels: {$case['labelsHeader']}\r\n";
                 $bytes = $headers . "\r\n" . $case['body'];
                 while ($bytes !== '') {
                     $written = fwrite($socket, $bytes);
@@ -59,6 +60,8 @@ try {
         if ($case['status'] === 200) {
             $output = $client->inspect();
             if ($output->detail !== 'from body' || $output->reason != $expectedReason) throw new RuntimeException($case['name'] . ': output reason');
+            $expectedLabels = isset($case['labelsHeader']) ? ['first', 'second'] : \Example\ErrorDocs\Runtime\Absent::Value;
+            if ($output->labels !== $expectedLabels) throw new RuntimeException($case['name'] . ': output labels');
             continue;
         }
         try { $client->inspect(); throw new RuntimeException('Expected service failure'); }

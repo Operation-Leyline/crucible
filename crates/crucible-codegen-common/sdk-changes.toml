@@ -226,3 +226,9 @@ id = 35
 languages = ["ruby", "php", "dart", "swift", "c", "cpp", "r"]
 kind = "additive"
 summary = "Ruby, PHP, Dart, Swift, C, C++, and R SDKs support clearable inputs and preserve explicit null in clearable JSON payloads."
+
+[[change]]
+id = 36
+languages = ["go", "java", "kotlin", "csharp", "swift", "dart", "php", "ruby", "cpp", "c", "r"]
+kind = "patch"
+summary = "SDKs read header-bound response and error members only from the corresponding HTTP headers."
