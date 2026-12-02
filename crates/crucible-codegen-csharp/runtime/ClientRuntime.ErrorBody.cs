@@ -23,7 +23,9 @@ internal sealed partial class ClientRuntime
         {
             var count = await wire.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, limit - bytes.Length + 1)), ct).ConfigureAwait(false);
             if (count == 0) break;
-            if (bytes.Length + count > limit) return (null, (long)limit + 1);
+            if (bytes.Length + count > limit)
+                // Unencoded stream errors can still decode modeled response headers.
+                return (gzip ? null : [], (long)limit + 1);
             bytes.Write(buffer, 0, count);
         }
         ct.ThrowIfCancellationRequested();

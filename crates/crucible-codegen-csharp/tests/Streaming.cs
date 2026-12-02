@@ -315,6 +315,19 @@ foreach (var (size, decoded) in new[] { (256, true), (257, false) })
     Check(telemetry.Bytes.SequenceEqual(new long?[] { size }), "opening error bytes " + size);
 }
 
+// An oversized unencoded body can still carry modeled error fields in its headers.
+{
+    await using var server = new RawServer(async (connection, _, _) => {
+        await connection.WriteAsync("HTTP/1.1 452 Error\r\nX-Crucible-Error: TimeFailure\r\nX-Time: 2026-10-26T00:00:00Z\r\nContent-Length: 257\r\nConnection: close\r\n\r\n"u8.ToArray());
+        await connection.WriteAsync(new byte[257]);
+    });
+    var telemetry = new TelemetryLog();
+    using var client = Client(server.Endpoint, 256, telemetry: telemetry);
+    var error = await Throws<TimeFailure>(async () => await client.PublishAsync(new PublishInput { Topic = "send" }));
+    Check(error.StatusCode == 452 && error.Value == DateTimeOffset.Parse("2026-10-26T00:00:00Z"), "oversized unencoded error preserves modeled headers");
+    Check(telemetry.Bytes.SequenceEqual(new long?[] { 257 }), "oversized unencoded error telemetry bytes");
+}
+
 // A proxy can gzip an ordinary error even when a stream requests identity.
 {
     const int limit = 256;
