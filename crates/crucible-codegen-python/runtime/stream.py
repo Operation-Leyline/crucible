@@ -234,7 +234,7 @@ class _Lifetime:
             if self.active is not None:
                 self.interrupt(self.active)
             if self.response is not None:
-                await self._close_response()
+                await asyncio.shield(self._response_cleanup())
             self.finish(self.error)
         except asyncio.CancelledError:
             pass
@@ -243,39 +243,38 @@ class _Lifetime:
         if self.closed:
             return
         self.closed = True
-        try:
-            await self._cleanup()
-        except asyncio.CancelledError as cancelled:
-            self.finish(cancelled)
-            raise
-        self.finish(error)
-
-    async def _cleanup(self) -> None:
         self.monitor.cancel()
-        # The monitor may be cancelled before it starts. Collect that result
-        # separately and prevent caller cancellation from reaching the monitor.
-        stopped = asyncio.gather(self.monitor, return_exceptions=True)
-        try:
-            await asyncio.shield(stopped)
-        except asyncio.CancelledError:
-            # Release the body without replacing the caller's cancellation
-            # if the transport itself fails during shutdown.
-            if self.response is not None:
-                await asyncio.gather(self._close_response(), return_exceptions=True)
-            raise
+        tasks = [self.monitor]
+        response_cleanup = self._response_cleanup() if self.response is not None else None
+        if response_cleanup is not None:
+            tasks.append(response_cleanup)
+        # Reap both tasks before returning. A cancelled child is a result;
+        # cancellation of the caller interrupts only the shielded wait.
+        stopped = asyncio.gather(*tasks, return_exceptions=True)
+        cancelled = None
+        while not stopped.done():
+            try:
+                await asyncio.shield(stopped)
+            except asyncio.CancelledError as interruption:
+                if cancelled is None:
+                    cancelled = interruption
+        if cancelled is not None:
+            self.finish(cancelled)
+            raise cancelled
         if not self.monitor.cancelled():
             self.monitor.result()
-        if self.response is not None:
-            await self._close_response()
+        if response_cleanup is not None:
+            response_cleanup.result()
+        self.finish(error)
 
-    async def _close_response(self) -> None:
+    def _response_cleanup(self) -> asyncio.Task[None]:
         # A response's public aclose marks it closed before awaiting transport
-        # cleanup. Keep one shielded owner so cancelling a read or watchdog
-        # cannot interrupt that cleanup and leave the connection acquired.
+        # cleanup. Both callers shield the same owner so cancellation cannot
+        # interrupt that cleanup and leave the connection acquired.
         if self._close_task is None:
             assert self.response is not None
             self._close_task = asyncio.create_task(self.response.aclose())
-        await asyncio.shield(self._close_task)
+        return self._close_task
 
     def finish(self, error: BaseException | None) -> None:
         if not self._traced and self.trace is not None:

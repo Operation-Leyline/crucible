@@ -10,7 +10,7 @@
   "service": "example.weather#Weather",
   "serviceVersion": "2026-10-01",
   "schemaSha256": "6d506a25de4e9c3af9b17009affa51c3276c279f661dab02af48cd85ed34f4fb",
-  "contentDigest": "crucible-content-2:sha256:44b006f06de692f8cd56a997bb407aa4580d971a7cc745d5f7b0abfe833b66be",
+  "contentDigest": "crucible-content-2:sha256:877fb6b52ca973a82c3af1b6b18367c2d6d0e867b0328e9545808164175f8e34",
   "source": {
     "repository": "https://example.com/weather",
     "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

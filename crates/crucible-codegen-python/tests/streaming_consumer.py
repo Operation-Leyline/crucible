@@ -718,11 +718,13 @@ class AsyncStreams(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(await asyncio.to_thread(disconnected.wait,1))
 
     async def test_task_cancel_during_stream_close(self):
-        for failed_read in (False, True):
-            with self.subTest(failed_read=failed_read):
+        for failed_read, during_body_close in ((False, False), (True, False), (False, True)):
+            with self.subTest(failed_read=failed_read, during_body_close=during_body_close):
                 loop = asyncio.get_running_loop()
                 closed = []
                 finished = []
+                closing = asyncio.Event()
+                release = asyncio.Event()
 
                 class Hook(TelemetryHook):
                     def operation_finished(self, event):
@@ -735,6 +737,9 @@ class AsyncStreams(unittest.IsolatedAsyncioTestCase):
                         yield b"data: {bad\n\n"
 
                     async def aclose(self):
+                        if during_body_close:
+                            closing.set()
+                            await release.wait()
                         closed.append(True)
 
                 async def send(request):
@@ -748,16 +753,27 @@ class AsyncStreams(unittest.IsolatedAsyncioTestCase):
                             if failed_read:
                                 await anext(stream)
                             else:
-                                loop.call_soon(asyncio.current_task().cancel, "caller")
+                                if not during_body_close:
+                                    loop.call_soon(asyncio.current_task().cancel, "caller")
                                 await stream.aclose()
 
-                        # Both paths reach the first cleanup await before the
-                        # scheduled cancel runs. The monitor has already started.
+                        # The monitor-wait cases schedule cancellation on the
+                        # closer's first suspension after it starts cleanup.
                         task = asyncio.create_task(consume_or_close())
+                        if during_body_close:
+                            try:
+                                await asyncio.wait_for(closing.wait(), 5)
+                                task.cancel("caller")
+                                await asyncio.sleep(0)
+                                task.cancel("repeat")
+                                await asyncio.sleep(0)
+                                self.assertFalse(task.done(), "the caller must wait for body cleanup")
+                            finally:
+                                release.set()
                         with self.assertRaises(asyncio.CancelledError) as caught:
                             await task
                         self.assertEqual(caught.exception.args, ("caller",))
-                        self.assertEqual(task.cancelling(), 1)
+                        self.assertEqual(task.cancelling(), 2 if during_body_close else 1)
                         self.assertEqual(closed, [True])
                         await stream.aclose()
                         self.assertEqual(finished, ["CancelledError"])
