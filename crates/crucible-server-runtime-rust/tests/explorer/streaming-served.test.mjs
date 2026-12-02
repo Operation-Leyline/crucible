@@ -34,14 +34,23 @@ async function start(operation, fetch, loadAssets) {
   return { win, app };
 }
 
-function local(operation, fetch) {
+function local(operation, fetch, configure) {
   return start(operation, fetch, (win) => {
     win.CRUCIBLE_DESCRIPTION = JSON.parse(runtime(description));
+    configure?.(win.CRUCIBLE_DESCRIPTION);
     win.CRUCIBLE_EXPLORER_CONFIG = {};
     runInNewContext(runtime(renderer), win);
     runInNewContext(runtime(tryIt), win);
   });
 }
+
+test("the native-client fallback offers unbuffered curl for streams", async () => {
+  const { app } = await local("Watch", () => assert.fail("the fallback sent a request"), (model) => {
+    model.operations["example.streams#Watch"].callable = false;
+  });
+  assert.match(app.querySelector(".cx-panel pre").textContent, /curl -i --no-buffer -X GET/);
+  assert.equal(app.querySelector("form"), null);
+});
 
 async function until(check, message) {
   const deadline = Date.now() + 3000;
@@ -167,8 +176,10 @@ test("a late terminal waits for EOF and the viewer bounds retained items", async
 
 test("malformed or interrupted streams fail explicitly and release the reader", async (t) => {
   const complete = "event: crucible.complete\ndata: {}\n\n";
+  const fullSizeFrame = `data: {"ready":"${"x".repeat(1024 * 1024 - 'data: {"ready":""}\r\n\r\n'.length)}"}\r\n\r\n`;
   for (const [name, body, expected, type] of [
     ["zero-item success", complete, /Stream completed/],
+    ["inclusive frame size", fullSizeFrame + complete, /Stream completed/],
     ["no terminal", 'data: {"ready":"first"}\n\n', /Stream truncated/],
     ["partial terminal", complete.slice(0, -1), /Stream truncated/],
     ["duplicate terminal", complete.repeat(2), /data after terminal event/],

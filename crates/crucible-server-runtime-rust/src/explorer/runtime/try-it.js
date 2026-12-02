@@ -307,7 +307,7 @@
     if (!callable(operation)) {
       const headers = new Headers(operation.protocolHeaders || {});
       const request = { url: `${base.href}${operation.uri.replace(/^\/+/, "")}`, method: operation.method, headers, body: new Uint8Array() };
-      container.append(element("p", "This stream needs curl or a native client. Supply the modeled labels and a correctly encoded payload.bin."), element("pre", curl(request), "cx-code"));
+      container.append(element("p", "This stream needs curl or a native client. Supply the modeled labels and a correctly encoded payload.bin."), element("pre", curl(request, streaming), "cx-code"));
       return;
     }
     const form = element("form", null, "cx-try-form");
