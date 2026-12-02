@@ -208,3 +208,9 @@ id = 32
 languages = ["rust", "ts", "python"]
 kind = "additive"
 summary = "Generated clients honor reason-selective retry rules on modeled errors and add bounded jitter above Retry-After for matching responses."
+
+[[change]]
+id = 33
+languages = ["python"]
+kind = "patch"
+summary = "Python response streams preserve caller task cancellation during opening timeouts and cleanup."

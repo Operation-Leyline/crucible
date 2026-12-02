@@ -188,10 +188,12 @@ class _Lifetime:
             # asyncio.timeout() scopes.
             self.interrupted = None
             interrupted.uncancel()
-        if isinstance(error, asyncio.CancelledError) and task is not None and task.cancelling() > self.baseline:
-            # The caller cancelled too: as with asyncio.timeout(), its own
-            # cancellation wins over the lifetime's error.
-            return error
+        if task is not None and task.cancelling() > self.baseline:
+            if isinstance(error, asyncio.CancelledError):
+                return error
+            if isinstance(error, httpx.TimeoutException):
+                # A coincident HTTPX timeout can mask the delivered cancellation.
+                return asyncio.CancelledError()
         if self.error is not None:
             return self.error
         if not isinstance(error, Exception):
@@ -232,31 +234,47 @@ class _Lifetime:
             if self.active is not None:
                 self.interrupt(self.active)
             if self.response is not None:
-                await self._close_response()
+                await asyncio.shield(self._response_cleanup())
             self.finish(self.error)
         except asyncio.CancelledError:
             pass
 
-    async def close(self) -> None:
+    async def close(self, error: BaseException | None) -> None:
         if self.closed:
             return
         self.closed = True
         self.monitor.cancel()
-        try:
-            await self.monitor
-        except asyncio.CancelledError:
-            pass
-        if self.response is not None:
-            await self._close_response()
+        tasks = [self.monitor]
+        response_cleanup = self._response_cleanup() if self.response is not None else None
+        if response_cleanup is not None:
+            tasks.append(response_cleanup)
+        # Reap both tasks before returning. A cancelled child is a result;
+        # cancellation of the caller interrupts only the shielded wait.
+        stopped = asyncio.gather(*tasks, return_exceptions=True)
+        cancelled = None
+        while not stopped.done():
+            try:
+                await asyncio.shield(stopped)
+            except asyncio.CancelledError as interruption:
+                if cancelled is None:
+                    cancelled = interruption
+        if cancelled is not None:
+            self.finish(cancelled)
+            raise cancelled
+        if not self.monitor.cancelled():
+            self.monitor.result()
+        if response_cleanup is not None:
+            response_cleanup.result()
+        self.finish(error)
 
-    async def _close_response(self) -> None:
+    def _response_cleanup(self) -> asyncio.Task[None]:
         # A response's public aclose marks it closed before awaiting transport
-        # cleanup. Keep one shielded owner so cancelling a read or watchdog
-        # cannot interrupt that cleanup and leave the connection acquired.
+        # cleanup. Both callers shield the same owner so cancellation cannot
+        # interrupt that cleanup and leave the connection acquired.
         if self._close_task is None:
             assert self.response is not None
             self._close_task = asyncio.create_task(self.response.aclose())
-        await asyncio.shield(self._close_task)
+        return self._close_task
 
     def finish(self, error: BaseException | None) -> None:
         if not self._traced and self.trace is not None:
@@ -406,9 +424,8 @@ class AsyncResponseStream(Generic[T], AsyncIterator[T]):
             raise
         except BaseException as error:
             error = self._lifetime.outcome(error)
-            # From here this read is only cleaning up; no aclose() from another
-            # task or watchdog may interrupt it, since nothing would withdraw
-            # that cancel request (Lifetime.close swallows it at the monitor).
+            # This read is only cleaning up. A lifetime interrupt here would
+            # leave a cancellation request that outcome() cannot withdraw.
             self._lifetime.active = None
             if isinstance(error, httpx.TransportError):
                 error = NetworkError(str(error))
@@ -459,8 +476,7 @@ class AsyncResponseStream(Generic[T], AsyncIterator[T]):
         if self._closed:
             return
         self._closed = True
-        await self._lifetime.close()
-        self._lifetime.finish(error)
+        await self._lifetime.close(error)
 
     async def aclose(self) -> None:
         """Release only this response; safe before iteration and idempotent."""
@@ -494,8 +510,7 @@ async def open_async_stream(client: AsyncClientBase, name: str, input: Any, *, t
     except BaseException as error:
         error = lifetime.outcome(error)
         lifetime.active = None
-        await lifetime.close()
-        lifetime.finish(error)
+        await lifetime.close(error)
         raise error
     finally:
         lifetime.active = None
