@@ -153,7 +153,11 @@ public final class ResponseStream<T> implements Iterator<T>, AutoCloseable {
    * Checks for another item, waiting for the response as needed.
    *
    * @return true when another item is available
+   * @throws ServiceError if the service sends a terminal error
    * @throws StreamProtocolError for malformed frames, invalid items or a missing terminal event
+   * @throws NetworkError if the transport fails or the deadline expires
+   * @throws CancellationException if the caller closes the stream before completion
+   * @throws IllegalStateException if another read is in progress
    */
   @Override public boolean hasNext() {
     enter();
@@ -165,7 +169,11 @@ public final class ResponseStream<T> implements Iterator<T>, AutoCloseable {
    *
    * @return the next typed item
    * @throws NoSuchElementException after normal completion
+   * @throws ServiceError if the service sends a terminal error
    * @throws StreamProtocolError for malformed frames, invalid items or a missing terminal event
+   * @throws NetworkError if the transport fails or the deadline expires
+   * @throws CancellationException if the caller closes the stream before completion
+   * @throws IllegalStateException if another read is in progress
    */
   @Override public T next() {
     enter();
