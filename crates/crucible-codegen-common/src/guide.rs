@@ -837,7 +837,7 @@ pub fn agents(service: &Service, surface: &Surface, guide: &Guide) -> String {
             .map(|op| code_span(&op.method))
             .collect::<Vec<_>>()
             .join(", "),
-        if surface.operations.values().any(|op| op.output.as_ref().is_some_and(|output| output.style == "async-iterator")) {
+        if surface.operations.values().any(|op| op.output.as_ref().is_some_and(|output| matches!(output.style.as_str(), "async-iterator" | "iterator" | "flow"))) {
             "Each takes its input type. Buffered methods return their output type; streaming methods resolve to a ResponseStream event iterable."
         } else {
             "Each takes its input type and returns its output type."

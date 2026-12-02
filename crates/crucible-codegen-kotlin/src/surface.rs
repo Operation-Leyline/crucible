@@ -49,7 +49,7 @@ pub fn surface(service: &Service, options: &Options) -> surface::Surface {
         if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream
             && let Some(output) = &mut entry.output
         {
-            output.type_name = format!("ResponseStream<{}>", output.type_name);
+            output.type_name = format!("{package}.ResponseStream<{}>", output.type_name);
             output.style = "flow".into();
             output.members.clear();
         }

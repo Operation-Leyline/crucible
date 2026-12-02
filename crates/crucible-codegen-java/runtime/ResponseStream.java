@@ -149,13 +149,24 @@ public final class ResponseStream<T> implements Iterator<T>, AutoCloseable {
     }
   }
 
-  /** @return true when another item is available, waiting for the response as needed */
+  /**
+   * Checks for another item, waiting for the response as needed.
+   *
+   * @return true when another item is available
+   * @throws StreamProtocolError for malformed frames, invalid items or a missing terminal event
+   */
   @Override public boolean hasNext() {
     enter();
     try { return fill(); } finally { reading.set(false); }
   }
 
-  /** @return the next typed item */
+  /**
+   * Advances the iterator to the next item.
+   *
+   * @return the next typed item
+   * @throws NoSuchElementException after normal completion
+   * @throws StreamProtocolError for malformed frames, invalid items or a missing terminal event
+   */
   @Override public T next() {
     enter();
     try {

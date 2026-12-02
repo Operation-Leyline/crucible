@@ -448,6 +448,11 @@ fn operation_javadoc(
             code(&page.output_token)
         ));
     }
+    if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
+        notes.push(format!(
+            "Iteration throws {{@link {package}.StreamProtocolError}} for malformed frames, invalid items or a missing terminal event."
+        ));
+    }
     let summary = op
         .docs
         .clone()

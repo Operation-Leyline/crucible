@@ -178,9 +178,15 @@ fn response_stream_surface_matches_golden() {
         .map(str::trim)
         .filter(|line| line.starts_with("public ") && line.contains(".ResponseStream<"))
         .collect();
+    let signatures = signatures.join("\n") + "\n";
+    let path = root.join("tests/golden/streaming/methods.txt");
+    if std::env::var_os("CRUCIBLE_BLESS").is_some() {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, &signatures).unwrap();
+    }
     assert_eq!(
-        signatures.join("\n") + "\n",
-        include_str!("golden/streaming/methods.txt")
+        fs::read_to_string(&path).unwrap().replace("\r\n", "\n"),
+        signatures
     );
     assert!(
         client
@@ -204,10 +210,12 @@ fn response_stream_surface_matches_golden() {
     );
     let surface = crucible_codegen_java::surface(&service, &config);
     let watch = &surface.operations["example.streams#Watch"];
+    let output = watch.output.as_ref().unwrap();
     assert_eq!(
-        watch.output.as_ref().unwrap().type_name,
-        "ResponseStream<example.streams.model.Progress>"
+        output.type_name,
+        "example.streams.ResponseStream<example.streams.model.Progress>"
     );
+    assert_eq!(output.style, "iterator");
     assert!(watch.snippet.contains("try (var events = client.watch())"));
     let readme = files.iter().find(|file| file.path == "README.md").unwrap();
     assert!(readme.contents.contains("maxStreamEventBytes"));

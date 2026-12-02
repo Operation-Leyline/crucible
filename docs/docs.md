@@ -1059,10 +1059,11 @@ to (Go's `weather.Optional[string]`, set with `weather.Some(value)`).
 | `fields` | `output.name` (struct fields) | Go, C++ |
 | `functions` | `name(output)`: each member's getter function | C |
 | `elements` | `output$name` | R |
-| `async-iterator` | `for await (const item of output)` (TypeScript) or `await foreach` (C#) | TypeScript and C# response streams |
+| `async-iterator` | `for await (const item of output)` (TypeScript; the native type is `models.ResponseStream<models.Item>`) or `await foreach` (C#) | TypeScript and C# response streams |
 | `async-next` | `while let Some(item) = output.next().await` | Rust response streams |
-| `iterator` | `for item in output` inside `with`; the asynchronous client returns `AsyncResponseStream` for `async with` and `async for` | Python response streams |
+| `iterator` | Python: `for item in output` inside `with`; the asynchronous client returns `AsyncResponseStream` for `async with` and `async for`. Java: `output.hasNext()` and `output.next()` within try-with-resources | Python and Java response streams |
 | `next-value` | `for output.Next()` with `output.Value()` and a final `output.Err()` check | Go response streams |
+| `flow` | `output.items.collect { item -> ... }` within `use` | Kotlin response streams |
 
 How a method is called is each language's own convention, the same for
 every operation:
