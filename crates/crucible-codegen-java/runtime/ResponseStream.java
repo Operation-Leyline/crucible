@@ -74,7 +74,7 @@ public final class ResponseStream<T> implements Iterator<T>, AutoCloseable {
   }
 
   /**
-   * Reads the opening metadata before iteration.
+   * Provides the opening HTTP metadata.
    *
    * @return the opening HTTP metadata
    */
@@ -149,7 +149,7 @@ public final class ResponseStream<T> implements Iterator<T>, AutoCloseable {
     }
   }
 
-  /** @return whether the response has a next item, blocking until it can be determined */
+  /** @return true when another item is available, waiting for the response as needed */
   @Override public boolean hasNext() {
     enter();
     try { return fill(); } finally { reading.set(false); }
