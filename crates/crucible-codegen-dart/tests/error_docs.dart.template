@@ -26,6 +26,21 @@ Future<void> main(List<String> args) async {
           throw StateError('${vector['name']}: document presence');
         }
       }
+      if ((vector['name'] as String).startsWith('required-document-')) {
+        if (error.metadata.status != 426 ||
+            error.metadata.name != 'RequiredDocumentError' ||
+            error.metadata.headers['x-error-reason'] != 'access/needed') {
+          throw StateError('${vector['name']}: lost HTTP metadata');
+        }
+        if (error is RequiredDocumentError) {
+          final explicitNull = vector['name'] == 'required-document-null';
+          if (error.data.encode() != (explicitNull ? 'null' : '{"sent":true}') ||
+              error.fallback.value != (explicitNull ? null : 'default') ||
+              error.nullDefault.value != null) {
+            throw StateError('${vector['name']}: wrong document value or default');
+          }
+        }
+      }
     } finally { client.close(); }
     if (retained.docUrl != vector['docUrl']) throw StateError('URL lifetime');
   }

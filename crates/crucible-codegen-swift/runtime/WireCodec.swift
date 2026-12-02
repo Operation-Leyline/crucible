@@ -75,8 +75,12 @@ internal struct WireCodec: Sendable {
     }
     func read<T: WireCodable>(_ target: String, _ name: String, _ object: [String: JSONValue], as: T.Type) throws -> T {
         let member = try member(target, name)
-        let value = object[name] ?? member["default"] ?? .null
-        return try T.fromWire(value, context(target).child(member))
+        let value = object[name]
+        let fallback = member["default"] ?? .null
+        if value == nil, fallback == .null, member["required"]?.flag == true {
+            throw WireError("Missing required member: \(name)")
+        }
+        return try T.fromWire(value ?? fallback, context(target).child(member))
     }
     func optional<T: WireCodable>(_ target: String, _ name: String, _ object: [String: JSONValue], as: T.Type) throws -> OptionalValue<T> {
         let member = try member(target, name)

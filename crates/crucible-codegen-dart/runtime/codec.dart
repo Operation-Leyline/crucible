@@ -66,7 +66,12 @@ final class WireContext {
   WireContext member(String name) => child(wireObject(shape['members'])[name]);
   T read<T>(String name, Map<String, Object?> values) {
     final info = wireObject(wireObject(shape['members'])[name]);
-    final value = values.containsKey(name) ? values[name] : info['default'];
+    final present = values.containsKey(name);
+    final fallback = info['default'];
+    if (!present && fallback == null && info['required'] == true) {
+      throw FormatException('Missing required member: $name');
+    }
+    final value = present ? values[name] : fallback;
     return codec.decode(value, child(info)) as T;
   }
 

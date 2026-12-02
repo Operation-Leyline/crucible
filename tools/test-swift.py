@@ -3,7 +3,6 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-from sdk_test_support import version_header_model
 from pathlib import Path
 import shutil
 import tempfile
@@ -11,6 +10,7 @@ import threading
 import time
 
 from sdk_test_support import ROOT, describe_sdk, run, snippets, weather
+from sdk_error_docs_fixture import error_docs_fixture, required_document_model
 from sdk_conformance_model import qualification_model
 from sdk_cru_packages import copy_package, rename_shapes, replace_once, write_package
 
@@ -320,9 +320,8 @@ struct Fake: VoidSDK.HTTPTransport {
 @contextmanager
 def error_documentation_fixture():
     """Use the shared oracle and strict GET /inspect server for native consumers."""
-    from sdk_error_docs_fixture import error_docs_fixture
     with tempfile.TemporaryDirectory(prefix="crucible-error-docs-") as directory:
-        with error_docs_fixture(Path(directory), root=ROOT) as (endpoint, oracle):
+        with error_docs_fixture(Path(directory), root=ROOT, required_document=True) as (endpoint, oracle):
             cases = json.loads(oracle.read_text(encoding="utf-8"))["cases"]
             yield cases, endpoint
 
@@ -332,7 +331,7 @@ def qualify_error_documentation(output):
     sdk = output / "error-docs-sdk"
     consumer = output / "error-docs-consumer"
     consumer.mkdir(parents=True, exist_ok=True)
-    generate(version_header_model(output), sdk, "Docs")
+    generate(required_document_model(output), sdk, "Docs")
     sources = consumer / "Sources/DocsConsumer"
     sources.mkdir(parents=True, exist_ok=True)
     (consumer / "Package.swift").write_text('''// swift-tools-version: 6.0
