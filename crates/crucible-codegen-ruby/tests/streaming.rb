@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+require 'socket'
 require 'streams_client'
 
 Runtime = Streams::Runtime
@@ -80,6 +81,9 @@ sdk.close
   raise 'Retry failed' unless sdk.watch { |events| events.to_a }.size == 1
   sdk.close
 end
+sdk = client('retry-after-truncated-opening', timeout: 0.5)
+raises(Runtime::DeadlineError) { sdk.watch }
+sdk.close
 
 class CustomTransport
   attr_reader :opened
@@ -158,6 +162,25 @@ body = Runtime::NetHttpStream.allocate
 body.instance_variable_set(:@events, queue)
 body.instance_variable_set(:@scope, Runtime::CallScope.new(1, nil))
 raises(Runtime::NetworkError) { body.send(:receive) }
+
+TCPServer.open('127.0.0.1', 0) do |listener|
+  transport = Runtime::NetHttpTransport.new
+  request = Runtime::HttpRequest.new(url: "http://127.0.0.1:#{listener.addr[1]}/events", method: 'GET')
+  opening = Thread.new { transport.open_stream(request, scope: Runtime::CallScope.new(5, nil)) }
+  socket = listener.accept
+  begin
+    socket.gets("\r\n\r\n")
+    closing = Thread.new { transport.close }
+    Thread.pass until closing.stop?
+    closed_early = !closing.alive?
+    socket.write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+    opening.value.close
+    closing.value
+    raise 'Transport closed before stream headers arrived' if closed_early
+  ensure
+    socket.close
+  end
+end
 
 sdk = client('close-before')
 sdk.watch.close

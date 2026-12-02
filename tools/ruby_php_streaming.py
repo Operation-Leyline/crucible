@@ -27,7 +27,7 @@ POSTS = {"post", "unsafe-oversized", "retry-throttle-header"}
 
 @contextmanager
 def server():
-    cases = {case["name"]: case for case in json.loads(VECTORS.read_text())["cases"]}
+    cases = {case["name"]: case for case in json.loads(VECTORS.read_text(encoding="utf-8"))["cases"]}
     counts = Counter()
     closed = set()
     faults = []
@@ -71,7 +71,7 @@ def server():
             wire = ITEM + COMPLETE
             if name in cases:
                 case = cases[name]
-                wire = case["wire"].encode() if "wire" in case else bytes.fromhex(case["hex"])
+                wire = case["wire"].encode("utf-8") if "wire" in case else bytes.fromhex(case["hex"])
             elif name in OPENING_ERRORS or (name == "retry" and attempt == 1):
                 status, content_type = 503, b"application/json"
                 # The HTTP identity must outrank a legacy body discriminator.
@@ -112,8 +112,10 @@ def server():
                 wire = b'{"__type":"UnrelatedError","message":"open failed"}'.ljust(257)
                 if name == "retry-throttle-header":
                     extra = b"X-Crucible-Error: Throttled\r\n"
-            elif name == "retry-truncated-opening" and attempt == 1:
+            elif name in {"retry-truncated-opening", "retry-after-truncated-opening"} and attempt == 1:
                 status, content_type, wire = 400, b"application/json", b'{"message": "partial'
+                if name == "retry-after-truncated-opening":
+                    extra = b"Retry-After: 60\r\n"
             elif name == "post":
                 wire = ITEM + b'data: {"update":{"text":"second"}}\n\n' + COMPLETE
             elif name == "late":
@@ -157,7 +159,9 @@ def server():
                 wire = ITEM.replace(b"\n", b"\r")
 
             held = name in HELD
-            truncated = name in {"interrupted", "interrupted-after-terminal"} or (name == "retry-truncated-opening" and attempt == 1)
+            truncated = name in {"interrupted", "interrupted-after-terminal"} or (
+                name in {"retry-truncated-opening", "retry-after-truncated-opening"} and attempt == 1
+            )
             length = len(wire) + (100 if held or truncated else 0)
             self.connection.sendall(
                 f"HTTP/1.1 {status} Fixture\r\nContent-Length: {length}\r\n".encode()
@@ -195,6 +199,7 @@ def server():
         "post", "late", "late-invalid-field", "duplicate-json", "interrupted", "interrupted-after-terminal", "bad-profile", "quoted-profile",
         "encoded-success", "custom", "unsafe-oversized", "crlf-over-limit", "cr-at-limit",
         "terminal-cr-at-limit", "large-set", "duplicate-set", "large-document", "cancel-buffered", "deadline-buffered",
+        "retry-after-truncated-opening",
     }
     expected = Counter({**dict.fromkeys(once, 1), **dict.fromkeys(RETRIED, 2)})
     if counts != expected:

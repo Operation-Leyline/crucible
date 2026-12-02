@@ -92,6 +92,9 @@ foreach (['retry', 'retry-truncated-opening'] as $name) {
     check(count(iterator_to_array($sdk->watch())) === 1, 'Retry failed');
     $sdk->close();
 }
+$sdk = client('retry-after-truncated-opening', timeout: 0.5);
+throws(TimeoutException::class, fn() => $sdk->watch());
+$sdk->close();
 
 $transport = new class implements StreamingHttpTransport {
     public int $opened = 0;

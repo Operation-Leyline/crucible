@@ -184,6 +184,7 @@ final class ClientRuntime
             $request = $request->withHeaders(self::headers($request->headers));
             $readBody = $bindings->get('body') !== [] || $bindings->get('payload') !== null;
             $discarded = false;
+            $retryAfter = null;
             try {
                 if ($streaming) {
                     $body = $this->transport->openStream($request, $scope);
@@ -200,6 +201,7 @@ final class ClientRuntime
                             );
                             return $stream;
                         }
+                        $retryAfter = $metadata->headers['retry-after'] ?? null;
                         $response = ResponseStream::openingError($body, $this->config->maxStreamEventBytes);
                         $discarded = $response === null;
                         $response ??= new HttpResponse($metadata->status, $metadata->headers);
@@ -213,7 +215,7 @@ final class ClientRuntime
             catch (NetworkException $error) {
                 $scope->check();
                 if (!$safe || $attempt === $attempts) throw $error;
-                $scope->sleep($this->retryDelay($attempt,null));
+                $scope->sleep($this->retryDelay($attempt,$retryAfter));
                 continue;
             }
             if (!$streaming) {

@@ -179,6 +179,7 @@ module CrucibleGenerated
           end
           request = Authentication.apply(request, op, @config, scope)
           discarded = false
+          retry_after = nil
           begin
             if streaming
               body = @transport.open_stream(request, scope: scope)
@@ -196,6 +197,7 @@ module CrucibleGenerated
                     })
                   return stream
                 end
+                retry_after = metadata.headers['retry-after']
                 response = ResponseStream.opening_error(body, @config.max_stream_event_bytes)
                 discarded = response.nil?
                 response ||= HttpResponse.new(metadata.status, headers: metadata.headers)
@@ -208,7 +210,7 @@ module CrucibleGenerated
           rescue NetworkError
             scope.check
             raise unless safe && attempt < attempts
-            scope.wait(retry_delay(attempt, nil))
+            scope.wait(retry_delay(attempt, retry_after))
             next
           end
           unless streaming

@@ -57,11 +57,11 @@ module CrucibleGenerated
         scope.wait(0.01) until @mutex.try_lock
         begin
           raise ::IOError, 'Transport is closed' if @closed
-          body = NetHttpStream.new(request, scope)
+          # Serialize header opening with close before handing the body to its owner.
+          NetHttpStream.new(request, scope).open
         ensure
           @mutex.unlock
         end
-        body.open
       end
       private
       def disconnect
