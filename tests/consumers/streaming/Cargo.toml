@@ -7,6 +7,9 @@ default-run = "streaming-consumer"
 
 [workspace]
 
+[features]
+explorer = ["crucible-server-runtime-rust/explorer"]
+
 [dependencies]
 crucible-server-runtime-rust = { path = "../../../crates/crucible-server-runtime-rust" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }

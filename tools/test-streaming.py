@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the compiled TypeScript streaming consumer against the Rust HTTP host.
+"""Run TypeScript and Explorer streaming consumers against the Rust HTTP host.
 
 tools/test-ts.sh generates and compiles the SDK first. Keep temporary output
 outside the checkout and always stop the child server, including on failure.
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
     env = {**os.environ, "CARGO_TARGET_DIR": str(target)}
-    subprocess.run(["cargo", "build", "--locked", "--manifest-path",
+    subprocess.run(["cargo", "build", "--locked", "--features", "explorer", "--manifest-path",
                     str(ROOT / "tests/consumers/streaming/Cargo.toml")], cwd=ROOT, env=env, check=True)
     binary = target / "debug" / ("streaming-consumer.exe" if os.name == "nt" else "streaming-consumer")
     with tempfile.TemporaryDirectory(prefix="crucible-streaming-") as directory:
@@ -37,7 +37,9 @@ def main():
                     time.sleep(0.05)
                 if not address:
                     raise RuntimeError(f"streaming server did not start:\n{log.read_text(encoding='utf-8')}")
-                subprocess.run(["node", "--test", "crates/crucible-codegen-ts/tests/ts/dist/streaming-live.test.js"],
+                subprocess.run(["node", "--test",
+                                "crates/crucible-codegen-ts/tests/ts/dist/streaming-live.test.js",
+                                "crates/crucible-server-runtime-rust/tests/explorer/streaming-served.test.mjs"],
                                cwd=ROOT, env={**env, "CRUCIBLE_STREAMING_URL": address}, check=True, timeout=60)
             finally:
                 process.terminate()
@@ -46,7 +48,7 @@ def main():
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait(timeout=10)
-    print("streaming: TypeScript client and Rust server passed over HTTP", flush=True)
+    print("streaming: TypeScript client and Explorer passed over Rust HTTP", flush=True)
 
 
 if __name__ == "__main__":

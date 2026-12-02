@@ -478,6 +478,15 @@
 
   function messageSection(m, op, request) {
     const title = request ? "Request" : "Response";
+    if (!request && op.stream) {
+      const stream = op.stream;
+      return h("section", { id: sectionId("response") },
+        sectionHeading(op, "response", "Response syntax"),
+        codeBlock("response syntax", responseSyntax(op), "http"),
+        h("p", {}, "Response cardinality is ", h("strong", {}, "stream"), ". Each ", code(stream.itemEvent), " event carries one ", shapeRef(m, stream.item), " value as JSON over Server-Sent Events (SSE), profile ", code(stream.profile), "."),
+        h("p", {}, "A stream ends with exactly one ", code(stream.completeEvent), " event (", code("{}"), ") or ", code(stream.errorEvent), " event (", code("type"), ", ", code("status"), ", ", code("error"), "), followed by EOF. EOF without a terminal event means the stream was interrupted."),
+        h("p", {}, "The service request deadline continues after opening. Cancel the request or close the SDK stream to stop reading. Cancellation at the client does not guarantee that remote work has stopped. After opening, clients do not reconnect or replay the request."));
+    }
     const b = request ? op.request : op.response;
     const { shape, all, parameters, body } = splitMembers(m, request ? op.input : op.output, b);
     const out = [sectionHeading(op, request ? "request" : "response", `${title} syntax`)];
@@ -646,12 +655,21 @@
     return table(["Error", "HTTP status", "Fault", "Retryable", "Description"], rows, "Errors");
   }
 
+  function lateErrorsSection(m, op) {
+    const errors = list(op.stream.lateErrors);
+    return h("section", { id: sectionId("late-errors") },
+      sectionHeading(op, "late-errors", "Late stream errors"),
+      h("p", {}, "After opening, the HTTP status stays fixed. The ", code(op.stream.errorEvent), " envelope gives the failure's ", code("type"), " and ", code("status"), ". Its ", code("error"), " object carries all modeled fields as JSON, including members that an opening error binds to headers or a payload. An unmodeled failure can also end the stream."),
+      errors.length ? table(["Type", "Status"], errors.map((error) => [shapeRef(m, error.shape), String(error.status)]), "Late stream errors") : null);
+  }
+
   // -------------------------------------------------------------- examples
 
-  function exampleMessage(message, request, status) {
+  function exampleMessage(message, request, status, stream) {
     const lines = [request ? `${message.method} ${message.uri} HTTP/1.1` : `HTTP/1.1 ${status}`];
     for (const [name, value] of Object.entries(message.headers || {})) lines.push(`${name}: ${value}`);
     let out = lines.join("\n");
+    if (stream) return `${out}\n\nevent: ${stream.itemEvent}\ndata: ${JSON.stringify(message.item)}\n\nevent: ${stream.completeEvent}\ndata: {}\n\n`;
     if (message.body != null) out += `\n\n${pretty(message.body)}`;
     const p = message.payload;
     if (p != null) {
@@ -675,7 +693,7 @@
     const fallbacks = list(s.fallbacks).map((f) => text(f.path));
     if (fallbacks.length) out.push(h("p", { class: "cx-muted" }, `Placeholders that do not meet their constraints: ${fallbacks.join(", ")}.`));
     out.push(codeBlock("generated sample request", exampleMessage(s.input, true), "http"));
-    if (s.output) out.push(codeBlock("generated sample response", exampleMessage(s.output, false, op.status), "http"));
+    if (s.output) out.push(codeBlock(op.stream ? "generated sample response stream" : "generated sample response", exampleMessage(s.output, false, op.status, op.stream), "http"));
     return h("section", { id: sectionId("examples") }, out);
   }
 
@@ -686,11 +704,11 @@
     examples.forEach((e, i) => {
       out.push(h("h3", {}, e.title || `Example ${i + 1}`), rich(e.documentation && e.documentation.html, m));
       if (e.allowConstraintErrors) out.push(h("p", { class: "cx-muted" }, "This example intentionally permits constraint violations."));
-      for (const [key, label] of [["input", "Request"], ["output", "Response"], ["error", "Error response"]]) {
+      for (const [key, label] of [["input", "Request"], ["output", op.stream ? "Response stream" : "Response"], ["error", op.stream ? "Opening error response" : "Error response"]]) {
         if (e[key] == null) continue;
         const message = key === "error" ? e.error.message : e[key];
         const status = key === "error" ? e.error.status : op.status;
-        out.push(codeBlock(label.toLowerCase(), exampleMessage(message, key === "input", status), "http"));
+        out.push(codeBlock(label.toLowerCase(), exampleMessage(message, key === "input", status, key === "output" ? op.stream : null), "http"));
       }
     });
     return h("section", { id: sectionId("examples") }, out);
@@ -904,7 +922,9 @@
       authorizationSection(m, op),
       messageSection(m, op, true),
       messageSection(m, op, false),
-      h("section", { id: sectionId("errors") }, sectionHeading(op, "errors", "Errors"), errorsTable(m, op.errors)),
+      h("section", { id: sectionId("errors") }, sectionHeading(op, "errors", op.stream ? "Opening errors" : "Errors"),
+        op.stream ? h("p", {}, "Before the stream opens, failures use the ordinary HTTP status, headers, and error body.") : null, errorsTable(m, op.errors)),
+      op.stream ? lateErrorsSection(m, op) : null,
       h(
         "section",
         { id: sectionId("idempotency") },
@@ -930,7 +950,7 @@
     // A description may omit the schemas, or share their definitions.
     const schemas = [
       ["inputSchema", "Input schema", "input schema"],
-      ["outputSchema", "Output schema", "output schema"],
+      ["outputSchema", op.stream ? "Stream item schema" : "Output schema", op.stream ? "stream item schema" : "output schema"],
     ]
       .map(([key, title, label]) => [operationSchema(m, op, key), title, label])
       .filter(([schema]) => schema);
@@ -1020,7 +1040,8 @@
   // drawn: `operation` is the description's operation object, `container` an
   // empty element it may fill, and `context` carries `description`, `shapes`
   // (the description's shape map) and `route`. A throwing panel is reported in
-  // its container instead of breaking the page.
+  // its container instead of breaking the page. A panel may return a cleanup
+  // function to release resources when the renderer replaces its page.
   const operationPanels = [];
   let running = null;
 
@@ -1061,6 +1082,7 @@
     const m = index(description);
     let query = "";
     let timer = 0;
+    const panelCleanups = [];
 
     const nav = doc.createElement("nav");
     nav.setAttribute("aria-label", "API reference");
@@ -1095,8 +1117,14 @@
     container.replaceChildren(skip, nav, main, live);
 
     const drawNav = () => navHost.replaceChildren(mount(navView(m, filterNavigation(navigation(m), query), parseRoute(win.location.hash)), doc));
+    const scrollRoute = (route) => {
+      const target = route.section && doc.getElementById(sectionId(route.section));
+      if (target) target.scrollIntoView();
+      else if (win.scrollTo) win.scrollTo(0, 0);
+    };
 
     function render() {
+      for (const cleanup of panelCleanups.splice(0)) cleanup();
       const route = parseRoute(win.location.hash);
       const panels = route.kind === "op" && m.operations[route.id] && operationPanels.length ? h("div", { class: "cx-panels", id: "cx-panels" }) : null;
       const page = pageFor(m, route, panels);
@@ -1109,16 +1137,15 @@
           slot.className = "cx-panel";
           host.appendChild(slot);
           try {
-            panel(m.operations[route.id], slot, { description, shapes: m.shapes, route });
+            const cleanup = panel(m.operations[route.id], slot, { description, shapes: m.shapes, route });
+            if (typeof cleanup === "function") panelCleanups.push(cleanup);
           } catch (error) {
             slot.textContent = `Panel failed: ${error && error.message}`;
           }
         }
       }
       drawNav();
-      const target = route.section && doc.getElementById(sectionId(route.section));
-      if (target) target.scrollIntoView();
-      else if (win.scrollTo) win.scrollTo(0, 0);
+      scrollRoute(route);
       return route;
     }
 
@@ -1139,6 +1166,14 @@
         return;
       }
       const previous = rendered;
+      const next = parseRoute(hash);
+      if (previous?.kind === "op" && next.kind === "op" && previous.id === next.id &&
+          previous.section !== next.section && m.operations[next.id]?.stream) {
+        // Section links must retain the Try it panel and its open response.
+        rendered = next;
+        scrollRoute(next);
+        return;
+      }
       rendered = render();
       // Move focus with the page so keyboard and screen-reader users land on
       // the new content, but not while they are typing in the search box.

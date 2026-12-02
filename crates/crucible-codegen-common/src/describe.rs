@@ -353,6 +353,29 @@ fn error_sample(service: &Service, id: &ShapeId, info: &ErrorInfo) -> Value {
         "fallbacks":fallbacks([&value])})
 }
 
+const STREAM_ACCEPT: &str = "text/event-stream; crucible-stream=1";
+
+fn stream_accept(op: &Operation) -> Option<&'static str> {
+    (op.response_mode == crucible_ir::ir::ResponseMode::ServerStream
+        && !op
+            .request
+            .headers
+            .iter()
+            .any(|header| header.name.eq_ignore_ascii_case("Accept")))
+    .then_some(STREAM_ACCEPT)
+}
+
+fn response_example(service: &Service, op: &Operation, value: &Value) -> Value {
+    let mut message = if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
+        let item = op.output.as_ref().expect("stream item root");
+        json!({"headers": {}, "item": service.wire_shape_example(item, value)})
+    } else {
+        wire_message(service, op.output.as_ref(), &op.response, value)
+    };
+    merge_headers(&mut message, &op.response_protocol_headers);
+    message
+}
+
 fn sample(service: &Service, op: &Operation) -> Value {
     let text = text_members(&op.request);
     let input = sample::structure(
@@ -376,11 +399,9 @@ fn sample(service: &Service, op: &Operation) -> Value {
         "output",
         &text_members(&op.response),
     );
-    let mut response = wire_message(service, op.output.as_ref(), &op.response, &output.value);
-    merge_headers(&mut response, &op.response_protocol_headers);
     json!({"generated":true,"input":request_example(service, op, &input.value),
         "minimalInput":request_example(service, op, &minimal.value),
-        "output":response,"fallbacks":fallbacks([&input, &minimal, &output])})
+        "output":response_example(service, op, &output.value),"fallbacks":fallbacks([&input, &minimal, &output])})
 }
 
 fn shape(service: &Service, id: &ShapeId, shape: &Shape) -> Value {
@@ -514,8 +535,7 @@ pub fn describe_cached(
     describe_inner(service, false, cache)
 }
 
-/// Explorer retains documentation for non-JSON and streaming operations, but
-/// never advertises them as callable by its buffered JSON request builder.
+/// Include the wire input values and callability used by the local explorer.
 pub fn describe_for_explorer(service: &Service) -> Result<Description, Diagnostics> {
     describe_inner(
         service,
@@ -768,11 +788,7 @@ fn operation(service: &Service, op: &Operation, explorer: bool) -> Value {
         "examples":op.examples.iter().map(|e|json!({"title":e.title,"documentation":documentation(service, e.docs.as_deref()),
             "allowConstraintErrors":e.allow_constraint_errors,
         "input":e.input.as_ref().map(|v|request_example(service,op,v)),
-        "output":e.output.as_ref().map(|v| {
-                let mut message=wire_message(service,op.output.as_ref(),&op.response,v);
-                merge_headers(&mut message,&op.response_protocol_headers);
-                message
-            }),
+        "output":e.output.as_ref().map(|v|response_example(service,op,v)),
         "error":e.error.as_ref().map(|e| {
                 let Shape::Structure(s)=service.shape(&e.shape).expect("example error") else { unreachable!("lowered error") };
                 let info=s.error.as_ref().expect("error info");
@@ -788,7 +804,19 @@ fn operation(service: &Service, op: &Operation, explorer: bool) -> Value {
     }
     if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
         value["responseMode"] = json!("server-stream");
-        value["stream"] = json!({"item":op.output.as_ref().map(ToString::to_string), "profile":"crucible-json-sse/1"});
+        if let Some(accept) = stream_accept(op) {
+            value["protocolHeaders"]["Accept"] = json!(accept);
+        }
+        value["stream"] = json!({
+            "item":op.output.as_ref().map(ToString::to_string),
+            "profile":"crucible-json-sse/1",
+            "itemEvent":"message", "completeEvent":"crucible.complete", "errorEvent":"crucible.error",
+            "lateErrors":op.errors.iter().filter_map(|id| {
+                let Shape::Structure(shape) = service.shape(id)? else { return None };
+                let error = shape.error.as_ref()?;
+                Some(json!({"shape":id.to_string(),"type":id.name(),"status":error.status}))
+            }).collect::<Vec<_>>()
+        });
     }
     // A third party calls it and signs each request (decision 81): who, and
     // the member and header the signature travels in. Absent otherwise.
@@ -971,6 +999,9 @@ fn request_example(service: &Service, op: &Operation, value: &Value) -> Value {
         }
     }
     merge_headers(&mut message, &op.protocol_headers);
+    if let Some(accept) = stream_accept(op) {
+        message["headers"]["Accept"] = json!(accept);
+    }
     message["method"] = json!(op.method);
     message["uri"] = json!(uri);
     message

@@ -20,6 +20,7 @@ const golden = (name) => JSON.parse(readFileSync(join(crate, "tests", "golden", 
 const WEATHER = golden("weather-internal");
 const WEATHER_EXTERNAL = golden("weather-external");
 const CATALOG = golden("catalog-internal");
+const STREAMS = golden("server-stream");
 const PERMISSIONS = golden("permissions-internal");
 const PERMISSIONS_EXTERNAL = golden("permissions-external");
 const MIXED_FILTERS = golden("mixed-internal-filters");
@@ -41,7 +42,7 @@ const GRANTED_EXTERNAL = golden("roles-granted-by-external");
 const schemas = (name) => JSON.parse(readFileSync(join(crate, "tests", "golden", "schemas", `${name}.json`), "utf8"));
 const WEATHER_SHARED = schemas("weather-shared");
 const WEATHER_OMIT = schemas("weather-omit");
-const DESCRIPTIONS = { MIXED_FILTERS, VERSION_HEADER_REQUIRED, WEATHER, WEATHER_EXTERNAL, CATALOG, PERMISSIONS, PERMISSIONS_EXTERNAL, SAMPLES, LINKS, LINKS_EXTERNAL, HISTORY, HISTORY_EXTERNAL, VERSIONED, VERSIONED_V1, VERSIONED_V2, WEATHER_SHARED, WEATHER_OMIT, SENDER, ROLES, ROLES_EXTERNAL, GRANTED, GRANTED_EXTERNAL };
+const DESCRIPTIONS = { MIXED_FILTERS, VERSION_HEADER_REQUIRED, WEATHER, WEATHER_EXTERNAL, CATALOG, STREAMS, PERMISSIONS, PERMISSIONS_EXTERNAL, SAMPLES, LINKS, LINKS_EXTERNAL, HISTORY, HISTORY_EXTERNAL, VERSIONED, VERSIONED_V1, VERSIONED_V2, WEATHER_SHARED, WEATHER_OMIT, SENDER, ROLES, ROLES_EXTERNAL, GRANTED, GRANTED_EXTERNAL };
 
 // ---- walking rendered nodes ----------------------------------------------
 
@@ -61,6 +62,28 @@ const textOf = (view) =>
     .join("\n");
 const elements = (view, tag) => nodes(view).filter((n) => typeof n === "object" && (!tag || n.tag === tag));
 const htmlOf = (view) => [view].flat(Infinity).filter(Boolean).map(x.toHTML).join("");
+
+test("stream references link the item and late error shapes and show SSE examples", () => {
+  const model = x.index(STREAMS);
+  const watch = x.operationView(model, "example.streams#Watch");
+  const html = htmlOf(watch);
+  assert.match(html, /cardinality is <strong>stream<\/strong>/);
+  assert.match(html, /href="#\/shape\/example.streams%23Progress">Progress<\/a>/);
+  assert.match(html, /Opening errors/);
+  assert.match(html, /Late stream errors/);
+  assert.match(html, /href="#\/shape\/example.streams%23WorkFailed">WorkFailed<\/a>/);
+  assert.match(html, /deadline continues after opening/);
+  assert.match(html, /EOF without a terminal event/);
+  assert.match(html, /Stream item schema/);
+  assert.doesNotMatch(html, /Response parameters|Response body/);
+  const copies = (view) => elements(view, "button").map((b) => b.attrs["data-copy"]);
+  assert.ok(copies(watch).some((copy) => copy?.endsWith('event: message\ndata: {"ready":"ready"}\n\nevent: crucible.complete\ndata: {}\n\n')));
+  const publish = x.operationView(model, "example.streams#Publish");
+  assert.ok(copies(publish).some((copy) => copy?.includes('event: message\ndata: {"update":')));
+  const unary = htmlOf(x.operationView(model, "example.streams#Read"));
+  assert.match(unary, /Response body/);
+  assert.doesNotMatch(unary, /text\/event-stream|Late stream errors|Stream item schema/);
+});
 
 // ---- every page renders ---------------------------------------------------
 
@@ -674,6 +697,7 @@ test("the test fixtures cover all goldens the generator ships", () => {
     "roles-leyline-internal",
     "samples-external",
     "sender-external",
+    "server-stream",
     "version-header-required",
     "versioned-external",
     "versioned-v1-external",

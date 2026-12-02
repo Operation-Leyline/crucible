@@ -1274,6 +1274,24 @@ fn message(d: &Description, op: &Value, request: bool) -> String {
         http.push_str(&format!("\n\n{{{}}}", string(&b["payload"]["member"])));
     }
     out.push_str(&fence("http", &http));
+    if !request && op["responseMode"] == "server-stream" {
+        let stream = &op["stream"];
+        out.push_str(&format!(
+            "Response cardinality is **stream**. Each {} event carries one {} value as JSON over \
+             Server-Sent Events (SSE), profile {}.\n\n\
+             A stream ends with exactly one {} event (`{{}}`) or {} event (`type`, `status`, `error`), \
+             followed by EOF. EOF without a terminal event means the stream was interrupted.\n\n\
+             The service request deadline continues after opening. Cancel the request or close \
+             the SDK stream to stop reading. Cancellation at the client does not guarantee that \
+             remote work has stopped. After opening, clients do not reconnect or replay the request.\n\n",
+            code(string(&stream["itemEvent"])),
+            type_of(d, &stream["item"]),
+            code(string(&stream["profile"])),
+            code(string(&stream["completeEvent"])),
+            code(string(&stream["errorEvent"])),
+        ));
+        return out;
+    }
     if request && version_header(d).is_some() && op["sender"].is_null() {
         out.push_str(&format!(
             "{} names the release this page describes. {}\n\n",
@@ -1332,8 +1350,8 @@ fn message(d: &Description, op: &Value, request: bool) -> String {
     out
 }
 
-fn example_message(message: &Value, request: bool, status: &Value) -> String {
-    let mut wire = if request {
+fn operation_example(op: &Value, key: &str, message: &Value, status: &Value) -> String {
+    let mut wire = if key == "input" {
         format!(
             "{} {} HTTP/1.1",
             string(&message["method"]),
@@ -1354,6 +1372,15 @@ fn example_message(message: &Value, request: bool, status: &Value) -> String {
             wire.push_str(&format!("\n{name}: {}", string(value)));
         }
     }
+    if key == "output" && op["responseMode"] == "server-stream" {
+        wire.push_str(&format!(
+            "\n\nevent: {}\ndata: {}\n\nevent: {}\ndata: {{}}\n",
+            string(&op["stream"]["itemEvent"]),
+            message["item"],
+            string(&op["stream"]["completeEvent"]),
+        ));
+        return fence("http", &wire);
+    }
     if !message["body"].is_null() {
         wire.push_str(&format!("\n\n{}", json(&message["body"])));
     }
@@ -1372,6 +1399,7 @@ fn example_message(message: &Value, request: bool, status: &Value) -> String {
     }
     fence("http", &wire)
 }
+
 fn operation(d: &Description, op: &Value) -> String {
     let mut out = format!(
         "# {}\n\n{}{}{}",
@@ -1388,8 +1416,28 @@ fn operation(d: &Description, op: &Value) -> String {
     out.push_str(&authorization(op));
     out.push_str(&message(d, op, true));
     out.push_str(&message(d, op, false));
-    out.push_str("## Errors\n\n");
+    let streaming = op["responseMode"] == "server-stream";
+    if streaming {
+        out.push_str("## Opening errors\n\nBefore the stream opens, failures use the ordinary HTTP status, headers, and error body.\n\n");
+    } else {
+        out.push_str("## Errors\n\n");
+    }
     out.push_str(&errors(d, &op["errors"], "../"));
+    if streaming {
+        out.push_str("## Late stream errors\n\nAfter opening, the HTTP status stays fixed. The `crucible.error` envelope gives the failure's `type` and `status`. Its `error` object carries all modeled fields as JSON, including members that an opening error binds to headers or a payload. An unmodeled failure can also end the stream.\n\n");
+        let late_errors = list(&op["stream"]["lateErrors"]);
+        if !late_errors.is_empty() {
+            out.push_str("| Type | Status |\n|---|---|\n");
+            for error in late_errors {
+                out.push_str(&format!(
+                    "| {} | {} |\n",
+                    type_of(d, &error["shape"]),
+                    error["status"]
+                ));
+            }
+            out.push('\n');
+        }
+    }
     out.push_str("## Idempotency and retries\n\n");
     out.push_str(&format!(
         "Readonly: {}. Idempotent: {}.\n\n",
@@ -1426,8 +1474,22 @@ fn operation(d: &Description, op: &Value) -> String {
             }
             for (key, label) in [
                 ("input", "Request"),
-                ("output", "Response"),
-                ("error", "Error response"),
+                (
+                    "output",
+                    if streaming {
+                        "Response stream"
+                    } else {
+                        "Response"
+                    },
+                ),
+                (
+                    "error",
+                    if streaming {
+                        "Opening error response"
+                    } else {
+                        "Error response"
+                    },
+                ),
             ] {
                 if !e[key].is_null() {
                     out.push_str(&format!("{label}:\n\n"));
@@ -1436,7 +1498,7 @@ fn operation(d: &Description, op: &Value) -> String {
                     } else {
                         (&e[key], &op["status"])
                     };
-                    out.push_str(&example_message(message, key == "input", status));
+                    out.push_str(&operation_example(op, key, message, status));
                 }
             }
         }
@@ -1454,11 +1516,22 @@ fn operation(d: &Description, op: &Value) -> String {
                 fallbacks.join(", ")
             ));
         }
-        for (key, label) in [("input", "Request"), ("output", "Response")] {
+        for (key, label) in [
+            ("input", "Request"),
+            (
+                "output",
+                if streaming {
+                    "Response stream"
+                } else {
+                    "Response"
+                },
+            ),
+        ] {
             out.push_str(&format!("{label}:\n\n"));
-            out.push_str(&example_message(
+            out.push_str(&operation_example(
+                op,
+                key,
                 &op["sample"][key],
-                key == "input",
                 &op["status"],
             ));
         }

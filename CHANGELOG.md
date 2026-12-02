@@ -21,6 +21,9 @@ version's section when it is prepared.
   requirements, compatibility checks, and OpenAPI and reference metadata. (#499)
 - Rust HTTP servers serve historical response streams with per-item
   migrations and release-specific opening and terminal errors. (#389)
+- API references document response streams, including their item types, SSE
+  examples, and typed late errors. The local Explorer displays items as they
+  arrive, reports the outcome, and can cancel the request. (#389)
 - Ruby, PHP, Dart, Swift, C, C++, and R SDKs support `clearable` input members,
   including JSON payloads marked `clearable`. Omission keeps the value,
   explicit null clears it, and a supplied value replaces it. (#493)

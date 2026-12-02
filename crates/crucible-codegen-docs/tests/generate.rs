@@ -144,6 +144,79 @@ fn weather_external_and_internal_match_reviewed_goldens() {
     golden("weather-external", WEATHER, Audience::External);
     golden("weather-internal", WEATHER, Audience::Internal);
 }
+
+#[test]
+fn streaming_and_unary_responses_match_reviewed_goldens() {
+    let files = files("server-stream", Audience::External);
+    golden_files(
+        "server-stream",
+        files
+            .into_iter()
+            .filter(|file| file.path == "describe.json" || file.path.starts_with("src/operations/"))
+            .collect(),
+    );
+}
+
+#[test]
+fn stream_item_schema_follows_reference_schema_modes() {
+    use crucible_codegen_docs::{Options, Schemas, generate_with};
+
+    let service = project(&documented("server-stream"), Audience::External).unwrap();
+    for mode in [Schemas::Inline, Schemas::Shared, Schemas::Omit] {
+        let mut options = Options::default();
+        options.schemas = mode;
+        let files = generate_with(&service, &options).unwrap();
+        let data: Value = serde_json::from_str(
+            &files
+                .iter()
+                .find(|file| file.path == "describe.json")
+                .unwrap()
+                .contents,
+        )
+        .unwrap();
+        let watch = &data["operations"]["example.streams#Watch"];
+        let read = &data["operations"]["example.streams#Read"];
+        assert_eq!(watch["responseMode"], "server-stream");
+        assert_eq!(watch["stream"]["item"], "example.streams#Progress");
+        assert!(read.get("responseMode").is_none());
+        assert!(read.get("stream").is_none());
+        if mode == Schemas::Shared {
+            assert_eq!(
+                watch["outputSchema"]["$ref"],
+                "#/$defs/example.streams.Progress"
+            );
+            assert!(data["schemas"]["$defs"]["example.streams.Progress"]["oneOf"].is_array());
+        } else if mode == Schemas::Inline {
+            assert!(watch["outputSchema"]["oneOf"].is_array());
+        } else {
+            assert!(watch.get("outputSchema").is_none());
+        }
+    }
+}
+
+#[test]
+fn a_named_structure_stream_preserves_a_modeled_accept_header() {
+    let mut package = crucible_lang::load_package(&package_dir("server-stream")).unwrap();
+    for file in &mut package.files {
+        file.text = file.text.replace(
+            "input { topic: string { length 1..64 } }\n    output stream Progress",
+            "input { @header(\"Accept\") accept: string }\n    output stream Update",
+        );
+    }
+    let compiled = crucible_lang::compile(&package, None);
+    let diagnostics = compiled.render();
+    let service = compiled.service.unwrap_or_else(|| panic!("{diagnostics}"));
+    let generated = generate(&service).unwrap();
+    let page = &generated
+        .iter()
+        .find(|file| file.path == "src/operations/API_Publish.md")
+        .unwrap()
+        .contents;
+    assert!(page.contains("[Update](../shapes/Update.md)"), "{page}");
+    assert!(page.contains("Accept: {accept}"), "{page}");
+    assert!(page.contains("data: {\"text\":"), "{page}");
+    assert!(!page.contains("Accept: text/event-stream"), "{page}");
+}
 #[test]
 fn doc_links_match_reviewed_goldens() {
     golden("links-external", LINKS, Audience::External);

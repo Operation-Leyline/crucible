@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 
 use crucible_codegen_common::surface::{self, ClientType, Member, Operation, Package, Structure};
 use crucible_ir::ShapeId;
-use crucible_ir::ir::{Service, Shape};
+use crucible_ir::ir::{ResponseMode, Service, Shape};
 
 use crate::builders::{fallible, getter_names, required_to_build, setter_names};
-use crate::client::{client_name, method_names};
+use crate::client::{client_name, error_type, method_names};
 use crate::names::function;
 use crate::types::{boxed_members, public_builtin};
 use crate::{ClientOptions, client_package_name};
@@ -43,10 +43,20 @@ pub fn surface(service: &Service, options: &ClientOptions) -> surface::Surface {
             .input
             .as_ref()
             .map(|id| structure(service, id, &boxed, true));
-        entry.output = operation
-            .output
-            .as_ref()
-            .map(|id| structure(service, id, &boxed, false));
+        entry.output = operation.output.as_ref().map(|id| {
+            if operation.response_mode == ResponseMode::ServerStream {
+                Structure::new(
+                    format!(
+                        "runtime::ResponseStream<{}, {}>",
+                        caller_type(service, id),
+                        error_type(operation)
+                    ),
+                    "async-next",
+                )
+            } else {
+                structure(service, id, &boxed, false)
+            }
+        });
         let call = crucible_codegen_common::snippet::call(service, operation);
         (entry.snippet, entry.paginated_snippet) = crate::snippet::snippets(
             service,

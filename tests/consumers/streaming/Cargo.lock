@@ -350,6 +350,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "crucible-explorer-assets"
+version = "0.10.1"
+
+[[package]]
 name = "crucible-ir"
 version = "0.10.1"
 dependencies = [
@@ -400,6 +404,7 @@ dependencies = [
  "axum",
  "base64",
  "chrono",
+ "crucible-explorer-assets",
  "crucible-wire",
  "futures-util",
  "http-body-util",

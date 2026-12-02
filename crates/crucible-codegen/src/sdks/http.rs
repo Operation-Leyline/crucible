@@ -22,7 +22,7 @@
 use crucible_codegen_common::describe::query_component;
 use crucible_codegen_common::snippet::{base64_bytes, base64_text, env_var};
 use crucible_ir::Audience;
-use crucible_ir::ir::{Operation, Service};
+use crucible_ir::ir::{Operation, ResponseMode, Service};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -263,6 +263,9 @@ pub(super) fn document(
 
         let mut omitted = Vec::new();
         let mut command = String::from("curl");
+        if operation.response_mode == ResponseMode::ServerStream {
+            command.push_str(" --no-buffer");
+        }
         if method != "GET" || body.is_some() {
             command.push_str(&format!(" -X {method}"));
         }

@@ -158,22 +158,15 @@ pub fn generate_with_explorer_model(
         return Err(diagnostics);
     }
     service.require_capabilities(&capabilities())?;
-    let mut adapters = Vec::new();
-    if options.mcp
-        && let Ok(projected) = crucible_ir::project(service, crucible_ir::Audience::External)
-    {
-        adapters.push(projected);
-    }
-    if let Some(audience) = options.explorer
-        && let Ok(projected) = crucible_ir::project(explorer_service, audience)
-    {
-        adapters.push(projected);
-    }
+    let mcp = options
+        .mcp
+        .then(|| crucible_ir::project(service, crucible_ir::Audience::External))
+        .and_then(Result::ok);
     let mut unsupported = Diagnostics::default();
-    for model in &adapters {
+    for model in &mcp {
         for op in &model.operations {
             if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
-                unsupported.push(&op.id, "server-response streaming is not yet supported by MCP or the explorer; generate an HTTP server without those adapters");
+                unsupported.push(&op.id, "server-response streaming is not yet supported by MCP; generate an HTTP server without it");
             }
         }
     }

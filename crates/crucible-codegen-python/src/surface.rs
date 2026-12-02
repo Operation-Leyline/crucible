@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use crucible_codegen_common::surface::{self, ClientType, Member, Operation, Package, Structure};
 use crucible_ir::ShapeId;
-use crucible_ir::ir::{Service, Shape};
+use crucible_ir::ir::{ResponseMode, Service, Shape};
 
 use crate::names::{field, ty};
 use crate::{Options, client_name, method_name, omittable, pages_name};
@@ -43,10 +43,16 @@ pub fn surface(service: &Service, options: &Options) -> surface::Surface {
             .input
             .as_ref()
             .map(|id| structure(service, id, "keywords", &qualifier, &mut platform));
-        entry.output = operation
-            .output
-            .as_ref()
-            .map(|id| structure(service, id, "properties", &qualifier, &mut platform));
+        entry.output = operation.output.as_ref().map(|id| {
+            if operation.response_mode == ResponseMode::ServerStream {
+                Structure::new(
+                    format!("{qualifier}ResponseStream[{}]", ty(service, id, &qualifier)),
+                    "iterator",
+                )
+            } else {
+                structure(service, id, "properties", &qualifier, &mut platform)
+            }
+        });
         let call = crucible_codegen_common::snippet::call(service, operation);
         let pages = entry.paginators.as_ref().and_then(|names| names.first());
         (entry.snippet, entry.paginated_snippet) = crate::snippet::snippets(

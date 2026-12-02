@@ -109,10 +109,12 @@ impl ReadOperation for Api {
 }
 
 pub fn service(api: Arc<Api>) -> Crucible {
-    Crucible::builder(streams::operations(api))
-        .protocol(JsonProtocol)
-        .build()
-        .unwrap()
+    let builder = Crucible::builder(streams::operations(api)).protocol(JsonProtocol);
+    #[cfg(feature = "explorer")]
+    let builder = builder.explorer(crucible_server_runtime_rust::explorer::Explorer::new(
+        streams::DESCRIPTION,
+    ));
+    builder.build().unwrap()
 }
 
 #[cfg(test)]

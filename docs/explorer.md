@@ -112,6 +112,16 @@ viewer shows status, headers, body and the modeled error name when identifiable.
 Paginated operations offer **Next page** when a successful response contains a
 nonempty output token.
 
+For a response stream, the viewer shows the opening status and headers, then
+adds each JSON item as it arrives. It keeps at most the latest 100 items and
+1 MiB of item text. The viewer reports completion or a late error after it sees
+the terminal event and the response closes. EOF without a terminal event is
+reported as truncation. Each SSE event has a 1 MiB limit in the Explorer.
+**Cancel stream** aborts the request and keeps the items already displayed.
+Leaving the operation page also aborts the request. The service deadline
+remains active, and the Explorer never reconnects or replays the request.
+See [Response streams](streaming.md#wire-contract).
+
 Browser limitations such as
 GET bodies, dot-only path labels and unsafe JavaScript integer precision require
 curl or a native client. Explorer does not perform HTTP
