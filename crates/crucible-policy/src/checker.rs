@@ -7,7 +7,7 @@ use crucible_ir::ir::{
 use crucible_ir::validate::needs_not_found;
 use crucible_ir::{Feature, ShapeId};
 use serde_json::Number;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct Checker<'a> {
     pub(crate) old: &'a Service,
@@ -16,6 +16,7 @@ pub(crate) struct Checker<'a> {
     /// left out is named as such.
     pub(crate) full_new: &'a Service,
     pub(crate) renames: &'a Renames,
+    pub(crate) retypes: &'a BTreeMap<ShapeId, ShapeId>,
     pub(crate) severity: Severity,
     pub(crate) report: Report,
     pub(crate) seen: BTreeSet<(ShapeId, ShapeId, Direction, bool)>,
@@ -204,7 +205,7 @@ impl Checker<'_> {
                             "error status, fault, retryability, or wire bindings changed",
                         );
                     }
-                    self.shape(old_error, new_error, Direction::Output, None);
+                    self.shape(old_error, new_error, Direction::Output, None, None);
                 }
             }
         }
@@ -229,9 +230,13 @@ impl Checker<'_> {
             );
         }
         match (old, new) {
-            (Some(old), Some(new)) => {
-                self.shape(old, new, direction, Some((old_bindings, new_bindings)))
-            }
+            (Some(old), Some(new)) => self.shape(
+                old,
+                new,
+                direction,
+                Some((old_bindings, new_bindings)),
+                None,
+            ),
             (None, Some(new)) => {
                 if direction == Direction::Input {
                     if let Some(Shape::Structure(shape)) = self.new.shape(new) {
@@ -268,19 +273,34 @@ impl Checker<'_> {
         new_id: &ShapeId,
         direction: Direction,
         bindings: Option<(&Bindings, &Bindings)>,
+        retyped_member: Option<&ShapeId>,
     ) {
-        if !self.seen.insert((
-            old_id.clone(),
-            new_id.clone(),
-            direction,
-            bindings.is_some(),
-        )) {
-            return;
-        }
         let (Some(old), Some(new)) = (self.old.shape(old_id), self.new.shape(new_id)) else {
             self.push("compatibility.type", old_id, "referenced type is missing");
             return;
         };
+        let retyped_enum = retyped_member.filter(|_| {
+            old_id != new_id
+                && matches!(
+                    (old, new),
+                    (Shape::Enum(_), Shape::Enum(_)) | (Shape::IntEnum(_), Shape::IntEnum(_))
+                )
+        });
+        // A whole-member conversion covers this use only. Compare any other
+        // use of the same enum pair independently of the hooked member.
+        if retyped_enum.is_none()
+            && !self.seen.insert((
+                old_id.clone(),
+                new_id.clone(),
+                direction,
+                bindings.is_some(),
+            ))
+        {
+            return;
+        }
+        let (enum_rule, enum_id) = retyped_enum.map_or(("compatibility.enum", old_id), |member| {
+            ("compatibility.type", member)
+        });
         match (old, new) {
             (Shape::Unit { .. }, Shape::Unit { .. }) => {}
             (Shape::Simple(a), Shape::Simple(b)) => {
@@ -293,20 +313,12 @@ impl Checker<'_> {
             (Shape::Enum(a), Shape::Enum(b)) => {
                 let a = a.values.iter().map(|v| v.value.as_str()).collect();
                 let b = b.values.iter().map(|v| v.value.as_str()).collect();
-                self.values(old_id, a, b, direction);
+                self.values(enum_rule, enum_id, a, b, direction);
             }
             (Shape::IntEnum(a), Shape::IntEnum(b)) => {
-                let a = a.values.iter().map(|v| v.value).collect::<BTreeSet<_>>();
-                let b = b.values.iter().map(|v| v.value).collect::<BTreeSet<_>>();
-                if direction == Direction::Input && !a.is_subset(&b)
-                    || direction == Direction::Output && !b.is_subset(&a)
-                {
-                    self.push(
-                        "compatibility.enum",
-                        old_id,
-                        "accepted input values were removed or possible output values were added",
-                    );
-                }
+                let a = a.values.iter().map(|v| v.value).collect();
+                let b = b.values.iter().map(|v| v.value).collect();
+                self.values(enum_rule, enum_id, a, b, direction);
             }
             (Shape::Structure(a), Shape::Structure(b)) => {
                 if direction == Direction::Input && !a.strict && b.strict {
@@ -316,10 +328,10 @@ impl Checker<'_> {
                         "input now rejects unknown members",
                     );
                 }
-                self.members(old_id, a, b, direction, bindings, false)
+                self.members((old_id, new_id), a, b, direction, bindings, false)
             }
             (Shape::Union(a), Shape::Union(b)) => {
-                self.members(old_id, a, b, direction, bindings, true)
+                self.members((old_id, new_id), a, b, direction, bindings, true)
             }
             (Shape::List(a), Shape::List(b)) => {
                 if direction == Direction::Input && a.sparse && !b.sparse
@@ -333,6 +345,7 @@ impl Checker<'_> {
                 }
                 self.member(
                     &old_id.with_member("member"),
+                    new_id,
                     &a.member,
                     &b.member,
                     direction,
@@ -349,9 +362,17 @@ impl Checker<'_> {
                         "collection nullability changed incompatibly",
                     );
                 }
-                self.member(&old_id.with_member("key"), &a.key, &b.key, direction, None);
+                self.member(
+                    &old_id.with_member("key"),
+                    new_id,
+                    &a.key,
+                    &b.key,
+                    direction,
+                    None,
+                );
                 self.member(
                     &old_id.with_member("value"),
+                    new_id,
                     &a.value,
                     &b.value,
                     direction,
@@ -362,18 +383,19 @@ impl Checker<'_> {
         }
     }
 
-    fn values<'a>(
+    fn values<T: Ord>(
         &mut self,
+        rule: &str,
         id: &ShapeId,
-        old: BTreeSet<&'a str>,
-        new: BTreeSet<&'a str>,
+        old: BTreeSet<T>,
+        new: BTreeSet<T>,
         direction: Direction,
     ) {
         if direction == Direction::Input && !old.is_subset(&new)
             || direction == Direction::Output && !new.is_subset(&old)
         {
             self.push(
-                "compatibility.enum",
+                rule,
                 id,
                 "accepted input values were removed or possible output values were added",
             );
@@ -382,7 +404,7 @@ impl Checker<'_> {
 
     fn members(
         &mut self,
-        id: &ShapeId,
+        (id, new_id): (&ShapeId, &ShapeId),
         old: &Structure,
         new: &Structure,
         direction: Direction,
@@ -405,6 +427,7 @@ impl Checker<'_> {
             match new_member {
                 Some(new_member) => self.member(
                     &id.with_member(&old_member.name),
+                    new_id,
                     old_member,
                     new_member,
                     direction,
@@ -466,6 +489,7 @@ impl Checker<'_> {
     fn member(
         &mut self,
         id: &ShapeId,
+        new_owner: &ShapeId,
         old: &Member,
         new: &Member,
         direction: Direction,
@@ -535,7 +559,16 @@ impl Checker<'_> {
             _ => None,
         };
         self.constraints(id, kind, &old.constraints, &new.constraints, direction);
-        self.shape(&old.target, &new.target, direction, None);
+        let retyped = self.retypes.get(id).is_some_and(|member| {
+            member.root() == *new_owner && member.member() == Some(new.name.as_str())
+        });
+        self.shape(
+            &old.target,
+            &new.target,
+            direction,
+            None,
+            retyped.then_some(id),
+        );
     }
 
     fn constraints(

@@ -2175,6 +2175,89 @@ fn a_retype_declares_the_rebinding_it_causes() {
 }
 
 #[test]
+fn a_declared_enum_retype_is_compatible() {
+    for (name, kind, old_value, new_value, current_name, rename) in [
+        ("string", "", r#""old/../café""#, r#""new""#, "detail", ""),
+        (
+            "integer",
+            ": integer",
+            "1",
+            "2",
+            "reason",
+            "rename Problem.detail -> reason",
+        ),
+    ] {
+        // Both enum definitions remain reachable and unchanged across releases.
+        let baseline = format!(
+            r#"service Independent {{ version "v1" protocol json errors [Problem] operations [Read] }}
+            readonly operation Read {{ http GET "/read" output {{}} }}
+            error Problem {{ status 409 detail?: OldReason legacy?: OldReason alternate?: Reason }}
+            enum OldReason{kind} {{ OLD = {old_value} }}
+            enum Reason{kind} {{ NEW = {new_value} }}"#
+        );
+        let current = baseline.replace("detail?: OldReason", &format!("{current_name}?: Reason"));
+        let migration = format!(
+            "migration \"v2\" from \"v1\" {{ {rename}\n retype Problem.{current_name} -> Reason by hook }}"
+        );
+        let dir = package_from(
+            &format!("enum-retype-{name}"),
+            &baseline,
+            &current,
+            &migration,
+        );
+        crucible_lang::load_versioned_service(&dir)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+}
+
+#[test]
+fn an_enum_retype_leaves_other_enum_breaks_undeclared() {
+    let baseline = r#"service Independent { version "v1" protocol json errors [Problem] operations [Read] }
+        readonly operation Read { http GET "/read" output {} }
+        error Problem {
+            status 409
+            detail?: OldReason
+            secondary?: OldReason
+            legacy?: OldReason
+            alternate?: Reason
+        }
+        enum OldReason { OLD = "old" }
+        enum Reason { NEW = "new" }"#;
+    let retyped = baseline.replace("detail?: OldReason", "detail?: Reason");
+    let migration = r#"migration "v2" from "v1" { retype Problem.detail -> Reason by hook }"#;
+    for (name, current) in [
+        (
+            "enum-definition-change",
+            retyped.replace(r#"OLD = "old""#, r#"OLD = "old" EXTRA = "extra""#),
+        ),
+        (
+            "enum-unhooked-member",
+            retyped.replace("secondary?: OldReason", "secondary?: Reason"),
+        ),
+    ] {
+        let dir = package_from(name, baseline, &current, migration);
+        let package = load_package(&dir).unwrap();
+        let compiled = compile(&package, None);
+        assert!(compiled.service.is_some(), "{name}: {}", compiled.render());
+        let mut config = Config::default();
+        config.compatibility.sdk_source.value = false;
+        let checked = guard(&package, &compiled, package.files.len(), &config)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            rules(&checked),
+            ["compatibility.enum example.shop#OldReason"],
+            "{name}"
+        );
+        assert!(
+            problems(&checked).is_empty(),
+            "{name}: {:?}",
+            problems(&checked)
+        );
+    }
+}
+
+#[test]
 fn error_documentation_changes_require_no_wire_migration() {
     let baseline = "service Errors { version \"v1\" protocol json errors [Problem] } error Problem { status 400 reason?: Reason } enum Reason { FIRST = \"first\" }";
     let current = baseline

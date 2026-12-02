@@ -17,6 +17,11 @@ version's section when it is prepared.
 
 ### Fixed
 
+- Accept a declared whole-member retype hook between distinct enum types
+  while continuing to reject undeclared enum value changes. (#415)
+
+### Fixed
+
 - Preserve Python task cancellation during response stream opening and cleanup. (#438)
 
 ## [0.10.1] - 2026-12-02

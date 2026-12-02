@@ -250,7 +250,14 @@ fn guard_with(
         });
     }
 
-    let report = crucible_policy::diff_renamed(&old, service, config, &renames);
+    let retypes = covers
+        .iter()
+        .filter_map(|cover| match &cover.at {
+            At::RetypedMember { old, new } => Some((old.clone(), new.clone())),
+            _ => None,
+        })
+        .collect();
+    let report = crucible_policy::diff_migrated(&old, service, config, &renames, &retypes);
     let mut undeclared = Vec::new();
     let mut declared = 0;
     // A role or scope value an earlier release retired, reused now: every
@@ -335,6 +342,8 @@ struct Cover {
 enum At {
     /// This shape or member, exactly.
     Exact(ShapeId),
+    /// A retype covers the older member, tracking its current name for the diff.
+    RetypedMember { old: ShapeId, new: ShapeId },
     /// Anything in this shape, its members included.
     Within(ShapeId),
 }
@@ -401,7 +410,7 @@ impl Cover {
 
     fn covers(&self, id: &ShapeId, rule: &str) -> bool {
         let place = match &self.at {
-            At::Exact(covered) => covered == id,
+            At::Exact(covered) | At::RetypedMember { old: covered, .. } => covered == id,
             At::Within(root) => &id.root() == root,
         };
         place && (self.rules.is_empty() || self.rules.contains(&rule))
@@ -1293,7 +1302,13 @@ impl<'a> Context<'a> {
                 ) {
                     (Some(left), Some(now)) if named(&now) && left != now => {
                         let mut covers = vec![
-                            Cover::exact(old.shape.with_member(was), RETYPE),
+                            Cover {
+                                at: At::RetypedMember {
+                                    old: old.shape.with_member(was),
+                                    new: new.shape.with_member(member),
+                                },
+                                rules: RETYPE,
+                            },
                             Cover::exact(new.shape.with_member(member), RETYPE),
                             // The checker reports the change on the type it left.
                             Cover::exact(left, RETYPE),
