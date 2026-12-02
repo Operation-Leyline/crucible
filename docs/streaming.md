@@ -351,6 +351,64 @@ Wire-byte limits apply when the engine exposes the encoded body.
 Ktor's JavaScript Fetch engine supplies expanded opening error bodies, including
 for OPTIONS responses that still carry the original `Content-Encoding` header.
 
+## C and C++ clients
+
+In C, the operation opens a stream and fills a result with HTTP metadata or an
+opening API error. The operation-specific next function fills an independently
+owned result. This example uses `Watch` in an SDK generated with the prefix
+`prefix`.
+
+```c
+prefix_stream *events = NULL;
+prefix_result opening = {0};
+prefix_error error = {0};
+prefix_status status = prefix_operations_watch(client, NULL, NULL, NULL, &events, &opening, &error);
+/* Inspect opening here if status is prefix_service_error. */
+prefix_result_free(&opening);
+if (status == prefix_ok) {
+    prefix_operations_watch_result item = {0};
+    bool has_item;
+    do {
+        status = prefix_operations_watch_next(events, &has_item, &item, &error);
+        /* Handle item.value, or read a modeled late error from item.base. */
+        prefix_operations_watch_result_free(&item);
+    } while (status == prefix_ok && has_item);
+}
+prefix_stream_free(events);
+```
+
+C++ methods open the response synchronously. The call throws a modeled
+opening error or returns a move-only `ResponseStream<T>`. During consumption,
+`next()` returns a `std::optional<T>` or throws a modeled late error.
+Handle exceptions around both calls. `metadata()` provides the opening HTTP
+status and headers.
+
+```cpp
+auto events = client.watch(stop_source.get_token());
+while (auto event = events.next()) {
+    // Consume the generated event.
+}
+```
+
+Free the C stream or destroy the C++ stream when leaving the loop early or
+abandoning it before the first read. C++ also offers `cancel()`. C polls the
+call's cancellation callback and C++ observes its stop token during opening and
+reads, before returning buffered items. Use explicit cleanup to close an idle
+stream immediately. The call timeout includes time spent between reads.
+
+Both clients use libcurl on Linux and Windows. They apply the usual credentials
+and middleware and retry eligible opening failures. Streaming requests use
+`Accept: text/event-stream` by default and preserve a populated modeled
+`Accept` binding after middleware runs. Successful HTTP headers end retry
+eligibility. The frame and opening error body limit defaults to 1 MiB.
+Set `max_event_bytes` in the per-call `prefix_stream_options` or
+`runtime::StreamOptions` to override it, with a minimum of 256 bytes.
+The built-in transports also cap opening headers at 64 KiB and 256 lines.
+Malformed profiles, invalid values, and EOF without a terminal produce
+`prefix_stream_protocol` in C and `StreamProtocolError` in C++. A complete
+terminal followed by HTTP EOF ends iteration. Unknown application union variants
+use the SDK's ordinary unknown variant representation.
+
 ## Wire contract
 
 Successful responses use `Content-Type: text/event-stream; charset=utf-8;
@@ -492,7 +550,8 @@ clients cancel promptly.
 ## Current support
 
 Rust servers, Rust clients, TypeScript web/Node clients, Python sync/async clients,
-and Go, C#, Ruby, PHP, Java, and Kotlin clients implement profile 1. Other clients diagnose `server-streaming`
+Go, C#, Ruby, PHP, Java, Kotlin, C, and C++ clients implement profile 1.
+Other clients diagnose `server-streaming`
 instead of emitting a unary API. OpenAPI includes
 SSE and `x-crucible-stream` item and control metadata. Static API references
 and the local Explorer support profile 1. MCP and direct invocation still
@@ -521,6 +580,10 @@ the normal C# gate.
 installed SDKs over loopback HTTP. They exercise the shared profile vectors,
 typed GET/POST streams, bounded compressed opening errors, opening retries,
 modeled terminal errors, deadlines, cancellation and connection release.
+
+`python tools/test-c.py` and `python tools/test-cpp.py` build independent
+installed-package consumers against the shared profile vectors and Rust HTTP
+fixture. Both commands also compile generated GET and POST stream examples.
 
 `bash tools/test-ts.sh` covers parser behavior and generated TypeScript-to-Rust
 HTTP calls. `python tools/test-consumers.py` covers stable service consumers.

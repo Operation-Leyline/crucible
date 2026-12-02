@@ -1,5 +1,6 @@
 #include "client_runtime.h"
 #include "features.h"
+#include "stream_transport.h"
 #include <openssl/rand.h>
 #include <math.h>
 #include <stdlib.h>
@@ -19,6 +20,10 @@ typedef crucible_generated_client client;
 static const yyjson_val *get(const yyjson_val *value, const char *key) { return yyjson_obj_get((yyjson_val *)value, key); }
 static string text(const yyjson_val *value) { return (string){yyjson_get_str((yyjson_val *)value), yyjson_get_len((yyjson_val *)value)}; }
 static status fail(error *issue, const char *message) { return crucible_generated_fail(issue, INVALID, message); }
+static bool sse_utf8(const char *bytes, size_t length) {
+    return crucible_generated_utf8((string){bytes, length});
+}
+#include "response_sse.h"
 crucible_generated_client_config crucible_generated_client_defaults(void) {
     crucible_generated_client_config config = {0};
     config.timeout = 30; config.max_attempts = 3; config.base_delay = 0.1; config.max_delay = 10;
@@ -128,6 +133,11 @@ static status attempt_request(client *value, const yyjson_val *op, arena *storag
     TRY(crucible_generated_validate_request(out, issue));
     return OK;
 }
+static bool retryable_response(const crucible_generated_result *result, bool safe) {
+    const int code = result->response.status;
+    const bool transient = code == 500 || code == 502 || code == 503 || code == 504;
+    return result->throttling || (safe && (result->retryable || transient));
+}
 status crucible_generated_execute(client *value, arena *prepared_arena, string name, const yyjson_val *op, const yyjson_val *input,
     const crucible_generated_scope *scope, crucible_generated_result *out, const yyjson_val **wire_output, error *issue) {
     const yyjson_val *tokenized;
@@ -161,8 +171,7 @@ status crucible_generated_execute(client *value, arena *prepared_arena, string n
             } else {
                 code = crucible_generated_binding_failure(result.arena, value->schema, op, &result, issue);
                 if (!code) {
-                    bool transient = result.response.status == 500 || result.response.status == 502 || result.response.status == 503 || result.response.status == 504;
-                    retry = result.throttling || (safe && (result.retryable || transient));
+                    retry = retryable_response(&result, safe);
                     code = crucible_generated_fail(issue, crucible_generated_service_error, "Service returned an error; inspect result metadata");
                 }
             }
@@ -184,6 +193,9 @@ status crucible_generated_client_call(client *value, string name, const void *in
     TRY(crucible_generated_scope_begin(value->config.timeout, cancelled, user, &scope, issue));
     const yyjson_val *op = operation(value, name);
     if (!op) return fail(issue, "Unknown operation");
+    if (crucible_generated_string_equal(text(get(op, "responseMode")), VIEW("server-stream"))) {
+        return fail(issue, "Use stream_open for response streams");
+    }
     arena *storage = crucible_generated_arena_new();
     if (!storage) return crucible_generated_fail(issue, OOM, "Request arena allocation failed");
     const yyjson_val *encoded;
@@ -277,4 +289,245 @@ status crucible_generated_pages_next(crucible_generated_pages *pages, bool *has_
         if (!code) *has_page = true;
     }
     crucible_generated_arena_free(storage); return code;
+}
+
+struct crucible_generated_stream {
+    client *client;
+    const yyjson_val *operation;
+    const crucible_generated_shape *item;
+    crucible_generated_curl_stream *body;
+    crucible_generated_response response;
+    crucible_generated_scope scope;
+    struct sse_parser parser;
+    crucible_generated_blob chunk;
+    size_t cursor;
+};
+
+static status protocol(error *issue, const char *message) {
+    return crucible_generated_fail(issue, crucible_generated_stream_protocol, message);
+}
+
+static void stream_finish(crucible_generated_stream *stream) {
+    if (!stream->body) return;
+    crucible_generated_curl_stream_free(stream->body);
+    stream->body = NULL;
+    sse_dispose(&stream->parser);
+}
+
+void crucible_generated_stream_free(crucible_generated_stream *stream) {
+    if (!stream) return;
+    stream_finish(stream);
+    free(stream);
+}
+
+static status copy_metadata(crucible_generated_result *result, const crucible_generated_response *response, error *issue) {
+    result->response.status = response->status;
+    size_t count = response->headers.count;
+    if (count) {
+        crucible_generated_header *headers = crucible_generated_arena_alloc(result->arena, count * sizeof(*headers), issue);
+        if (!headers) return OOM;
+        for (size_t i = 0; i < count; ++i) {
+            TRY(crucible_generated_arena_copy(result->arena, response->headers.items[i].name, &headers[i].name, issue));
+            TRY(crucible_generated_arena_copy(result->arena, response->headers.items[i].value, &headers[i].value, issue));
+        }
+        result->response.headers = (crucible_generated_headers){headers, count};
+    }
+    (void)crucible_generated_header_get(result->response.headers, VIEW("x-request-id"), &result->request_id);
+    return OK;
+}
+
+static status opening_error_body(crucible_generated_stream *stream, crucible_generated_result *result, error *issue) {
+    struct sse_buffer buffer = {0};
+    crucible_generated_blob chunk = {0};
+    status code;
+    do {
+        code = crucible_generated_curl_stream_read(stream->body, &chunk, issue);
+        if (code || !chunk.length) break;
+        if (chunk.length > stream->parser.limit - buffer.length) {
+            code = protocol(issue, "Stream opening error body exceeds byte limit");
+        } else if (!sse_append(&buffer, (const char *)chunk.data, chunk.length, stream->parser.limit)) {
+            code = crucible_generated_fail(issue, OOM, "Stream opening error allocation failed");
+        }
+    } while (!code);
+    if (!code && buffer.length) {
+        string body;
+        code = crucible_generated_arena_copy(result->arena, (string){buffer.bytes, buffer.length}, &body, issue);
+        if (!code) result->response.body = (crucible_generated_blob){(const unsigned char *)body.data, body.length};
+    }
+    free(buffer.bytes);
+    return code;
+}
+
+static status open_attempts(crucible_generated_stream *stream, const crucible_generated_request *prepared,
+    crucible_generated_result *opening, error *issue) {
+    client *value = stream->client;
+    const yyjson_val *op = stream->operation;
+    const bool safe = yyjson_get_bool((yyjson_val *)get(op, "safe"));
+    string accept = {0};
+    (void)crucible_generated_header_get(prepared->headers, VIEW("accept"), &accept);
+    for (unsigned attempt = 1;; ++attempt) {
+        crucible_generated_result result = {0};
+        result.arena = crucible_generated_arena_new();
+        if (!result.arena) return crucible_generated_fail(issue, OOM, "Response arena allocation failed");
+        crucible_generated_request request;
+        status code = attempt_request(value, op, result.arena, prepared, &stream->scope, &request, issue);
+        if (!code) code = crucible_generated_header_set(result.arena, &request.headers, VIEW("accept"), accept, issue);
+        bool retry = false;
+        if (!code) {
+            code = crucible_generated_curl_stream_open(&request, &stream->scope, &stream->body, &stream->response, issue);
+            retry = code == crucible_generated_network && safe;
+        }
+        if (!code) code = copy_metadata(&result, &stream->response, issue);
+        if (!code && result.response.status >= 200 && result.response.status < 300) {
+            string media, encoding;
+            if (!crucible_generated_header_get(result.response.headers, VIEW("content-type"), &media) ||
+                !sse_profile(media.data, media.length) ||
+                (crucible_generated_header_get(result.response.headers, VIEW("content-encoding"), &encoding) &&
+                 !sse_equal_ascii(encoding.data, encoding.length, "identity"))) {
+                code = protocol(issue, "Unsupported stream media type, profile, or content encoding");
+            }
+        } else if (!code) {
+            code = opening_error_body(stream, &result, issue);
+            if (!code) code = crucible_generated_binding_failure(result.arena, value->schema, op, &result, issue);
+            if (!code) {
+                retry = retryable_response(&result, safe);
+                code = crucible_generated_fail(issue, crucible_generated_service_error, "Stream opening failed; inspect result metadata");
+            } else {
+                retry = code == crucible_generated_network && safe;
+            }
+        }
+        status stopped = crucible_generated_scope_check(&stream->scope, issue);
+        if (stopped) { code = stopped; retry = false; }
+        if (!retry || attempt >= value->config.max_attempts) { *opening = result; return code; }
+        crucible_generated_curl_stream_free(stream->body);
+        stream->body = NULL;
+        code = crucible_generated_scope_wait(&stream->scope, retry_delay(value, result.arena, attempt, result.response.headers), issue);
+        if (code) { *opening = result; return code; }
+        crucible_generated_result_free(&result);
+    }
+}
+
+status crucible_generated_stream_open(client *value, string name, const void *input, const crucible_generated_stream_options *options,
+    crucible_generated_cancelled_fn cancelled, void *user, crucible_generated_stream **out,
+    crucible_generated_result *opening, error *issue) {
+    if (out) *out = NULL;
+    if (opening) *opening = (crucible_generated_result){0};
+    if (!value || !name.data || !name.length || !out || !opening) return fail(issue, "Client, operation, stream, and result are required");
+    crucible_generated_scope scope;
+    TRY(crucible_generated_scope_begin(value->config.timeout, cancelled, user, &scope, issue));
+    if (!value->owned_transport) return fail(issue, "Response streams require the built-in HTTP transport");
+    const yyjson_val *op = operation(value, name);
+    if (!op) return fail(issue, "Unknown operation");
+    if (!crucible_generated_string_equal(text(get(op, "responseMode")), VIEW("server-stream"))) return fail(issue, "Operation is not a response stream");
+    size_t limit = options ? options->max_event_bytes : 0;
+    if (!limit) limit = 1024 * 1024;
+    if (limit < 256) return fail(issue, "Stream byte limit must be at least 256");
+    arena *storage = crucible_generated_arena_new();
+    crucible_generated_stream *stream = calloc(1, sizeof(*stream));
+    if (!stream || !storage) {
+        free(stream);
+        crucible_generated_arena_free(storage);
+        return crucible_generated_fail(issue, OOM, "Stream request allocation failed");
+    }
+    stream->client = value;
+    stream->operation = op;
+    stream->item = crucible_generated_shape_lookup(text(get(op, "output")));
+    stream->scope = scope;
+    stream->parser.limit = limit;
+    stream->parser.first_line = true;
+    const yyjson_val *encoded = NULL, *tokenized = NULL;
+    crucible_generated_request prepared = {0};
+    crucible_generated_headers headers = value->config.headers;
+    status code = crucible_generated_encode_input(storage, op, input, &encoded, issue);
+    if (!code) code = crucible_generated_binding_token(storage, op, encoded, &tokenized, issue);
+    /* A present modeled header takes precedence over this streaming default. */
+    if (!code) code = crucible_generated_header_set(storage, &headers, VIEW("accept"), VIEW("text/event-stream"), issue);
+    if (!code) code = crucible_generated_binding_prepare(storage, value->schema, name, op, tokenized, value->config.endpoint, headers, &prepared, issue);
+    if (!code) code = open_attempts(stream, &prepared, opening, issue);
+    crucible_generated_arena_free(storage);
+    if (code) { crucible_generated_stream_free(stream); return code; }
+    *out = stream;
+    return OK;
+}
+
+static status read_frame(crucible_generated_stream *stream, enum sse_step *event, error *issue) {
+    for (;;) {
+        if (stream->cursor == stream->chunk.length) {
+            TRY(crucible_generated_curl_stream_read(stream->body, &stream->chunk, issue));
+            stream->cursor = 0;
+            if (!stream->chunk.length) {
+                if (stream->parser.pending != SSE_MORE) {
+                    *event = sse_finish_cr(&stream->parser, false);
+                    return OK;
+                }
+                if (!stream->parser.terminal) return protocol(issue, "Stream ended without a terminal event");
+                *event = SSE_MORE;
+                return OK;
+            }
+        }
+        bool consumed = false;
+        enum sse_step step = sse_feed(&stream->parser, (char)stream->chunk.data[stream->cursor], &consumed);
+        if (consumed) ++stream->cursor;
+        if (step == SSE_MORE) continue;
+        if (step == SSE_MEMORY) return crucible_generated_fail(issue, OOM, "Stream frame allocation failed");
+        if (step == SSE_LIMIT) return protocol(issue, "Stream frame exceeds byte limit");
+        if (step == SSE_INVALID) return protocol(issue, "Invalid SSE framing or UTF-8");
+        *event = step;
+        return OK;
+    }
+}
+
+static status decode_frame(crucible_generated_stream *stream, enum sse_step event, crucible_generated_result *result, error *issue) {
+    result->arena = crucible_generated_arena_new();
+    if (!result->arena) return crucible_generated_fail(issue, OOM, "Stream result allocation failed");
+    string data = {stream->parser.data.bytes, stream->parser.data.length};
+    const yyjson_val *json;
+    status decoded = crucible_generated_json_parse(result->arena, data, &json, issue);
+    if (decoded == OOM) return decoded;
+    if (decoded || !yyjson_is_obj(json)) return protocol(issue, "Expected a JSON object in stream frame");
+    if (event == SSE_ITEM) {
+        decoded = crucible_generated_model_decode(result->arena, stream->item, json, &result->output, issue);
+        return decoded == INVALID ? protocol(issue, "Invalid modeled stream item") : decoded;
+    }
+    if (event == SSE_COMPLETE) {
+        if (yyjson_obj_size(json)) return protocol(issue, "Invalid stream completion");
+        crucible_generated_result_free(result);
+        return OK;
+    }
+    string name = text(get(json, "type"));
+    const yyjson_val *fields = get(json, "error");
+    int64_t error_status;
+    if (!name.length || !yyjson_is_obj(fields) || crucible_generated_json_integer(get(json, "status"), 400, 599, &error_status, NULL)) {
+        return protocol(issue, "Invalid stream error envelope");
+    }
+    TRY(copy_metadata(result, &stream->response, issue));
+    result->response.status = (int)error_status;
+    TRY(crucible_generated_arena_copy(result->arena, data, &data, issue));
+    result->response.body = (crucible_generated_blob){(const unsigned char *)data.data, data.length};
+    decoded = crucible_generated_binding_late_failure(result->arena, stream->client->schema, stream->operation, result, fields, name, issue);
+    return decoded == INVALID ? protocol(issue, "Invalid modeled stream error") : decoded;
+}
+
+status crucible_generated_stream_next(crucible_generated_stream *stream, string name, bool *has_item,
+    crucible_generated_result *result, error *issue) {
+    if (!stream || !name.data || !name.length || !has_item || !result) return fail(issue, "Stream, operation, has_item and result are required");
+    *result = (crucible_generated_result){0};
+    *has_item = false;
+    if (!stream->body) return OK;
+    if (operation(stream->client, name) != stream->operation) return fail(issue, "Wrong operation for this response stream");
+    status code = crucible_generated_scope_check(&stream->scope, issue);
+    enum sse_step event = SSE_MORE;
+    while (!code) {
+        code = read_frame(stream, &event, issue);
+        if (code || event == SSE_MORE) break;
+        code = decode_frame(stream, event, result, issue);
+        if (event == SSE_ITEM) break;
+    }
+    status stopped = crucible_generated_scope_check(&stream->scope, NULL);
+    if (stopped) code = crucible_generated_fail(issue, stopped, stopped == crucible_generated_cancelled ? "Call cancelled" : "Call deadline exceeded");
+    if (!code && event == SSE_ITEM) { *has_item = true; return OK; }
+    stream_finish(stream);
+    if (!code && result->arena) return crucible_generated_fail(issue, crucible_generated_service_error, "Stream failed; inspect result metadata");
+    if (code) crucible_generated_result_free(result);
+    return code;
 }

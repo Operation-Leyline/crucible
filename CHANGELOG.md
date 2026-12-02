@@ -37,6 +37,7 @@ version's section when it is prepared.
 - Generate typed Ruby and PHP response streams with native iteration,
   modeled opening and terminal errors, and explicit cleanup. (#389)
 - Java and Kotlin SDKs support typed server-response streams. (#389)
+- Generate C and C++ clients that consume typed JSON-over-SSE response streams. (#389)
 
 ### Fixed
 

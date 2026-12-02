@@ -4,6 +4,16 @@
 #include <charconv>
 #include <random>
 
+static bool sse_utf8(const char* bytes, std::size_t length) {
+    try {
+        crucible_generated::runtime::validate_utf8(std::string_view(bytes, length));
+        return true;
+    } catch (const std::invalid_argument&) {
+        return false;
+    }
+}
+#include "response_sse.h"
+
 namespace crucible_generated::runtime {
 namespace {
 bool string(const Json& value) { return std::holds_alternative<std::string>(value.value()); }
@@ -72,7 +82,7 @@ ClientRuntime::ClientRuntime(ClientConfig config, const Schema& schema, ErrorFac
     while (endpoint_.ends_with('/')) endpoint_.pop_back();
 }
 void ClientRuntime::close() { if (!closed_.exchange(true) && !config_.transport) transport_->close(); }
-HttpRequest ClientRuntime::prepare(const Json& operation, const Json& input) const {
+HttpRequest ClientRuntime::prepare(const Json& operation, const Json& input, bool streaming) const {
     auto values = input.object();
     const auto& token = operation.at("token");
     if (!token.is_null()) { const auto found = values.find(token.string()); if (found == values.end() || found->second.is_null()) values.insert_or_assign(token.string(), Json(uuid())); }
@@ -122,6 +132,8 @@ HttpRequest ClientRuntime::prepare(const Json& operation, const Json& input) con
     }
     HttpRequest request{endpoint_ + path, operation.at("method").string(), {}, std::nullopt};
     for (const auto& [key, value] : config_.headers) request.headers.insert_or_assign(lower(key), value);
+    // A present modeled header takes precedence over this streaming default.
+    if (streaming) request.headers.insert_or_assign("accept", "text/event-stream");
     // A Content-Type bound to an input member outranks the payload's media
     // type, which outranks client header defaults.
     bool modelled_content_type = false;
@@ -167,19 +179,33 @@ bool ClientRuntime::authenticate(const Json& operation, HttpRequest& request, co
     request.headers.insert_or_assign("authorization", "Bearer " + *token);
     return true;
 }
-Json ClientRuntime::apply_headers(const std::string& target, const Json& bindings, const HttpResponse& response, Json body) const {
+HttpRequest ClientRuntime::attempt_request(const Json& op, HttpRequest request, const CallScope& scope, bool streaming) const {
+    auto stream_accept = streaming ? get(request.headers, "accept") : std::nullopt;
+    const bool credentials = authenticate(op, request, scope);
+    for (const auto& middleware : config_.middleware) { scope.check(); request = middleware(std::move(request)); }
+    scope.check();
+    Headers normalized;
+    for (const auto& [key, value] : request.headers) normalized.insert_or_assign(lower(key), value);
+    if (stream_accept) normalized.insert_or_assign("accept", std::move(*stream_accept));
+    request.headers = std::move(normalized);
+    validate_request(request);
+    if (credentials) validate_url(request.url, false, true);
+    return request;
+}
+
+Json ClientRuntime::apply_headers(const Schema& schema, const std::string& target, const Json& bindings, const HttpResponse& response, Json body) {
     auto& object = body.mutable_object();
-    const auto& members = schema_->shape(target).at("members");
+    const auto& members = schema.shape(target).at("members");
     for (const auto& binding : bindings.at("headers").array()) {
         const auto& pair = binding.array();
         const auto& member = pair[0].string();
         const auto found = response.headers.find(lower(pair[1].string()));
         if (found == response.headers.end()) object.erase(member);
-        else object.insert_or_assign(member, media(header(*schema_, members.at(member), found->second, binding_format(bindings, member)), bindings, member, false));
+        else object.insert_or_assign(member, media(header(schema, members.at(member), found->second, binding_format(bindings, member)), bindings, member, false));
     }
     const auto* payload = bindings.find("payload");
     if (payload && !payload->is_null()) return body;
-    return document(*schema_, target, body, false);
+    return document(schema, target, body, false);
 }
 Json ClientRuntime::success(const Json& operation, const HttpResponse& response) const {
     const auto& bindings = operation.at("response");
@@ -191,17 +217,23 @@ Json ClientRuntime::success(const Json& operation, const HttpResponse& response)
     (void)body.object();
     const auto& output = operation.at("output");
     if (output.is_null()) return body;
-    return apply_headers(output.string(), bindings, response, std::move(body));
+    return apply_headers(*schema_, output.string(), bindings, response, std::move(body));
 }
-std::pair<ErrorMetadata, std::exception_ptr> ClientRuntime::failure(const Json& operation, const HttpResponse& response) const {
+std::pair<ErrorMetadata, std::exception_ptr> ClientRuntime::decode_failure(const Schema& schema, const ErrorFactory& errors,
+    const Json& operation, const HttpResponse& response, const Json* fields, std::string_view late_name) {
+    const bool late = fields != nullptr;
     Json body(Json::Object{});
-    try { auto decoded = Json::parse(response.body); (void)decoded.object(); body = std::move(decoded); } catch (const std::invalid_argument&) {}
+    if (late) body = *fields;
+    else try { auto decoded = Json::parse(response.body); (void)decoded.object(); body = std::move(decoded); } catch (const std::invalid_argument&) {}
     std::optional<std::string> name;
-    if (const auto* type = body.find("__type"); type && string(*type)) name = type->string();
-    if (const auto header_name = get(response.headers, "x-crucible-error"); header_name && !header_name->empty()) name = header_name;
+    if (late) name = late_name;
+    else {
+        if (const auto* type = body.find("__type"); type && string(*type)) name = type->string();
+        if (const auto header_name = get(response.headers, "x-crucible-error"); header_name && !header_name->empty()) name = header_name;
+    }
     std::vector<std::string> matches;
-    for (const auto& error : operation.at("errors").array()) { const auto& shape = schema_->shape(error.string()); if (name ? (shape.at("error").find("wireCode") ? shape.at("error").at("wireCode").string() : shape.at("name").string()) == *name : shape.at("error").at("status").number().integer() == response.status) matches.push_back(error.string()); }
-    const Json* shape = matches.size() == 1 ? &schema_->shape(matches[0]) : nullptr;
+    for (const auto& error : operation.at("errors").array()) { const auto& shape = schema.shape(error.string()); if (name ? (shape.at("error").find("wireCode") ? shape.at("error").at("wireCode").string() : shape.at("name").string()) == *name : shape.at("error").at("status").number().integer() == response.status) matches.push_back(error.string()); }
+    const Json* shape = matches.size() == 1 ? &schema.shape(matches[0]) : nullptr;
     const Json* traits = shape ? &shape->at("error") : nullptr;
     const auto* message = body.find("message");
     ErrorMetadata metadata;
@@ -217,19 +249,30 @@ std::pair<ErrorMetadata, std::exception_ptr> ClientRuntime::failure(const Json& 
         try {
             const auto* payload = traits->find("payload");
             Json modeled;
-            if (payload) {
+            if (late) {
+                modeled = document(schema, matches[0], body, false);
+            } else if (payload) {
                 Json::Object payload_fields;
-                payload_fields.emplace(payload->array()[0].string(), payload_value(*schema_, matches[0], *traits, response.body));
-                modeled = apply_headers(matches[0], *traits, response, Json(std::move(payload_fields)));
+                payload_fields.emplace(payload->array()[0].string(), payload_value(schema, matches[0], *traits, response.body));
+                modeled = apply_headers(schema, matches[0], *traits, response, Json(std::move(payload_fields)));
             } else {
-                modeled = apply_headers(matches[0], *traits, response, std::move(body));
+                modeled = apply_headers(schema, matches[0], *traits, response, std::move(body));
             }
-            if (const auto error = errors_(matches[0], modeled, metadata)) return {metadata, error};
+            if (const auto error = errors(matches[0], modeled, metadata)) return {metadata, error};
         }
-        catch (const std::invalid_argument&) { /* Preserve metadata if modeled members are malformed. */ }
+        catch (const std::invalid_argument&) {
+            if (late) throw StreamProtocolError("Invalid modeled stream error");
+            // Preserve metadata if an opening error's modeled members are malformed.
+        }
     }
     return {metadata, std::make_exception_ptr(ServiceException(metadata))};
 }
+static bool retryable_response(const ErrorMetadata& metadata, bool safe) {
+    const auto status = metadata.status;
+    const bool transient = status == 500 || status == 502 || status == 503 || status == 504;
+    return metadata.throttling || (safe && (metadata.retryable || transient));
+}
+
 double ClientRuntime::retry_delay(unsigned attempt, const std::optional<std::string>& value) const {
     if (value) {
         double seconds = 0;
@@ -244,21 +287,16 @@ Json ClientRuntime::call(const std::string& name, const Json& input, const CallS
     scope.check();
     if (closed_) throw std::logic_error("Client is closed");
     const auto& op = operation(name);
+    if (const auto* mode = op.find("responseMode"); mode && mode->string() == "server-stream") {
+        throw std::invalid_argument("Use open_stream for response streams");
+    }
     const auto& response_bindings = op.at("response");
     const auto prepared = prepare(op, input);
     const bool safe = op.at("safe").boolean();
     const bool read_body = !response_bindings.at("body").array().empty() || !response_bindings.at("payload").is_null();
     for (unsigned attempt = 1;; ++attempt) {
         scope.check();
-        auto request = prepared;
-        const bool credentials = authenticate(op, request, scope);
-        for (const auto& middleware : config_.middleware) { scope.check(); request = middleware(std::move(request)); }
-        scope.check();
-        Headers normalized;
-        for (const auto& [key, value] : request.headers) normalized.insert_or_assign(lower(key), value);
-        request.headers = std::move(normalized);
-        validate_request(request);
-        if (credentials) validate_url(request.url, false, true);
+        const auto request = attempt_request(op, prepared, scope);
         HttpResponse response;
         try { response = transport_->send(request, read_body, scope); }
         catch (const NetworkError&) { scope.check(); if (!safe || attempt >= config_.max_attempts) throw; scope.wait(retry_delay(attempt, std::nullopt)); continue; }
@@ -267,10 +305,175 @@ Json ClientRuntime::call(const std::string& name, const Json& input, const CallS
         for (const auto& [key, value] : response.headers) headers.insert_or_assign(lower(key), value);
         response.headers = std::move(headers);
         if (response.status >= 200 && response.status < 300) return success(op, response);
-        const auto [metadata, error] = failure(op, response);
-        const bool transient = response.status == 500 || response.status == 502 || response.status == 503 || response.status == 504;
-        if (!(metadata.throttling || (safe && (metadata.retryable || transient))) || attempt >= config_.max_attempts) std::rethrow_exception(error);
+        const auto [metadata, error] = decode_failure(*schema_, errors_, op, response);
+        if (!retryable_response(metadata, safe) || attempt >= config_.max_attempts) std::rethrow_exception(error);
         scope.wait(retry_delay(attempt, get(response.headers, "retry-after")));
+    }
+}
+
+struct RawResponseStream::State {
+    std::shared_ptr<Transport> transport;
+    OpenHttpResponse http;
+    CallScope scope;
+    const Schema& schema;
+    const Json& operation;
+    ErrorFactory errors;
+    sse_parser parser{};
+    std::string_view chunk;
+    std::exception_ptr late;
+    bool eof = false;
+
+    State(std::shared_ptr<Transport> owner, OpenHttpResponse response, CallScope call_scope, const Schema& model,
+        const Json& op, ErrorFactory factory, std::size_t limit)
+        : transport(std::move(owner)), http(std::move(response)), scope(call_scope), schema(model), operation(op), errors(std::move(factory)) {
+        parser.limit = limit;
+        parser.first_line = true;
+    }
+    ~State() { close(); }
+    void close() noexcept {
+        http.body.reset();
+        sse_dispose(&parser);
+        parser = {};
+        chunk = {};
+        late = {};
+    }
+    void read_error(const Json& envelope) {
+        try {
+            const auto& name = envelope.at("type").string();
+            const auto code = envelope.at("status").number().integer(400, 599);
+            const auto& fields = envelope.at("error");
+            (void)fields.object();
+            if (name.empty()) throw std::invalid_argument("Expected error type");
+            HttpResponse response(static_cast<int>(code), http.response.headers);
+            late = ClientRuntime::decode_failure(schema, errors, operation, response, &fields, name).second;
+        } catch (const std::invalid_argument&) {
+            throw StreamProtocolError("Invalid stream error envelope");
+        }
+    }
+    std::optional<Json> next() {
+        scope.check();
+        for (;;) {
+            if (chunk.empty() && !eof) {
+                chunk = http.body->read();
+                scope.check();
+                eof = chunk.empty();
+            }
+            sse_step step;
+            if (!eof) {
+                bool consumed = false;
+                step = sse_feed(&parser, chunk.front(), &consumed);
+                if (consumed) chunk.remove_prefix(1);
+            } else if (parser.pending != SSE_MORE) {
+                step = sse_finish_cr(&parser, false);
+            } else {
+                if (!parser.terminal) throw StreamProtocolError("Stream ended without a terminal event");
+                const auto failure = std::move(late);
+                close();
+                if (failure) std::rethrow_exception(failure);
+                return std::nullopt;
+            }
+            switch (step) {
+                case SSE_MORE: continue;
+                case SSE_MEMORY: throw std::bad_alloc();
+                case SSE_LIMIT: throw StreamProtocolError("Stream frame exceeds byte limit");
+                case SSE_INVALID: throw StreamProtocolError("Invalid SSE framing or UTF-8");
+                default: break;
+            }
+            Json value;
+            try {
+                value = Json::parse(std::string_view(parser.data.bytes, parser.data.length));
+                (void)value.object();
+            } catch (const std::invalid_argument&) {
+                throw StreamProtocolError("Expected a JSON object in stream frame");
+            }
+            scope.check();
+            if (step == SSE_ITEM) return value;
+            if (step == SSE_ERROR) read_error(value);
+            else if (!value.object().empty()) throw StreamProtocolError("Invalid stream completion");
+        }
+    }
+};
+
+RawResponseStream::RawResponseStream(std::unique_ptr<State> state) : state_(std::move(state)) {}
+RawResponseStream::~RawResponseStream() = default;
+RawResponseStream::RawResponseStream(RawResponseStream&&) noexcept = default;
+RawResponseStream& RawResponseStream::operator=(RawResponseStream&&) noexcept = default;
+const HttpResponse& RawResponseStream::metadata() const {
+    if (!state_) throw std::logic_error("Stream has been moved");
+    return state_->http.response;
+}
+void RawResponseStream::check() const {
+    if (!state_) throw std::logic_error("Stream has been moved");
+    state_->scope.check();
+}
+void RawResponseStream::cancel() noexcept { if (state_) state_->close(); }
+std::optional<Json> RawResponseStream::next() {
+    if (!state_ || !state_->http.body) return std::nullopt;
+    try {
+        return state_->next();
+    } catch (...) {
+        state_->close();
+        state_->scope.check();
+        throw;
+    }
+}
+
+RawResponseStream ClientRuntime::open_stream(const std::string& name, const Json& input, const CallScope& scope, StreamOptions options) const {
+    scope.check();
+    if (closed_) throw std::logic_error("Client is closed");
+    const auto& op = operation(name);
+    const auto* mode = op.find("responseMode");
+    if (!mode || mode->string() != "server-stream") throw std::invalid_argument("Operation is not a response stream");
+    auto* stream_transport = dynamic_cast<StreamingTransport*>(transport_.get());
+    if (!stream_transport) throw std::logic_error("Transport does not support response streams");
+    const auto limit = options.max_event_bytes ? options.max_event_bytes : 1024 * 1024;
+    if (limit < 256) throw std::invalid_argument("Stream byte limit must be at least 256");
+    const auto prepared = prepare(op, input, true);
+    const bool safe = op.at("safe").boolean();
+    for (unsigned attempt = 1;; ++attempt) {
+        scope.check();
+        const auto request = attempt_request(op, prepared, scope, true);
+        OpenHttpResponse http;
+        try {
+            http = stream_transport->open_stream(request, scope);
+            scope.check();
+            if (!http.body || http.response.status < 200 || http.response.status > 599 || !http.response.body.empty()) {
+                throw StreamProtocolError("Invalid stream transport response");
+            }
+            if (http.response.status >= 300) {
+                for (auto chunk = http.body->read(); !chunk.empty(); chunk = http.body->read()) {
+                    scope.check();
+                    if (chunk.size() > limit - http.response.body.size()) {
+                        throw StreamProtocolError("Stream opening error body exceeds byte limit");
+                    }
+                    http.response.body.append(chunk);
+                }
+                http.body.reset();
+            }
+        } catch (const NetworkError&) {
+            scope.check();
+            if (!safe || attempt >= config_.max_attempts || (http.response.status >= 200 && http.response.status < 300)) throw;
+            http.body.reset();
+            scope.wait(retry_delay(attempt, get(http.response.headers, "retry-after")));
+            continue;
+        }
+        scope.check();
+        Headers normalized;
+        for (const auto& [key, value] : http.response.headers) normalized.insert_or_assign(lower(key), value);
+        http.response.headers = std::move(normalized);
+        if (http.response.status < 300) {
+            const auto media = get(http.response.headers, "content-type");
+            const auto encoding = get(http.response.headers, "content-encoding");
+            if (!media || !sse_profile(media->data(), media->size()) || (encoding && !iequals(*encoding, "identity"))) {
+                throw StreamProtocolError("Unsupported stream media type, profile, or content encoding");
+            }
+            scope.check();
+            return RawResponseStream(std::make_unique<RawResponseStream::State>(transport_, std::move(http), scope, *schema_, op, errors_, limit));
+        }
+        const auto [metadata, failure] = decode_failure(*schema_, errors_, op, http.response);
+        scope.check();
+        if (!retryable_response(metadata, safe) || attempt >= config_.max_attempts) std::rethrow_exception(failure);
+        scope.wait(retry_delay(attempt, get(http.response.headers, "retry-after")));
     }
 }
 }

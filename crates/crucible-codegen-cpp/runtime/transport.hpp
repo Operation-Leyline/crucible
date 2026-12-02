@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace crucible_generated::runtime {
 /// One HTTP attempt.
@@ -33,6 +34,18 @@ struct HttpResponse {
     /// Buffered response body.
     std::string body;
 };
+/// One live HTTP body. A returned view is valid until the next read; an empty view means EOF.
+class HttpBody {
+public:
+    virtual ~HttpBody() = default;
+    [[nodiscard]] virtual std::string_view read() = 0;
+};
+struct OpenHttpResponse {
+    HttpResponse response;
+    std::unique_ptr<HttpBody> body;
+};
+/// A malformed or incomplete response stream.
+class StreamProtocolError : public std::runtime_error { public: using std::runtime_error::runtime_error; };
 /// HTTP transport interface; implementations must honor CallScope and support concurrent calls if shared.
 class Transport {
 public:
@@ -42,8 +55,14 @@ public:
     /// Releases transport resources; stop using the transport after closing.
     virtual void close() {}
 };
+/// HTTP transport that also supports incremental response bodies.
+class StreamingTransport : public Transport {
+public:
+    /// Opens one attempt and transfers ownership of the live body to the caller.
+    virtual OpenHttpResponse open_stream(const HttpRequest& request, const CallScope& scope) = 0;
+};
 /// libcurl transport with pooled buffered requests.
-class CurlTransport final : public Transport {
+class CurlTransport final : public StreamingTransport {
     struct State;
     std::unique_ptr<State> state_;
 public:
@@ -52,6 +71,7 @@ public:
     CurlTransport(const CurlTransport&) = delete;
     CurlTransport& operator=(const CurlTransport&) = delete;
     HttpResponse send(const HttpRequest& request, bool read_body, const CallScope& scope) override;
+    OpenHttpResponse open_stream(const HttpRequest& request, const CallScope& scope) override;
     void close() override;
 };
 /// Folds ASCII letters to lowercase.

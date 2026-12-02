@@ -1,5 +1,5 @@
 use crate::{File, Options, models::Layout, names};
-use crucible_ir::ir::{Operation, Service, Shape};
+use crucible_ir::ir::{Operation, ResponseMode, Service, Shape};
 
 /// The client class: the service name plus `Client`.
 pub(crate) fn client_name(service: &Service) -> String {
@@ -80,6 +80,19 @@ pub fn emit(service: &Service, options: &Options, layout: &Layout<'_>) -> Vec<Fi
             &operation.notes,
             "    ",
         ));
+        if operation.response_mode == ResponseMode::ServerStream {
+            let output_id =
+                names::literal(&operation.output.as_ref().expect("stream item").to_string());
+            let stream = format!("runtime::ResponseStream<{output}>");
+            header.push_str(&format!(
+                "    [[nodiscard]] {stream} {name}({input}std::stop_token stop = {{}}, runtime::StreamOptions options = {{}}) const;\n"
+            ));
+            source.push_str(&format!(
+                "{stream} {client_name}::{name}({input}std::stop_token stop, runtime::StreamOptions options) const {{\n    const auto scope = runtime_->scope(stop);\n    scope.check();\n    return {stream}(runtime_->open_stream({wire_name}, {encoded}, scope, options), schema().context({output_id}));\n\
+                 }}\n"
+            ));
+            continue;
+        }
         header.push_str(&format!(
             "    [[nodiscard]] {output} {name}({input}std::stop_token stop = {{}}) const;\n"
         ));

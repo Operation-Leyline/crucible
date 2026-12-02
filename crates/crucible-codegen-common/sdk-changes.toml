@@ -256,3 +256,9 @@ id = 40
 languages = ["java", "kotlin"]
 kind = "additive"
 summary = "Java and Kotlin SDKs expose typed server-response streams with bounded opening errors, cancellation, and total deadlines."
+
+[[change]]
+id = 41
+languages = ["c", "cpp"]
+kind = "additive"
+summary = "C and C++ SDKs consume typed JSON-over-SSE response streams, including modeled late service errors."

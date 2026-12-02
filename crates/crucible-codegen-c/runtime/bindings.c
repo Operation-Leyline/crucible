@@ -463,17 +463,18 @@ status crucible_generated_binding_success(arena *storage, const yyjson_val *sche
     if (yyjson_is_str(get(op, "output"))) { TRY(apply_headers(storage, doc, body, schema, get(op, "output"), bindings, response->headers, issue)); }
     return crucible_generated_json_own(storage, body, out, issue);
 }
-status crucible_generated_binding_failure(arena *storage, const yyjson_val *schema, const yyjson_val *op,
-    crucible_generated_result *result, error *issue) {
-    const yyjson_val *body = NULL;
+static status decode_failure(arena *storage, const yyjson_val *schema, const yyjson_val *op,
+    crucible_generated_result *result, const yyjson_val *fields, string late_name, error *issue) {
+    const bool late = fields != NULL;
+    const yyjson_val *body = fields;
     error ignored = {0};
-    status parsed = crucible_generated_json_parse(storage, (string){(const char *)result->response.body.data, result->response.body.length}, &body, &ignored);
+    status parsed = late ? OK : crucible_generated_json_parse(storage, (string){(const char *)result->response.body.data, result->response.body.length}, &body, &ignored);
     if (parsed == OOM) { if (issue) *issue = ignored; return parsed; }
     if (parsed || !yyjson_is_obj(body)) { TRY(crucible_generated_json_parse(storage, VIEW("{}"), &body, issue)); }
     const yyjson_val *matched = NULL, *type = NULL;
-    bool has_name = yyjson_is_str(get(body, "__type"));
-    string wire_name = has_name ? text(get(body, "__type")) : VIEW(""), error_header;
-    if (crucible_generated_header_get(result->response.headers, VIEW("x-crucible-error"), &error_header)) { wire_name = error_header; has_name = true; }
+    bool has_name = late || yyjson_is_str(get(body, "__type"));
+    string wire_name = late ? late_name : has_name ? text(get(body, "__type")) : VIEW(""), error_header;
+    if (!late && crucible_generated_header_get(result->response.headers, VIEW("x-crucible-error"), &error_header)) { wire_name = error_header; has_name = true; }
     size_t index, count, matches = 0; yyjson_val *candidate;
     yyjson_arr_foreach((yyjson_val *)get(op, "errors"), index, count, candidate) {
         const yyjson_val *target = shape(schema, candidate);
@@ -502,17 +503,27 @@ status crucible_generated_binding_failure(arena *storage, const yyjson_val *sche
         yyjson_mut_doc *doc; TRY(mutable(storage, &doc, issue));
         yyjson_mut_val *typed = NULL;
         const yyjson_val *payload = get(traits, "payload"); status code;
-        if (yyjson_is_arr(payload)) {
+        if (!late && yyjson_is_arr(payload)) {
             yyjson_mut_val *value; typed = yyjson_mut_obj(doc);
             code = read_payload(storage, doc, schema, matched, traits, result->response.body, &value, &ignored);
             if (!code) code = set(doc, typed, text(yyjson_arr_get((yyjson_val *)payload, 0)), value, &ignored);
-        } else code = document(doc, schema, matched, body, false, &typed, 0, &ignored, get(traits, "headers"));
-        if (!code) code = apply_headers(storage, doc, typed, schema, matched, traits, result->response.headers, &ignored);
+        } else code = document(doc, schema, matched, body, false, &typed, 0, &ignored, late ? NULL : get(traits, "headers"));
+        if (!code && !late) code = apply_headers(storage, doc, typed, schema, matched, traits, result->response.headers, &ignored);
         const yyjson_val *value = NULL;
         if (!code) code = crucible_generated_json_own(storage, typed, &value, &ignored);
         if (!code) code = crucible_generated_model_decode(storage, descriptor, value, &result->modeled_error, &ignored);
         if (!code) result->error_shape = descriptor;
         else if (code == OOM) { if (issue) *issue = ignored; return code; }
+        else if (late && code) { if (issue) *issue = ignored; return code; }
     }
     return OK;
+}
+status crucible_generated_binding_failure(arena *storage, const yyjson_val *schema, const yyjson_val *op,
+    crucible_generated_result *result, error *issue) {
+    return decode_failure(storage, schema, op, result, NULL, VIEW(""), issue);
+}
+
+status crucible_generated_binding_late_failure(arena *storage, const yyjson_val *schema, const yyjson_val *op,
+    crucible_generated_result *result, const yyjson_val *fields, string name, error *issue) {
+    return decode_failure(storage, schema, op, result, fields, name, issue);
 }

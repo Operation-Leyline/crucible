@@ -5,6 +5,7 @@ import shutil
 from sdk_test_support import version_header_model
 from pathlib import Path
 import tempfile
+from native_c_streaming import qualify as qualify_streams
 
 from sdk_cru_packages import add_operations, copy_package, rename_shapes, write_package
 from sdk_conformance_model import add_clearable_inputs
@@ -302,6 +303,9 @@ endforeach()
             HEADER_CASES=str(ROOT / "tests/conformance/header-lists.json"), MALFORMED_CASES=str(ROOT / "tests/conformance/malformed-errors.json")))
         run(str(executable(consumer_build, "proxy")), env=dict(runtime_env, https_proxy=fixture_url,
             HTTPS_PROXY=fixture_url, http_proxy=fixture_url, HTTP_PROXY=fixture_url, no_proxy="", NO_PROXY=""))
+    qualify_streams(output / "streaming", "c", CMAKE,
+                    lambda source, directory, prefix=None: configure(source, directory, prefix=prefix),
+                    build, executable, runtime_env)
     print("C native installed-package consumer passed")
 
 

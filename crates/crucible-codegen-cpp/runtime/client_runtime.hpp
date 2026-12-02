@@ -28,9 +28,59 @@ struct ClientConfig {
     /** Request transformations applied on every attempt after authentication. */
     std::vector<std::function<HttpRequest(HttpRequest)>> middleware;
 };
+struct StreamOptions {
+    /** Maximum SSE frame and opening error body in bytes. Zero selects 1 MiB. Other values must be at least 256. */
+    std::size_t max_event_bytes = 0;
+};
+
 using ErrorFactory = std::function<std::exception_ptr(const std::string&, const Json&, ErrorMetadata)>;
+
+class RawResponseStream {
+    struct State;
+    std::unique_ptr<State> state_;
+    friend class ClientRuntime;
+    explicit RawResponseStream(std::unique_ptr<State> state);
+public:
+    ~RawResponseStream();
+    RawResponseStream(RawResponseStream&&) noexcept;
+    RawResponseStream& operator=(RawResponseStream&&) noexcept;
+    [[nodiscard]] const HttpResponse& metadata() const;
+    [[nodiscard]] std::optional<Json> next();
+    void check() const;
+    void cancel() noexcept;
+};
+
+/** Owns a live response; move or destroy it to transfer ownership or close.
+ * Consume from one thread at a time. Use the call's stop token to interrupt a blocked read. */
+template<class T> class ResponseStream {
+    RawResponseStream stream_;
+    Context context_;
+public:
+    ResponseStream(RawResponseStream stream, Context context) : stream_(std::move(stream)), context_(context) {}
+    [[nodiscard]] const HttpResponse& metadata() const { return stream_.metadata(); }
+    /// Returns nullopt after a complete terminal and HTTP EOF.
+    [[nodiscard]] std::optional<T> next() {
+        auto data = stream_.next();
+        if (!data) return std::nullopt;
+        try {
+            auto item = Codec<T>::decode(*data, context_);
+            stream_.check();
+            return item;
+        } catch (const std::invalid_argument&) {
+            stream_.cancel();
+            stream_.check();
+            throw StreamProtocolError("Invalid modeled stream item");
+        } catch (...) {
+            stream_.cancel();
+            throw;
+        }
+    }
+    /// Closes the response, including before the first next().
+    void cancel() noexcept { stream_.cancel(); }
+};
 /** Shared HTTP connections, authentication, retries, and modeled error decoding. */
 class ClientRuntime {
+    friend class RawResponseStream;
     ClientConfig config_;
     const Schema* schema_;
     ErrorFactory errors_;
@@ -38,12 +88,14 @@ class ClientRuntime {
     std::string api_version_header_ = "crucible-version";
     std::shared_ptr<Transport> transport_;
     std::atomic<bool> closed_ = false;
-    [[nodiscard]] HttpRequest prepare(const Json& operation, const Json& input) const;
+    [[nodiscard]] HttpRequest prepare(const Json& operation, const Json& input, bool streaming = false) const;
     /// Sets the bearer token when the operation takes one; returns whether the request carries an identity.
     [[nodiscard]] bool authenticate(const Json& operation, HttpRequest& request, const CallScope& scope) const;
+    [[nodiscard]] HttpRequest attempt_request(const Json& operation, HttpRequest request, const CallScope& scope, bool streaming = false) const;
     [[nodiscard]] Json success(const Json& operation, const HttpResponse& response) const;
-    [[nodiscard]] Json apply_headers(const std::string& target, const Json& bindings, const HttpResponse& response, Json body) const;
-    [[nodiscard]] std::pair<ErrorMetadata, std::exception_ptr> failure(const Json& operation, const HttpResponse& response) const;
+    [[nodiscard]] static Json apply_headers(const Schema&, const std::string&, const Json&, const HttpResponse&, Json);
+    [[nodiscard]] static std::pair<ErrorMetadata, std::exception_ptr> decode_failure(const Schema&, const ErrorFactory&,
+        const Json&, const HttpResponse&, const Json* fields = nullptr, std::string_view late_name = {});
     [[nodiscard]] double retry_delay(unsigned attempt, const std::optional<std::string>& header) const;
 public:
     /** Constructs a runtime; borrows the immutable schema and retains the transport. */
@@ -53,8 +105,10 @@ public:
     [[nodiscard]] CallScope scope(std::stop_token stop = {}) const { return CallScope(config_.timeout, stop); }
     [[nodiscard]] const Schema& schema() const noexcept { return *schema_; }
     [[nodiscard]] const Json& operation(const std::string& name) const { return schema_->description().at("operations").at(name); }
-    /// Sends one operation, retrying within the scope's deadline, and returns its decoded response.
+    /// Sends a buffered operation. Use open_stream for streaming operations.
     [[nodiscard]] Json call(const std::string& name, const Json& input, const CallScope& scope) const;
+    /// Opens a response stream within the scope's deadline.
+    [[nodiscard]] RawResponseStream open_stream(const std::string& name, const Json& input, const CallScope& scope, StreamOptions options) const;
 };
 /** Lazy page iterator. Consume from one thread; next returns nullopt on exhaustion. */
 template<class T> class Pages {

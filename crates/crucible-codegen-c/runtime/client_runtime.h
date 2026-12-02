@@ -11,6 +11,8 @@ extern "C" {
 typedef struct crucible_generated_client crucible_generated_client;
 /** Lazy mutable page iterator; consume from one thread and free after use. */
 typedef struct crucible_generated_pages crucible_generated_pages;
+/** An opened response stream; consume and free from one thread at a time. */
+typedef struct crucible_generated_stream crucible_generated_stream;
 typedef crucible_generated_status (*crucible_generated_token_fn)(void *user, const crucible_generated_scope *scope,
     crucible_generated_arena *arena, bool *present, crucible_generated_string *token, crucible_generated_error *error);
 typedef crucible_generated_status (*crucible_generated_middleware_fn)(void *user, const crucible_generated_scope *scope,
@@ -44,6 +46,10 @@ typedef struct {
     /** Borrowed context passed to the custom transport callback. */
     void *transport_user;
 } crucible_generated_client_config;
+typedef struct {
+    /** Maximum SSE frame and opening error body in bytes. Zero selects 1 MiB. Other values must be at least 256. */
+    size_t max_event_bytes;
+} crucible_generated_stream_options;
 typedef struct {
     crucible_generated_arena *arena;
     const void *output;
@@ -80,6 +86,19 @@ crucible_generated_status crucible_generated_pages_next(crucible_generated_pages
     bool *has_page, crucible_generated_result *result, crucible_generated_error *error);
 /** Frees the iterator; previously returned results retain their own arenas. */
 void crucible_generated_pages_free(crucible_generated_pages *pages);
+/** Open with the built-in HTTP transport. The result owns response metadata on success or
+ * API failure. Finish consuming or free the stream before freeing its client. */
+crucible_generated_status crucible_generated_stream_open(crucible_generated_client *client,
+    crucible_generated_string operation, const void *input, const crucible_generated_stream_options *options,
+    crucible_generated_cancelled_fn cancelled, void *cancel_user, crucible_generated_stream **stream, crucible_generated_result *opening,
+    crucible_generated_error *error);
+/** A false has_item with success means complete. Free each result after use, including a
+ * late service error. Results remain valid after the stream is freed. */
+crucible_generated_status crucible_generated_stream_next(crucible_generated_stream *stream,
+    crucible_generated_string operation, bool *has_item, crucible_generated_result *result,
+    crucible_generated_error *error);
+/** Close the response and release all iterator storage, even before the first read. */
+void crucible_generated_stream_free(crucible_generated_stream *stream);
 #ifdef __cplusplus
 }
 #endif

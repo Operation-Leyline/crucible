@@ -177,6 +177,7 @@ pub fn capabilities() -> crucible_ir::Capabilities {
         crucible_ir::Feature::BigDecimal,
         crucible_ir::Feature::Sparse,
         crucible_ir::Feature::Clearable,
+        crucible_ir::Feature::ServerStreaming,
     ])
 }
 
@@ -187,8 +188,11 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         return Err(diagnostics);
     }
     let mut files = models::emit(service, options);
-    let schema = serde_json::to_string(&crucible_codegen_common::schema(service, names::field))
-        .expect("schema");
+    let schema = serde_json::to_string(&crucible_codegen_common::native_streaming::schema(
+        service,
+        names::field,
+    ))
+    .expect("schema");
     files.extend(client::emit(service, options, &schema));
     files.extend(permissions::emit(service, options));
     files.extend(roles::emit(service, options));
@@ -206,6 +210,14 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         ("headers.c", include_str!("../runtime/headers.c")),
         ("transport.c", include_str!("../runtime/transport.c")),
         (
+            "stream_transport.h",
+            include_str!("../runtime/stream_transport.h"),
+        ),
+        (
+            "response_sse.h",
+            crucible_codegen_common::native_streaming::RESPONSE_SSE,
+        ),
+        (
             "client_runtime.h",
             include_str!("../runtime/client_runtime.h"),
         ),
@@ -222,8 +234,15 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         let contents = error_docs::runtime(service, name, source)
             .replace("crucible_generated", &options.prefix)
             .replace("CRUCIBLE_GENERATED", &options.prefix.to_ascii_uppercase());
-        let public =
-            name.ends_with(".h") && !["internal.h", "bindings.h", "features.h"].contains(&name);
+        let public = name.ends_with(".h")
+            && ![
+                "internal.h",
+                "bindings.h",
+                "features.h",
+                "stream_transport.h",
+                "response_sse.h",
+            ]
+            .contains(&name);
         let path = if public {
             format!("include/{}/runtime/{name}", options.package_name)
         } else {

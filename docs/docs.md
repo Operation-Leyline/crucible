@@ -1064,6 +1064,7 @@ to (Go's `weather.Optional[string]`, set with `weather.Some(value)`).
 | `iterator` | Python: `for item in output` inside `with`; the asynchronous client returns `AsyncResponseStream` for `async with` and `async for`. Java: `output.hasNext()` and `output.next()` within try-with-resources | Python and Java response streams |
 | `next-value` | `for output.Next()` with `output.Value()` and a final `output.Err()` check | Go response streams |
 | `flow` | `output.items.collect { item -> ... }` within `use` | Kotlin response streams |
+| `iterator` | Read each item with `<operation>_next` in C or `next()` in C++. The native type describes each item. | C and C++ response streams |
 
 How a method is called is each language's own convention, the same for
 every operation:

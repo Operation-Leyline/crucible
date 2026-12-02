@@ -7,6 +7,7 @@ pub mod guide;
 pub mod json_schema;
 pub mod mcp;
 pub mod metadata;
+pub mod native_streaming;
 pub mod permissions;
 pub mod provenance;
 pub mod roles;

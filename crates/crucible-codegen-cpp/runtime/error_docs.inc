@@ -9,4 +9,4 @@
                     }
                 }
             }
-            if (const auto error = errors_(matches[0], modeled, metadata)) return {metadata, error};
+            if (const auto error = errors(matches[0], modeled, metadata)) return {metadata, error};

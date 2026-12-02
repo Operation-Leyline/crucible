@@ -52,6 +52,7 @@ fn weather_models_generate_deterministically() {
                     "src/codec.cpp",
                     "src/transport.cpp",
                     "src/client_runtime.cpp",
+                    "src/response_sse.h",
                 ]
                 .contains(&file.path.as_str())
         })

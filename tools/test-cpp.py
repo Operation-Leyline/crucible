@@ -4,6 +4,7 @@ import shutil
 from sdk_test_support import version_header_model
 from pathlib import Path
 import tempfile
+from native_c_streaming import qualify as qualify_streams
 
 from sdk_cru_packages import copy_package, rename_shapes, replace_once
 from sdk_conformance_model import add_clearable_inputs
@@ -263,6 +264,10 @@ endforeach()
             HEADER_CASES=str(ROOT / "tests/conformance/header-lists.json")))
         run(str(executable(consumer_build, "proxy")), env=dict(runtime_env, https_proxy=fixture_url,
             HTTPS_PROXY=fixture_url, http_proxy=fixture_url, HTTP_PROXY=fixture_url, no_proxy="", NO_PROXY=""))
+    qualify_streams(output / "streaming", "cpp", CMAKE,
+                    lambda source, directory, prefix=None: configure(
+                        source, directory, *([f"-DCMAKE_PREFIX_PATH={prefix.as_posix()}"] if prefix else [])),
+                    build, executable, runtime_env)
     print("C++ native installed-package consumer passed")
 
 
