@@ -131,9 +131,13 @@ impl Sdk {
                     content_sha256: options.middleware.iter().any(|m| m == "content-sha256"),
                     ..Default::default()
                 };
-                let registry_release = release_version.is_some()
-                    && matches!(self.channel, Some(Channel::Cargo { .. }));
-                if registry_release {
+                let cargo_registry = matches!(self.channel, Some(Channel::Cargo { .. }));
+                let registry_release = cargo_registry && release_version.is_some();
+                if registry_release
+                    || (cargo_registry
+                        && options.runtime.is_none()
+                        && options.runtime_path.is_none())
+                {
                     rust.runtime = crucible_codegen_rust::RuntimeDependency::Registry;
                 } else if let Some(runtime) = &options.runtime {
                     rust.runtime = crucible_codegen_rust::RuntimeDependency::Git {

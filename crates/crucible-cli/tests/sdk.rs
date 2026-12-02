@@ -194,6 +194,10 @@ fn generate_writes_each_declared_sdk_to_its_out() {
         manifest["dependencies"]["crucible-client-runtime-rust"]["rev"].as_str(),
         Some("0123456789abcdef0123456789abcdef01234567")
     );
+    assert_eq!(
+        manifest["dependencies"]["crucible-client-runtime-rust"]["git"].as_str(),
+        Some("https://github.com/Operation-Leyline/crucible")
+    );
     let record = json(&rust.join("crucible.json"));
     assert_eq!(record["language"], "rust");
     assert_eq!(
@@ -207,6 +211,106 @@ fn generate_writes_each_declared_sdk_to_its_out() {
     success(crucible(root, &["sdk", "generate", "--sdk", "rust"]));
     assert_eq!(fs::read(rust.join("crucible.json")).unwrap(), before);
     assert_eq!(fs::read_to_string(rust.join("NOTES.md")).unwrap(), "mine");
+}
+
+#[test]
+fn minimal_provenance_keeps_service_links_in_public_packages_and_reference() {
+    const LINKS: [&str; 3] = [
+        "https://docs.weather.example/sdk",
+        "https://weather.example",
+        "https://github.com/example/weather",
+    ];
+    let declaration = r#"schema_version = 1
+model = "weather"
+
+[defaults]
+provenance = "minimal"
+documentation = "https://docs.weather.example/sdk"
+homepage = "https://weather.example"
+repository = "https://github.com/example/weather"
+
+[sdk.rust]
+package = "weather-sdk"
+out = "generated/rust"
+channel = { cargo = "crates-io" }
+
+[sdk.ts]
+package = "@example/weather"
+out = "generated/ts"
+
+[sdk.python]
+package = "weather-client"
+module_name = "weather_client"
+out = "generated/python"
+
+[docs]
+package = "@example/weather-reference"
+out = "generated/reference"
+"#;
+    let directory = service(declaration);
+    let root = directory.path();
+    success(crucible(root, &["sdk", "generate"]));
+    success(crucible(
+        root,
+        &["sdk", "describe", "--out", "generated/sdks.json"],
+    ));
+
+    fn assert_no_private_links(directory: &Path) {
+        for entry in fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                assert_no_private_links(&path);
+            } else {
+                let contents = fs::read(&path).unwrap();
+                assert!(
+                    !String::from_utf8_lossy(&contents)
+                        .to_ascii_lowercase()
+                        .contains("operation-leyline"),
+                    "{} contains the Crucible organization",
+                    path.display()
+                );
+            }
+        }
+    }
+    assert_no_private_links(&root.join("generated"));
+
+    let reference = root.join("generated/reference");
+    let sdks = json(&reference.join("sdks.json"));
+    assert_eq!(json(&root.join("generated/sdks.json")), sdks);
+    for sdk in ["rust", "ts", "python"] {
+        let readme = fs::read_to_string(root.join(format!("generated/{sdk}/README.md"))).unwrap();
+        let guide = sdks["sdks"][sdk]["guide"].to_string();
+        for link in LINKS {
+            assert!(readme.contains(link), "{sdk} README missing {link}");
+            assert!(guide.contains(link), "{sdk} reference guide missing {link}");
+        }
+    }
+
+    let manifest: toml::Value =
+        toml::from_str(&fs::read_to_string(root.join("generated/rust/Cargo.toml")).unwrap())
+            .unwrap();
+    let runtime = manifest["dependencies"]["crucible-client-runtime-rust"]
+        .as_table()
+        .unwrap();
+    assert_eq!(runtime.len(), 1);
+    assert_eq!(
+        runtime["version"].as_str(),
+        Some(concat!("=", env!("CARGO_PKG_VERSION")))
+    );
+
+    // A minimal reference also describes SDKs that use full provenance.
+    fs::write(
+        root.join("crucible-sdk.toml"),
+        declaration.replace("[sdk.ts]", "[sdk.ts]\nprovenance = \"full\""),
+    )
+    .unwrap();
+    success(crucible(root, &["sdk", "generate"]));
+    assert_no_private_links(&reference);
+    let readme = fs::read_to_string(root.join("generated/ts/README.md")).unwrap();
+    assert!(readme.contains(
+        "https://github.com/Operation-Leyline/crucible/blob/main/docs/clients/typescript.md"
+    ));
+    assert!(readme.contains("[Crucible](https://github.com/Operation-Leyline/crucible)"));
 }
 
 #[test]

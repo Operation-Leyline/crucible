@@ -492,10 +492,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
     guide.retries = "Set `maxAttempts` in `ClientConfig` to change the attempt limit (3, the \
         first included; 1 turns retries off), and `baseDelay` and `maxDelay` for the backoff."
         .to_owned();
-    guide.links.push((
-        "The Swift client guide".to_owned(),
-        "https://github.com/Operation-Leyline/crucible/blob/main/docs/clients/swift.md".to_owned(),
-    ));
+    guide.add_client_guide("swift");
     guide
 }
 

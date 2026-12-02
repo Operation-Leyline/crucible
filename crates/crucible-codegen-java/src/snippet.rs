@@ -611,9 +611,6 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         included; 1 turns retries off), and `timeout`, `baseDelay` and `maxDelay` for the call \
         budget and backoff."
         .to_owned();
-    guide.links.push((
-        "The Java client guide".to_owned(),
-        "https://github.com/Operation-Leyline/crucible/blob/main/docs/clients/java.md".to_owned(),
-    ));
+    guide.add_client_guide("java");
     guide
 }

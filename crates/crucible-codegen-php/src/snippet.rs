@@ -462,9 +462,6 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         "Pass `maxAttempts` to {config} to change the attempt limit (3, the first included); \
          1 turns retries off."
     );
-    guide.links.push((
-        "The PHP client guide".to_owned(),
-        "https://github.com/Operation-Leyline/crucible/blob/main/docs/clients/php.md".to_owned(),
-    ));
+    guide.add_client_guide("php");
     guide
 }

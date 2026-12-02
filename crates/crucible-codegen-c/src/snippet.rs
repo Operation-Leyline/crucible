@@ -824,10 +824,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         `config.timeout` (the whole call's budget in seconds) and `config.base_delay` and \
         `config.max_delay` before constructing the client."
         .to_owned();
-    guide.links.push((
-        "The C client guide".to_owned(),
-        "https://github.com/Operation-Leyline/crucible/blob/main/docs/clients/c.md".to_owned(),
-    ));
+    guide.add_client_guide("c");
     guide
 }
 

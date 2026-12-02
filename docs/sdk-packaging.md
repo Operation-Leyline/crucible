@@ -428,8 +428,11 @@ record looks like this.
   build, unless `--allow-dirty`, which records `"dirty": true` in
   provenance. Development exports carry no `source`. Today's files have no `schemaVersion` and read as 1.
 - **`provenance = "minimal"`** omits `source` and `generatorRevision`
-  from the package record. Set it in `[defaults]`, or override it per SDK
-  or in `[docs]`. The build's `plan.json` keeps the source repository
+  from the package record and omits links to the Crucible repository and
+  client guides from generated SDK guides. Configured service links remain.
+  Set it in `[defaults]`, or override it per SDK or in `[docs]`. A minimal
+  `[docs]` package also omits Crucible's client guide links for every SDK
+  it describes. The build's `plan.json` keeps the source repository
   and commit, plus the generator revision when available.
   Git distribution commit messages also omit the service commit in
   minimal mode. Publication writes to the configured distribution
@@ -589,10 +592,10 @@ For crates.io, set `channel = { cargo = "crates-io" }`. The SDK must
 be external and public. The generated manifest allows publishing to that
 registry and pins `crucible-client-runtime-rust` to the exact compiler version
 on crates.io. Publish the matching runtime and `crucible-wire` before
-building the SDK release. Development exports keep their configured or
-automatic runtime. Set `runtime_path` to use a local runtime checkout with
-`sdk generate`. Consumer tests can use a Cargo patch in the consumer workspace
-when testing a local runtime.
+building the SDK release. Development exports for Cargo registry channels
+use the same pin by default. Set `runtime` for a Git runtime or `runtime_path`
+for a local runtime checkout with `sdk generate`. Consumer tests can use a
+Cargo patch in the consumer workspace when testing a local runtime.
 
 For an alternative registry, set a name such as
 `channel = { cargo = "company" }` and configure its HTTPS sparse index with

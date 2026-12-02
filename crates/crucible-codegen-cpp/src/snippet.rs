@@ -653,10 +653,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         first included; 1 turns retries off), and `base_delay` and `max_delay` for the backoff; \
         `timeout` (30 seconds) bounds the whole call, retries included."
         .to_owned();
-    guide.links.push((
-        "The C++ client guide".to_owned(),
-        "https://github.com/Operation-Leyline/crucible/blob/main/docs/clients/cpp.md".to_owned(),
-    ));
+    guide.add_client_guide("cpp");
     guide
 }
 

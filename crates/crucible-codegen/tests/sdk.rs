@@ -1420,6 +1420,34 @@ fn cargo_registry_channels_enforce_audience_and_privacy() {
 
 #[cfg(feature = "rust")]
 #[test]
+fn cargo_registry_runtime_defaults_match_development_and_release() {
+    for registry in ["crates-io", "company"] {
+        let declaration = format!(
+            r#"schema_version = 1
+model = "model"
+[sdk.rust]
+package = "weather"
+out = "generated"
+channel = {{ cargo = "{registry}" }}
+"#
+        );
+        let (_directory, path) = repository(&declaration);
+        let file = sdk::load(&path).unwrap();
+        for version in [None, Some("1.2.3")] {
+            let client = file.sdks["rust"].client(&file, version).unwrap();
+            assert!(matches!(
+                client,
+                crucible_codegen::Client::Rust(crucible_codegen_rust::ClientOptions {
+                    runtime: crucible_codegen_rust::RuntimeDependency::Registry,
+                    ..
+                })
+            ));
+        }
+    }
+}
+
+#[cfg(feature = "rust")]
+#[test]
 fn cargo_registry_development_exports_keep_the_configured_runtime() {
     let declaration = r#"
 schema_version = 1

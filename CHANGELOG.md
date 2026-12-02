@@ -15,6 +15,13 @@ version's section when it is prepared.
 
 ## [Unreleased]
 
+### Fixed
+
+- Omit links to the Crucible repository and client guides from generated SDK
+  documentation and API references that use minimal provenance.
+- Pin the Rust runtime to the exact crates.io version by default when
+  `sdk generate` exports a Rust SDK configured for a Cargo registry.
+
 ## [0.10.0] - 2026-12-02
 
 ### Added
