@@ -1,13 +1,21 @@
+from contextlib import redirect_stdout
 from datetime import datetime, timezone
-from io import BytesIO
+from io import BytesIO, StringIO
+from subprocess import CompletedProcess
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
 
 if __package__:
     from . import publish_crates as publish
 else:
     import publish_crates as publish
+
+
+RATE_LIMIT_ERROR = (
+    "error: failed to publish to registry at https://crates.io\n\nCaused by:\n"
+    "  the remote server responded with an error (status 429 Too Many Requests):"
+)
 
 
 class PublishTests(TestCase):
@@ -53,11 +61,63 @@ class PublishTests(TestCase):
 
     def test_publish_cooldown(self):
         now = datetime(2025, 7, 18, 20, 0, tzinfo=timezone.utc)
-        error = ("error: failed to publish to registry at https://crates.io\n\nCaused by:\n"
-                 "  the remote server responded with an error (status 429 Too Many Requests):")
+        error = RATE_LIMIT_ERROR
         self.assertEqual(publish.publish_cooldown(error + "\nRetry-After: 45\n", now), 45)
         self.assertEqual(publish.publish_cooldown(error + "\nRetry-After: bad\n", now), 600)
         self.assertEqual(publish.publish_cooldown(
             error + " Please try again after Fri, 18 Jul 2025 20:00:34\n GMT or email help.", now), 34)
         self.assertIsNone(publish.publish_cooldown(error.replace("429", "403") + "\nRetry-After: 45"))
         self.assertIsNone(publish.publish_cooldown("error: rustc failed on line 429\nRetry-After: 45"))
+
+    @patch.object(publish.time, "sleep")
+    @patch.object(publish, "urlopen")
+    def test_index_rate_limit_wait_is_opt_in(self, open_url, sleep):
+        crate, version = "crucible-wire", "0.10.0"
+        limited = HTTPError(publish.index_url(crate), 429, "Rate limited", {"Retry-After": "2"}, None)
+        open_url.side_effect = limited
+        with self.assertRaises(HTTPError):
+            publish.is_published(crate, version)
+        sleep.assert_not_called()
+        open_url.side_effect = [limited, BytesIO(b'{"vers":"0.10.0"}\n')]
+        self.assertTrue(publish.is_published(crate, version, wait=True))
+        sleep.assert_called_once_with(2)
+
+    @patch.object(publish.time, "sleep")
+    @patch.object(publish, "run_cargo")
+    def test_retry_upload_then_continue(self, cargo, sleep):
+        plan = publish.build_plan(self.packages, set(publish.FIRST))
+        cargo.side_effect = [
+            CompletedProcess([], 101, stderr=RATE_LIMIT_ERROR + "\nRetry-After: 3\n"),
+            CompletedProcess([], 0),
+            CompletedProcess([], 0),
+        ]
+        with redirect_stdout(StringIO()):
+            publish.execute(plan, dry_run=False, wait=True)
+        sleep.assert_called_once_with(3)
+        command = ["publish", "--locked", "--registry", "crates-io", "-p"]
+        wire, client = publish.FIRST
+        self.assertEqual(cargo.call_args_list, [
+            call([*command, wire, "--color", "never"]),
+            call([*command, wire, "--color", "never"]),
+            call([*command, client, "--color", "never"]),
+        ])
+
+    @patch.object(publish.time, "sleep")
+    @patch.object(publish, "run_cargo")
+    def test_cargo_errors_stop_without_echoing_diagnostics(self, cargo, sleep):
+        plan = publish.build_plan(self.packages, set(publish.FIRST))
+        for dry_run, wait, error in (
+            (False, False, RATE_LIMIT_ERROR),
+            (False, True, RATE_LIMIT_ERROR.replace("429", "403")),
+            (True, True, "package list failed"),
+        ):
+            with self.subTest(dry_run=dry_run, wait=wait):
+                cargo.reset_mock()
+                cargo.return_value = CompletedProcess([], 101, stderr=error + " secret-from-provider")
+                with redirect_stdout(StringIO()) as output, self.assertRaises(ValueError) as failure:
+                    publish.execute(plan, dry_run=dry_run, wait=wait)
+                cargo.assert_called_once()
+                self.assertNotIn("secret-from-provider", output.getvalue() + str(failure.exception))
+                if dry_run:
+                    self.assertEqual(cargo.call_args.args[0][:2], ["package", "--list"])
+        sleep.assert_not_called()
