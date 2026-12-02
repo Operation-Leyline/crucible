@@ -4,7 +4,7 @@ internal final class ClientRuntime: Sendable {
     let config: ClientConfig
     private let endpoint: String
     private let apiVersionHeader: String
-    private let transport: any HTTPTransport
+    let transport: any HTTPTransport
     private let owned: URLSessionTransport?
     let codec: WireCodec
     init(_ config: ClientConfig, endpoint: String) throws {
@@ -137,17 +137,7 @@ internal final class ClientRuntime: Sendable {
             let safe = op["safe"]?.flag == true
             for attempt in 1...config.maxAttempts {
                 try Task.checkCancellation()
-                var request = prepared.request
-                let authenticated = try await authenticate(&request, operation: op)
-                for middleware in config.middleware { try Task.checkCancellation(); request = try await middleware(request) }
-                request.headers = Self.headers(request.headers)
-                guard let components = URLComponents(url: request.url, resolvingAgainstBaseURL: false),
-                      ["http", "https"].contains(components.scheme ?? ""), components.host != nil,
-                      components.user == nil, components.password == nil else { throw WireError("Invalid middleware URL") }
-                if (authenticated || request.headers["authorization"] != nil) && !Self.secure(request.url) {
-                    throw WireError("Credentials require HTTPS or loopback HTTP; refusing plaintext")
-                }
-                try Task.checkCancellation()
+                let request = try await request(for: prepared)
                 let response: HTTPResponse
                 do {
                     let bindings = op["response"]!
@@ -170,6 +160,21 @@ internal final class ClientRuntime: Sendable {
             }
             throw WireError("No request attempt")
         }
+    }
+    func request(for prepared: Prepared) async throws -> HTTPRequest {
+        let op = prepared.operation
+        var request = prepared.request
+        let authenticated = try await authenticate(&request, operation: op)
+        for middleware in config.middleware { try Task.checkCancellation(); request = try await middleware(request) }
+        request.headers = Self.headers(request.headers)
+        guard let components = URLComponents(url: request.url, resolvingAgainstBaseURL: false),
+              ["http", "https"].contains(components.scheme ?? ""), components.host != nil,
+              components.user == nil, components.password == nil else { throw WireError("Invalid middleware URL") }
+        if (authenticated || request.headers["authorization"] != nil) && !Self.secure(request.url) {
+            throw WireError("Credentials require HTTPS or loopback HTTP; refusing plaintext")
+        }
+        try Task.checkCancellation()
+        return request
     }
     private func success(_ op: JSONValue, _ response: HTTPResponse) throws -> JSONValue {
         let bindings = op["response"]!
@@ -195,7 +200,7 @@ internal final class ClientRuntime: Sendable {
             }
         }
     }
-    private func failure(_ op: JSONValue, _ response: HTTPResponse) -> any ServiceError {
+    func failure(_ op: JSONValue, _ response: HTTPResponse) -> any ServiceError {
         var body = (try? JSONValue(data: response.body).object) ?? [:]
         let name = response.header("x-crucible-error") ?? body["__type"]?.text
         let declared = ((try? op["errors"]?.array) ?? []).compactMap(\.text)

@@ -23,6 +23,7 @@ final class ClientRuntime {
   late final String _apiVersionHeader;
   late final HttpTransport _transport;
   late final bool _owned;
+  final _streamScopes = <CallScope>{};
   bool _closed = false;
   ClientRuntime(this.config, this.codec, this.errors, this.unit,
       {required String endpoint}) {
@@ -37,6 +38,9 @@ final class ClientRuntime {
     _transport = config.transport ?? DefaultHttpTransport();
   }
   void close() {
+    for (final scope in _streamScopes.toList()) {
+      scope.token.cancel();
+    }
     if (!_closed && _owned) _transport.close();
     _closed = true;
   }
@@ -258,24 +262,30 @@ final class ClientRuntime {
     return HttpRequest(url: Uri.parse(endpoint + path), method: wireString(op['method']), headers: headers, body: body);
   }
 
+  Future<HttpRequest> _request(Map<String, Object?> op, HttpRequest prepared, CallScope scope) async {
+    scope.check();
+    final auth = await authenticate(prepared.copyWith(), op, config, scope);
+    var request = auth.request;
+    for (final middleware in config.middleware) {
+      scope.check();
+      request = await middleware(request);
+    }
+    scope.check();
+    _validateUrl(request.url);
+    final headers = _headers(request.headers);
+    if ((auth.credentialed || headers.containsKey('authorization')) && !_secure(request.url)) {
+      throw ArgumentError('Credentials require HTTPS or loopback HTTP');
+    }
+    return request.copyWith(headers: headers);
+  }
+
   Future<Map<String, Object?>> _send(String name,
       Map<String, Object?> op, HttpRequest prepared, CallScope scope) async {
     if (_closed) throw StateError('Client is closed');
     final safe = op['safe'] == true;
     for (var attempt = 1; attempt <= config.maxAttempts; attempt++) {
+      final request = await _request(op, prepared, scope);
       scope.check();
-      final auth = await authenticate(prepared.copyWith(), op, config, scope);
-      var request = auth.request;
-      for (final middleware in config.middleware) {
-        scope.check();
-        request = await middleware(request);
-      }
-      scope.check();
-      var headers = _headers(request.headers);
-      _validateUrl(request.url);
-      request = request.copyWith(headers: headers);
-      if ((auth.credentialed || request.headers.containsKey('authorization')) && !_secure(request.url))
-        throw ArgumentError('Credentials require HTTPS or loopback HTTP');
       late final HttpResponse response;
       try {
         final bindings = wireObject(op['response']);

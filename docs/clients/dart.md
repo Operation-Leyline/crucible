@@ -182,6 +182,35 @@ Generation diagnoses naming collisions, recursive collection aliases, and
 GET/HEAD bodies unsupported by browser Fetch. Nominal recursive structures are
 supported.
 
+## Response streams
+
+An operation declared with `output stream` returns a
+`Future<ResponseStream<Item>>`. The future resolves after the HTTP headers.
+Read items with `await for`. Breaking the loop cancels the subscription.
+Call `close()` if you abandon an open stream before subscribing.
+
+```dart
+final events = await client.watch(cancellation: token);
+try {
+  await for (final event in events) {
+    print(event);
+  }
+} finally {
+  events.close();
+}
+```
+
+The cancellation token and `ClientConfig.timeout` apply through the last
+item and EOF. Modeled errors can arrive while opening or during iteration.
+Invalid framing, invalid item data, and EOF without a terminal produce
+`StreamProtocolError`. Set `maxStreamEventBytes` to limit each SSE frame
+and opening error body. The default is 1 MiB and the minimum is 256 bytes.
+Eligible failures can retry during opening. Reading a successful response
+never replays the operation. An injected transport must implement
+`StreamingHttpTransport` to open streams.
+
+See the [response stream profile](../streaming.md).
+
 ## Authentication
 
 Operations that accept a bearer token call `ClientConfig.token` on every attempt;

@@ -30,6 +30,9 @@ final class ClientConfig {
   /// delay. Exceeding it fails the call with a `TimeoutException`.
   final Duration timeout;
 
+  /// The byte limit for one SSE frame or stream opening error body.
+  final int maxStreamEventBytes;
+
   /// The most times a request is sent, the first attempt included. 1 disables
   /// retries. Only operations that are read-only or idempotent are retried
   /// after a network failure or a 500, 502, 503, 504 or retryable response;
@@ -57,6 +60,7 @@ final class ClientConfig {
       this.token,
       this.transport,
       this.timeout = const Duration(seconds: 30),
+      this.maxStreamEventBytes = 1024 * 1024,
       this.maxAttempts = 3,
       this.baseDelay = const Duration(milliseconds: 100),
       this.maxDelay = const Duration(seconds: 10),

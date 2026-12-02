@@ -119,7 +119,16 @@ pub fn emit(service: &Service, options: &Options) -> String {
             &output,
             op.paginated.is_some(),
         ));
-        out.push_str(&format!("    public func `{name}`(_ input: {input}{default}) async throws -> {output} {{\n        try await runtime.call({wire}, input: input, as: {output}.self)\n    }}\n"));
+        let (return_type, method) =
+            if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
+                out.push_str(
+                "    /// Consume the response with for-try-await. Cancel it if abandoning it.\n",
+            );
+                (format!("ResponseStream<{output}>"), "openStream")
+            } else {
+                (output.clone(), "call")
+            };
+        out.push_str(&format!("    public func `{name}`(_ input: {input}{default}) async throws -> {return_type} {{\n        try await runtime.{method}({wire}, input: input, as: {output}.self)\n    }}\n"));
         if let Some(pages) = pages_method_name(op) {
             out.push_str(&docs::line_comment("    ", "///", &format!("Every page of ``{name}(_:)``, following the pagination token until the service stops returning one. Each `next()` makes one call, so each can fail.\n\n- Parameter input: The ``{input}`` for the first page.", input = input.trim_matches('`'))));
             out.push_str(&format!("    public func `{pages}`(_ input: {input}) throws -> Pages<{output}> {{\n        try runtime.pages({wire}, input: input, as: {output}.self)\n    }}\n"));

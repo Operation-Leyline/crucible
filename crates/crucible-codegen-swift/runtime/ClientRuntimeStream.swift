@@ -1,0 +1,110 @@
+import Foundation
+
+extension ClientRuntime {
+    func openStream<Input: WireCodable, Output: WireCodable>(_ name: String, input: Input,
+        as: Output.Type) async throws -> ResponseStream<Output> {
+        let deadline = ProcessInfo.processInfo.systemUptime + config.timeout
+        let op = try operation(name)
+        let values = try op["input"]?.text.map { try codec.encode($0, input) } ?? .object([:])
+        let prepared = try prepare(name, op, input: values)
+        guard let transport = transport as? URLSessionTransport else {
+            throw WireError("Configured transport does not support response streaming")
+        }
+        let limit = config.maxStreamEventBytes
+        guard limit >= 256 else { throw WireError("maxStreamEventBytes must be at least 256") }
+        let target = try op["output"]!.string
+        let remaining = deadline - ProcessInfo.processInfo.systemUptime
+        guard remaining > 0 else { throw TimeoutError() }
+        return try await withDeadline(remaining) { [self] in
+            let safe = op["safe"]?.flag == true
+            for attempt in 1...config.maxAttempts {
+                var request = try await request(for: prepared)
+                request.headers["accept"] = "text/event-stream"
+                request.headers["accept-encoding"] = "identity"
+                let body = StreamHTTPBody()
+                try body.track(in: transport)
+                let metadata: HTTPResponse
+                do {
+                    metadata = try await body.open(request, timeout: config.timeout)
+                } catch {
+                    body.cancel()
+                    try Task.checkCancellation()
+                    guard safe && attempt < config.maxAttempts else { throw NetworkError(underlying: error) }
+                    try await sleep(seconds: retryDelay(attempt, header: nil))
+                    continue
+                }
+                do {
+                    try Task.checkCancellation()
+                    if (200..<300).contains(metadata.status) {
+                        try validateStreamProfile(metadata)
+                        return ResponseStream(metadata: metadata, body: body, deadline: deadline, limit: limit,
+                            decode: { [codec] value in
+                                try codec.decode(target, codec.document(target, value, encode: false), as: Output.self)
+                            }, lateError: { [self] value in
+                                try streamError(op, metadata, value)
+                            })
+                    }
+                    let response = try await readOpeningError(metadata, body: body, limit: limit)
+                    let error = failure(op, response)
+                    let classification = error.metadata
+                    let retry = classification.throttling || safe && (classification.retryable || [500, 502, 503, 504].contains(response.status))
+                    guard retry && attempt < config.maxAttempts else { throw error }
+                    try await sleep(seconds: retryDelay(attempt, header: response.header("retry-after")))
+                } catch {
+                    body.cancel()
+                    throw error
+                }
+            }
+            throw WireError("No request attempt")
+        }
+    }
+
+    private func readOpeningError(_ metadata: HTTPResponse, body: StreamHTTPBody, limit: Int) async throws -> HTTPResponse {
+        let encoding = metadata.header("content-encoding")?.trimmingCharacters(in: .whitespaces).lowercased() ?? "identity"
+        guard ["identity", "gzip", "deflate"].contains(encoding) else {
+            throw StreamProtocolError("Unsupported opening error encoding")
+        }
+        if let length = metadata.header("content-length").flatMap(Int.init), length > limit {
+            throw StreamProtocolError("Opening error exceeds byte limit")
+        }
+        var data = Data()
+        do {
+            // URLSession decodes gzip and deflate as it receives them.
+            while let chunk = try await body.next() {
+                try Task.checkCancellation()
+                guard chunk.count <= limit - data.count else {
+                    throw StreamProtocolError("Opening error exceeds byte limit")
+                }
+                data.append(chunk)
+            }
+        } catch {
+            try Task.checkCancellation()
+            throw error as? StreamProtocolError ?? StreamProtocolError("Invalid or interrupted opening error body")
+        }
+        return HTTPResponse(status: metadata.status, headers: metadata.headers, body: data)
+    }
+
+    private func streamError(_ op: JSONValue, _ response: HTTPResponse, _ envelope: JSONValue) throws -> any ServiceError {
+        guard let name = envelope["type"]?.text, !name.isEmpty,
+              let number = envelope["status"], let text = try? number.number,
+              let code = Int(text), (400...599).contains(code),
+              let fields = envelope["error"] else {
+            throw StreamProtocolError("Invalid terminal error identity or status")
+        }
+        _ = try fields.object
+        let targets = ((try? op["errors"]?.array) ?? []).compactMap(\.text)
+        let target = targets.first { id in
+            guard let shape = try? codec.shape(id) else { return false }
+            return (shape["error"]?["wireCode"]?.text ?? shape["name"]?.text) == name
+        }
+        let traits = target.flatMap { try? codec.shape($0)["error"] }
+        let metadata = ErrorMetadata(name: name, message: fields["message"]?.text ?? "HTTP \(code)",
+            status: code, requestID: response.header("x-request-id"), headers: response.headers,
+            retryable: traits?["retryable"]?.flag == true, throttling: traits?["throttling"]?.flag == true)
+        if let target {
+            return try ModeledErrors.decode(target, value: codec.document(target, fields, encode: false),
+                codec: codec, metadata: metadata)
+        }
+        return UnknownServiceError(metadata: metadata)
+    }
+}

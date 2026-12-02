@@ -346,23 +346,29 @@ pub(crate) fn snippets(
     let argument = input(&mut values, call, call.input.as_ref(), &mut body);
     let invoke = format!("try await client.{method_name}({argument})");
     let mut reads = String::new();
-    let call_line = match call.output {
-        Some(output) if !output.members.is_empty() => {
-            for member in &output.members {
-                let name = escape(&field(&member.name));
-                let shown = name.trim_matches('`');
-                if presence(member) {
-                    reads.push_str(&format!(
+    let call_line = if call.operation.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
+        format!(
+            "{INDENT}let events = {invoke}\n{INDENT}defer {{ events.cancel() }}\n{INDENT}for try await event in events {{\n{INDENT}{INDENT}print(event)\n{INDENT}}}\n"
+        )
+    } else {
+        match call.output {
+            Some(output) if !output.members.is_empty() => {
+                for member in &output.members {
+                    let name = escape(&field(&member.name));
+                    let shown = name.trim_matches('`');
+                    if presence(member) {
+                        reads.push_str(&format!(
                         "{INDENT}if let {name} = output.{name} {{ print(\"{shown}:\", {name}) }}\n"
                     ));
-                } else {
-                    reads.push_str(&format!("{INDENT}print(\"{shown}:\", output.{name})\n"));
+                    } else {
+                        reads.push_str(&format!("{INDENT}print(\"{shown}:\", output.{name})\n"));
+                    }
                 }
+                format!("{INDENT}let output = {invoke}\n")
             }
-            format!("{INDENT}let output = {invoke}\n")
+            // The output is `Unit` or memberless: nothing to read.
+            _ => format!("{INDENT}_ = {invoke}\n"),
         }
-        // The output is `Unit` or memberless: nothing to read.
-        _ => format!("{INDENT}_ = {invoke}\n"),
     };
     match call.error {
         Some(case) => {
@@ -491,6 +497,9 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
     guide.retries = "Set `maxAttempts` in `ClientConfig` to change the attempt limit (3, the \
         first included; 1 turns retries off), and `baseDelay` and `maxDelay` for the backoff."
         .to_owned();
+    if super::has_streams(service) {
+        guide.errors.push_str(" Streaming calls open a single-consumer ResponseStream. Use for-try-await and cancel it if abandoning it. The call deadline remains active throughout iteration. Modeled errors can arrive when opening or while iterating. Invalid framing raises StreamProtocolError. Set maxStreamEventBytes to bound a frame or opening error (1 MiB by default, minimum 256 bytes). A stream never reconnects after opening.");
+    }
     guide.add_client_guide("swift");
     guide
 }

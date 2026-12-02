@@ -7,6 +7,7 @@ import FoundationNetworking
 public final class URLSessionTransport: HTTPTransport, Sendable {
     private let session: URLSession
     private let delegate: SessionDelegate
+    private let streams = StreamRegistrations()
     /// `timeout` is the per-request and per-resource limit, in seconds.
     public init(timeout: TimeInterval = 30) {
         let configuration = URLSessionConfiguration.ephemeral
@@ -23,8 +24,14 @@ public final class URLSessionTransport: HTTPTransport, Sendable {
         session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: queue)
     }
     /// Cancels in-flight requests and releases the session.
-    public func close() { session.invalidateAndCancel() }
-    deinit { session.invalidateAndCancel() }
+    public func close() {
+        streams.close()
+        session.invalidateAndCancel()
+    }
+    deinit { close() }
+    internal func trackStream(_ cancel: @escaping @Sendable () -> Void) throws -> @Sendable () -> Void {
+        try streams.register(cancel)
+    }
     public func send(_ request: HTTPRequest, readBody: Bool) async throws -> HTTPResponse {
         var native = URLRequest(url: request.url)
         native.httpMethod = request.method; native.httpBody = request.body
@@ -39,6 +46,36 @@ public final class URLSessionTransport: HTTPTransport, Sendable {
                 } else { delegate.unregister(task) }
             }
         } onCancel: { call.cancel() }
+    }
+}
+
+private final class StreamRegistrations: @unchecked Sendable {
+    private let lock = NSLock()
+    private var active: [UUID: @Sendable () -> Void] = [:]
+    private var closed = false
+
+    func register(_ cancel: @escaping @Sendable () -> Void) throws -> @Sendable () -> Void {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !closed else { throw CancellationError() }
+        let key = UUID()
+        active[key] = cancel
+        return { [weak self] in self?.unregister(key) }
+    }
+
+    private func unregister(_ key: UUID) {
+        lock.lock()
+        active.removeValue(forKey: key)
+        lock.unlock()
+    }
+
+    func close() {
+        lock.lock()
+        closed = true
+        let callbacks = active
+        active.removeAll()
+        lock.unlock()
+        callbacks.values.forEach { $0() }
     }
 }
 

@@ -114,6 +114,8 @@ public struct ClientConfig: Sendable {
     /// The time one call may take in total, in seconds, covering every attempt
     /// and retry delay. Exceeding it throws ``TimeoutError``.
     public var timeout: TimeInterval
+    /// The byte limit for one SSE frame or stream opening error body.
+    public var maxStreamEventBytes: Int
     /// The ceiling of the first retry delay, in seconds. Delays use exponential
     /// backoff with full jitter, doubling this value per attempt up to
     /// `maxDelay`; a `Retry-After` response header takes precedence.
@@ -129,9 +131,11 @@ public struct ClientConfig: Sendable {
     public init(endpoint: String? = nil, transport: (any HTTPTransport)? = nil,
                 token: (@Sendable () async throws -> String?)? = nil,
                 maxAttempts: Int = 3, timeout: TimeInterval = 30, baseDelay: TimeInterval = 0.1, maxDelay: TimeInterval = 20,
-                headers: [String: String] = [:], middleware: [@Sendable (HTTPRequest) async throws -> HTTPRequest] = []) {
+                headers: [String: String] = [:], middleware: [@Sendable (HTTPRequest) async throws -> HTTPRequest] = [],
+                maxStreamEventBytes: Int = 1024 * 1024) {
         self.endpoint = endpoint; self.transport = transport; self.token = token; self.maxAttempts = maxAttempts
         self.timeout = timeout; self.baseDelay = baseDelay; self.maxDelay = maxDelay; self.headers = headers; self.middleware = middleware
+        self.maxStreamEventBytes = maxStreamEventBytes
     }
 }
 
