@@ -508,7 +508,7 @@ fn install(surface: &Surface, guide: &Guide) -> Install {
 #[non_exhaustive]
 pub struct Section {
     /// Stable across languages and releases: `client`, `call`,
-    /// `pagination`, `errors`, `retries`, `links`.
+    /// `pagination`, `streaming`, `errors`, `retries`, `links`.
     pub id: String,
     pub title: String,
     /// The section's body, without its heading or a trailing newline.

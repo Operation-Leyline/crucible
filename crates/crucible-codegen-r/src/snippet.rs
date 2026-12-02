@@ -544,8 +544,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         guide
             .retries
             .push_str(" Only opening failures are eligible for retry on streaming calls.");
-        guide.errors.push(' ');
-        guide.errors.push_str(crate::stream::CONTRACT);
+        guide.streaming = crate::stream::CONTRACT.to_owned();
     }
     guide.add_client_guide("r");
     guide

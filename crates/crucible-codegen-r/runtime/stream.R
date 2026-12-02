@@ -119,22 +119,23 @@
   first <- TRUE
   pending_cr <- FALSE
   cr_size <- 0
+  refill <- function() {
+    chunk <<- read()
+    delimiters <<- base::which(chunk == lf | chunk == cr)
+    line_end <<- 1L
+    offset <<- 1L
+    length(chunk) > 0L
+  }
   function(terminal) {
     size <- 0
     pieces <- list()
     event <- ''
     data <- list()
     repeat {
-      if (offset > length(chunk)) {
-        chunk <<- read()
-        if (!length(chunk)) {
-          if (size) .crucible_stream_protocol('Incomplete response stream frame')
-          if (!terminal) .crucible_stream_protocol('EOF without a response stream terminal')
-          return(NULL)
-        }
-        delimiters <<- base::which(chunk == lf | chunk == cr)
-        line_end <<- 1L
-        offset <<- 1L
+      if (offset > length(chunk) && !refill()) {
+        if (size) .crucible_stream_protocol('Incomplete response stream frame')
+        if (!terminal) .crucible_stream_protocol('EOF without a response stream terminal')
+        return(NULL)
       }
       if (pending_cr) {
         pending_cr <<- FALSE
@@ -166,7 +167,14 @@
         if (length(line) >= 3L && identical(line[1:3], bom)) line <- line[-(1:3)]
       }
       if (!length(line)) {
-        if (length(data)) return(list(event = event, data = paste(unlist(data, use.names = FALSE), collapse = '\n')))
+        if (length(data)) {
+          # Only an exact-limit CR needs lookahead before a frame can be
+          # exposed. In all other cases CR can dispatch without waiting for LF.
+          if (pending_cr && size == limit && (offset <= length(chunk) || refill()) && chunk[offset] == lf) {
+            .crucible_stream_protocol('Response stream frame exceeds the byte limit')
+          }
+          return(list(event = event, data = paste(unlist(data, use.names = FALSE), collapse = '\n')))
+        }
         if (!event %in% c('', 'message')) .crucible_stream_protocol('Response stream control without data')
         event <- ''
         size <- 0

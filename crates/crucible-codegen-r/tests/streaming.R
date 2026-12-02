@@ -15,7 +15,7 @@ config <- function(endpoint, ...) client_config(endpoint = endpoint,
   token = function() 'stream-token', middleware = list(function(request) {
     request$headers[['x-stream-middleware']] <- 'yes'
     request
-  }), base_delay = 0, ...)
+  }), headers = list(accept = 'application/json'), base_delay = 0, ...)
 raw_url <- Sys.getenv('R_STREAM_PROFILE')
 profile_client <- function(name, limit = 1048576L) {
   StreamsClient(config(paste0(raw_url, '/', name), max_stream_event_bytes = limit))
@@ -25,7 +25,7 @@ for (vector in vectors) {
   limit <- if (is.null(vector$limit)) 1048576L else vector$limit
   client <- profile_client(vector$name, limit)
   stream <- client$watch()
-  stopifnot(stream$metadata$status == 200, identical(stream$metadata$request_id, 'profile-fixture'))
+  stopifnot(identical(stream$metadata$status, 200L), identical(stream$metadata$request_id, 'profile-fixture'))
   items <- list()
   failure <- NULL
   repeat {
@@ -41,8 +41,8 @@ for (vector in vectors) {
       if (is.null(failure)) 'none' else paste(class(failure)[1L], conditionMessage(failure)))
   }
   if (!is.null(failure)) stopifnot(!grepl('private', conditionMessage(failure)))
-  if (vector$name == 'unknown-union') stopifnot(items[[1L]]$member == 'future', items[[1L]]$value$x == 'y')
-  if (vector$name == 'multiline-cr') stopifnot(items[[1L]]$value == 'caf\u00e9')
+  if (vector$name == 'unknown-union') stopifnot(identical(items[[1L]]$member, 'future'), identical(items[[1L]]$value$x, 'y'))
+  if (vector$name == 'multiline-cr') stopifnot(identical(items[[1L]]$value, 'caf\u00e9'))
   stopifnot(is.null(stream$next_item()))
   stream$close()
   client$close()
@@ -55,60 +55,62 @@ with_profile <- function(name, f, limit = 1048576L) {
 }
 with_profile('opening', function(client) {
   error <- read_error(client$watch(), 'ValidationError')
-  stopifnot(error$metadata$status == 400, error$model$message == 'opening failed',
-    error$metadata$request_id == 'profile-fixture')
+  stopifnot(identical(error$metadata$status, 400L), identical(error$model$message, 'opening failed'),
+    identical(error$metadata$request_id, 'profile-fixture'))
 })
 with_profile('error-limit', function(client) {
   error <- read_error(client$watch(), 'crucible_service_error')
-  stopifnot(is.null(error$model), error$metadata$status == 400, error$metadata$name == 'ValidationError')
+  stopifnot(is.null(error$model), identical(error$metadata$status, 400L), identical(error$metadata$name, 'ValidationError'))
 }, 256L)
 with_profile('invalid-profile', function(client) read_error(client$watch(), 'crucible_stream_protocol'))
 for (name in c('quoted-profile', 'interim', 'retry', 'post')) with_profile(name, function(client) {
-  stream <- if (name == 'post') client$publish(PublishInput(topic = 'fixture')) else client$watch()
-  stopifnot(stream$next_item()$value == 'first', is.null(stream$next_item()))
+  stream <- if (name == 'post') client$publish(PublishInput(topic = 'fixture', stream_accept = 'text/event-stream; q=1')) else client$watch()
+  stopifnot(identical(stream$next_item()$value, 'first'), is.null(stream$next_item()))
 })
 with_profile('raw-cut', function(client) {
   stream <- client$watch()
-  stopifnot(stream$next_item()$value == 'first')
+  stopifnot(identical(stream$next_item()$value, 'first'))
   read_error(stream$next_item(), 'crucible_network')
 })
 with_profile('retryable-late', function(client) {
   stream <- client$watch()
-  stopifnot(stream$next_item()$value == 'first')
+  stopifnot(identical(stream$next_item()$value, 'first'))
   error <- read_error(stream$next_item(), 'WorkFailed')
-  stopifnot(error$metadata$status == 503, error$model$message == 'late')
+  stopifnot(identical(error$metadata$status, 503L), identical(error$model$message, 'late'))
 })
 held <- StreamsClient(config(paste0(raw_url, '/held-terminal'), timeout = .7))
 stream <- held$watch()
 read_error(stream$next_item(), 'crucible_deadline')
 held$close()
-with_profile('frame-limit', function(client) {
+for (name in c('frame-limit', 'frame-cr-over')) with_profile(name, function(client) {
   stream <- client$watch()
   read_error(stream$next_item(), 'crucible_stream_protocol')
 }, 256L)
-with_profile('frame-exact', function(client) {
+for (name in c('frame-exact', 'frame-cr-exact')) with_profile(name, function(client) {
   stream <- client$watch()
-  stopifnot(nchar(stream$next_item()$value) == 234L, is.null(stream$next_item()))
+  size <- if (name == 'frame-exact') 234L else 236L
+  stopifnot(identical(nchar(stream$next_item()$value), size), is.null(stream$next_item()))
 }, 256L)
 with_profile('bulk', function(client) {
   stream <- client$watch()
-  for (i in 0:2999) stopifnot(stream$next_item()$value == as.character(i))
+  for (i in 0:2999) stopifnot(identical(stream$next_item()$value, as.character(i)))
   stopifnot(is.null(stream$next_item()))
 })
 for (name in c('header-late', 'payload-late', 'default-late')) with_profile(name, function(client) {
   type <- switch(name, 'header-late' = 'HeaderFailure', 'payload-late' = 'PayloadFailure', 'default-late' = 'DefaultEmptyReason')
   stream <- client$watch()
   error <- read_error(stream$next_item(), type)
-  stopifnot(error$metadata$status == switch(name, 'header-late' = 409, 'payload-late' = 422, 'default-late' = 420),
-    as.character(error$model$reason) == if (name == 'default-late') '' else 'broken',
-    error$metadata$request_id == stream$metadata$request_id,
+  status <- switch(name, 'header-late' = 409L, 'payload-late' = 422L, 'default-late' = 420L)
+  reason <- if (name == 'default-late') '' else 'broken'
+  stopifnot(identical(error$metadata$status, status), identical(as.character(error$model$reason), reason),
+    identical(error$metadata$request_id, 'profile-fixture'),
     identical('doc_url' %in% names(error$metadata), docs))
-  if (docs) stopifnot(startsWith(error$metadata$doc_url, 'https://docs.example.test/errors/'))
+  if (docs) stopifnot(isTRUE(startsWith(error$metadata$doc_url, 'https://docs.example.test/errors/')))
 })
 with_profile('unknown-late', function(client) {
   stream <- client$watch()
   error <- read_error(stream$next_item(), 'crucible_service_error')
-  stopifnot(error$metadata$name == 'FutureError', error$metadata$status == 499, is.null(error$model))
+  stopifnot(identical(error$metadata$name, 'FutureError'), identical(error$metadata$status, 499L), is.null(error$model))
 })
 for (name in c('bad-late', 'repeated-late')) with_profile(name, function(client) {
   stream <- client$watch()
@@ -120,41 +122,41 @@ observe <- function() jsonlite::fromJSON(rawToChar(curl::curl_fetch_memory(Sys.g
 await_drop <- function() {
   deadline <- proc.time()[['elapsed']] + 3
   while (observe()[2L] < drops && proc.time()[['elapsed']] < deadline) Sys.sleep(.01)
-  stopifnot(observe()[2L] == drops)
+  stopifnot(isTRUE(observe()[2L] == drops))
 }
 client <- StreamsClient(config(endpoint, timeout = 4))
 drops <- observe()[2L]
 stream <- client$watch()
-stopifnot(stream$next_item()$value == 'first', observe()[2L] == drops)
+stopifnot(identical(stream$next_item()$value, 'first'), isTRUE(observe()[2L] == drops))
 stream$close()
 stream$close()
 drops <- drops + 1L
 await_drop()
 
 stream <- client$publish(PublishInput(topic = 'hold'))
-stopifnot(stream$next_item()$value == 'first', observe()[2L] == drops)
+stopifnot(identical(stream$next_item()$value, 'first'), isTRUE(observe()[2L] == drops))
 stream$close()
 drops <- drops + 1L
 await_drop()
 
 stream <- client$publish(PublishInput(topic = 'ok'))
-stopifnot(stream$next_item()$member == 'ready', is.null(stream$next_item()))
+stopifnot(identical(stream$next_item()$member, 'ready'), is.null(stream$next_item()))
 drops <- drops + 1L
 await_drop()
-stopifnot(client$read()$value == 'unary')
+stopifnot(identical(client$read()$value, 'unary'))
 error <- read_error(client$publish(PublishInput(topic = 'open-fail')), 'WorkFailed')
-stopifnot(error$metadata$status == 503, error$model$message == 'opening failed')
+stopifnot(identical(error$metadata$status, 503L), identical(error$model$message, 'opening failed'))
 stream <- client$publish(PublishInput(topic = 'typed'))
-stopifnot(stream$next_item()$value == 'first')
+stopifnot(identical(stream$next_item()$value, 'first'))
 error <- read_error(stream$next_item(), 'WorkFailed')
-stopifnot(error$metadata$status == 503, error$model$message == 'step failed')
+stopifnot(identical(error$metadata$status, 503L), identical(error$model$message, 'step failed'))
 drops <- drops + 1L
 await_drop()
 
 cancel <- cancellation_token()
 cancel$cancel()
 read_error(client$watch(cancellation = cancel), 'crucible_cancelled')
-stopifnot(observe()[2L] == drops)
+stopifnot(isTRUE(observe()[2L] == drops))
 
 cancel <- cancellation_token()
 stream <- client$publish(PublishInput(topic = 'pending'), cancellation = cancel)
@@ -165,7 +167,7 @@ read_error(stream$next_item(), 'crucible_cancelled')
 
 cancel <- cancellation_token()
 stream <- client$watch(cancellation = cancel)
-stopifnot(stream$next_item()$value == 'first')
+stopifnot(identical(stream$next_item()$value, 'first'))
 cancel$cancel()
 drops <- drops + 1L
 await_drop()
@@ -174,7 +176,7 @@ read_error(stream$next_item(), 'crucible_cancelled')
 when <- Inf
 cancel <- cancellation_token(function() proc.time()[['elapsed']] > when)
 stream <- client$watch(cancellation = cancel)
-stopifnot(stream$next_item()$value == 'first')
+stopifnot(identical(stream$next_item()$value, 'first'))
 when <- proc.time()[['elapsed']] + .08
 read_error(stream$next_item(), 'crucible_cancelled')
 drops <- drops + 1L
@@ -194,7 +196,7 @@ await_drop()
 
 short <- StreamsClient(config(endpoint, timeout = .7))
 stream <- short$watch()
-stopifnot(stream$next_item()$value == 'first')
+stopifnot(identical(stream$next_item()$value, 'first'))
 read_error(stream$next_item(), 'crucible_deadline')
 drops <- drops + 1L
 await_drop()
@@ -207,6 +209,6 @@ short$close()
 
 read_error(client_config(max_stream_event_bytes = 255), 'error')
 custom <- StreamsClient(client_config(endpoint = endpoint, transport = function(...) stop('unexpected transport use')))
-stopifnot(conditionMessage(read_error(custom$watch(), 'error')) == 'Response streams require the default transport')
+stopifnot(identical(conditionMessage(read_error(custom$watch(), 'error')), 'Response streams require the default transport'))
 custom$close()
 cat('Installed R stream client passed shared profile vectors and native HTTP checks\n')

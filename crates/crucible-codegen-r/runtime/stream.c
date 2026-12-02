@@ -5,6 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if LIBCURL_VERSION_NUM < 0x073600
+#error "Crucible response streams require libcurl 7.54.0 or later"
+#endif
+
 /* One libcurl chunk is enough for a pull iterator. Pause the transfer before
  * retaining a second chunk, including when curl_easy_pause delivers it inline. */
 typedef struct {

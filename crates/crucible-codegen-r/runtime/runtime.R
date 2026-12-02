@@ -122,6 +122,7 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
   }
   if (length(query)) path <- paste0(path, if (grepl('?', path, fixed = TRUE)) '&' else '?', paste(query, collapse = '&'))
   headers <- config$headers
+  if (isTRUE(op[['serverStream']])) headers[['accept']] <- 'text/event-stream'
   # A Content-Type bound to an input member outranks the payload's media type,
   # which outranks the client's default headers.
   modelled_content_type <- FALSE
@@ -274,7 +275,6 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
     read_body <- length(op$response$body) > 0L || !is.null(op$response$payload)
     for (attempt in seq_len(config$max_attempts)) {
       scope$check(); request <- prepared$request
-      if (stream && is.null(request$headers[['accept']])) request$headers[['accept']] <- 'text/event-stream'
       # The token is resolved on every attempt so a refreshed token applies.
       # Middleware runs first so a header it presets also bypasses the provider.
       for (middleware in config$middleware) { scope$check(); request <- .crucible_request(middleware(request)) }

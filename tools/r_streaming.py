@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import threading
 
+from sdk_cru_packages import replace_once
 from sdk_test_support import ROOT, run
 
 VECTORS = ROOT / "tests/conformance/response-stream.json"
@@ -25,9 +26,12 @@ def profile_fixture():
     vectors = json.loads(VECTORS.read_text(encoding="utf-8"))["cases"]
     wire = {case["name"]: (case["wire"].encode() if "wire" in case else bytes.fromhex(case["hex"]))
             for case in vectors}
+    cr_frame = b'data: {"ready":"' + b"a" * 236 + b'"}\r\r'
     wire.update({
         "frame-limit": b": " + b"a" * 140 + b"\n: " + b"b" * 140 + b"\n\n" + COMPLETE,
         "frame-exact": b'data: {"ready":"' + b"a" * (256 - len(b'data: {"ready":""}\r\n\r\n')) + b'"}\r\n\r\n' + COMPLETE,
+        "frame-cr-exact": cr_frame + COMPLETE,
+        "frame-cr-over": cr_frame + b"\n" + COMPLETE,
         "raw-cut": ITEM,
         "header-late": b'event: crucible.error\ndata: {"type":"HeaderFailure","status":409,"error":{"message":"late","reason":"broken"}}\n\n',
         "payload-late": b'event: crucible.error\ndata: {"type":"PayloadFailure","status":422,"error":{"reason":"broken"}}\n\n',
@@ -41,6 +45,8 @@ def profile_fixture():
     })
     attempts = Counter()
     lock = threading.Lock()
+    held_disconnected = threading.Event()
+    errors = []
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -62,7 +68,7 @@ def profile_fixture():
             if any(self.headers.get(key) != value for key, value in {
                 "Authorization": "Bearer stream-token",
                 "X-Stream-Middleware": "yes",
-                "Accept": "text/event-stream",
+                "Accept": "text/event-stream; q=1" if name == "post" else "text/event-stream",
                 "Accept-Encoding": "identity",
             }.items()):
                 self.send_error(401)
@@ -106,28 +112,38 @@ def profile_fixture():
                     self.wfile.write(b"".join(b"1\r\n" + bytes([byte]) + b"\r\n" for byte in body) + b"0\r\n\r\n")
                 else:
                     self.wfile.write(body)
-                if name == "held-terminal":
+            except (BrokenPipeError, ConnectionResetError):
+                return  # The consumer can reject headers or the byte limit before EOF.
+            if name == "held-terminal":
+                try:
                     self.connection.settimeout(3)
                     if self.connection.recv(1) != b"":
-                        raise RuntimeError("client sent bytes after opening the held terminal")
-            except (BrokenPipeError, ConnectionResetError):
-                pass  # The consumer can reject headers or the byte limit before EOF.
+                        errors.append("client sent bytes after opening the held terminal")
+                except ConnectionResetError:
+                    pass
+                except OSError as error:
+                    errors.append(f"waiting for held terminal disconnect failed: {error}")
+                finally:
+                    held_disconnected.set()
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
         yield f"http://127.0.0.1:{server.server_port}"
-        expected = Counter({case["name"]: 1 for case in vectors})
-        expected.update(dict.fromkeys(wire.keys() - expected.keys(), 1))
-        expected.update({"opening": 1, "retry": 2, "post": 1, "error-limit": 1,
-                         "invalid-profile": 1, "quoted-profile": 1, "interim": 1})
-        if attempts != expected:
-            raise RuntimeError(f"R stream request counts differ: {attempts - expected=} {expected - attempts=}")
+        if not held_disconnected.wait(timeout=5):
+            errors.append("held terminal handler did not observe the disconnect")
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+    if errors:
+        raise RuntimeError("; ".join(errors))
+    expected = Counter(dict.fromkeys(wire, 1))
+    expected.update({"opening": 1, "retry": 2, "post": 1, "error-limit": 1,
+                     "invalid-profile": 1, "quoted-profile": 1, "interim": 1})
+    if attempts != expected:
+        raise RuntimeError(f"R stream request counts differ: {attempts - expected=} {expected - attempts=}")
 
 
 @contextmanager
@@ -169,10 +185,14 @@ def qualify_streaming(output, generate, r, rscript):
         variant = output / ("docs" if docs else "no-docs")
         library = variant / "library"
         library.mkdir(parents=True, exist_ok=True)
-        model = MODEL
+        model = variant / "model"
+        shutil.copytree(MODEL, model, dirs_exist_ok=True)
+        replace_once(model, "    input { topic: string { length 1..64 } }", """    input {
+        topic: string { length 1..64 }
+        @header("Accept")
+        streamAccept?: string
+    }""")
         if not docs:
-            model = variant / "model"
-            shutil.copytree(MODEL, model, dirs_exist_ok=True)
             path = model / "model.cru"
             source, count = re.subn(r'(?m)^    errorDocs [^\n]*\n', '', path.read_text(encoding="utf-8"))
             if count != 1:

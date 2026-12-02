@@ -423,7 +423,8 @@ status, headers, and request ID. A successful terminal followed by EOF returns
 `client_config(timeout = ..., max_stream_event_bytes = ...)` sets the total
 deadline and the size limit for each frame and opening error body. Streams
 reuse request middleware, authentication, and eligible opening retries.
-Cancel a live response with `cancellation_token()` or close it directly.
+Pass a token created by `cancellation_token()` as `cancellation` when you open
+the stream. Call `token$cancel()` to cancel the live response.
 Successful opening ends the retry phase. See the [R client guide](clients/r.md#response-streams).
 >>>>>>> ff44a38e (feat(r): support typed response streams)
 

@@ -76,7 +76,10 @@ fn weather_package_is_deterministic() {
 
 #[test]
 fn streaming_packages_emit_pull_iteration_and_native_transport() {
-    let service = load("server-stream");
+    let mut service = load("server-stream");
+    for operation in &mut service.operations {
+        operation.errors.clear();
+    }
     let files = emit(&service, &options()).unwrap();
     let output = |path| {
         files
@@ -90,6 +93,8 @@ fn streaming_packages_emit_pull_iteration_and_native_transport() {
     assert!(output("R/zzz-schema.R").contains(r#"\"serverStream\":true"#));
     assert!(output("src/clock.c").contains("&crucible_stream_poll"));
     assert!(output("DESCRIPTION").contains("SystemRequirements: libcurl"));
+    assert!(output("README.md").contains("## Response streams"));
+    assert!(output("inst/AGENTS.md").contains("- Response streams:"));
     let surface = crucible_codegen_r::surface(&service, &options());
     for op in service
         .operations
