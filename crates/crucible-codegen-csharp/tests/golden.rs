@@ -130,16 +130,21 @@ fn clearable_inputs_match_goldens() {
     );
 }
 
-#[test]
-fn clearable_method_names_reserve_presence_properties() {
+fn clearable_with(edit: impl Fn(&str) -> String) -> Service {
     let mut package = crucible_lang::load_package(&model_dir("clearable-snippets")).unwrap();
     for source in &mut package.files {
-        source.text = source
-            .text
-            .replace("description?:", "descriptionPresence?:")
-            .replace("description: null", "descriptionPresence: null");
+        source.text = edit(&source.text);
     }
-    let service = crucible_lang::compile(&package, None).service.unwrap();
+    crucible_lang::compile(&package, None).service.unwrap()
+}
+
+#[test]
+fn clearable_method_names_reserve_presence_properties() {
+    let service = clearable_with(|source| {
+        source
+            .replace("description?:", "descriptionPresence?:")
+            .replace("description: null", "descriptionPresence: null")
+    });
     let files = emit(&service, &options()).unwrap();
     let model = &files
         .iter()
@@ -148,6 +153,28 @@ fn clearable_method_names_reserve_presence_properties() {
         .contents;
     assert!(model.contains("Optional<string> @ClearDescriptionPresence {"));
     assert!(model.contains("public void ClearDescriptionPresence2()"));
+}
+
+#[test]
+fn clearable_method_names_reserve_the_enclosing_type() {
+    let service = clearable_with(|source| {
+        source
+            .replace("clearable description?:", "clearable input?:")
+            .replace("description: null", "input: null")
+    });
+    let files = emit(&service, &options()).unwrap();
+    let model = &files
+        .iter()
+        .find(|file| file.path.ends_with("/ClearInput.cs"))
+        .unwrap()
+        .contents;
+    assert!(model.contains("public void ClearInput2()"));
+    let surface = crucible_codegen_csharp::surface(&service, &options());
+    assert!(
+        surface.operations["example.clearable#Clear"]
+            .snippet
+            .contains("input.ClearInput2();")
+    );
 }
 
 #[test]

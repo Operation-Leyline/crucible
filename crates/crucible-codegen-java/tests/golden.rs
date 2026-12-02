@@ -105,6 +105,30 @@ fn clearable_inputs_match_goldens() {
 }
 
 #[test]
+fn clearable_method_names_distinguish_case_folded_members() {
+    let service = load_with("clearable-snippets", |source| {
+        source
+            .replace(
+                "clearDescription?: string",
+                "clearable Description?: string",
+            )
+            .replace("clearDescription: \"keep\"", "Description: null")
+    });
+    let files = emit(&service, &options()).unwrap();
+    let model = &files
+        .iter()
+        .find(|file| file.path.ends_with("CollisionInput.java"))
+        .unwrap()
+        .contents;
+    let surface = crucible_codegen_java::surface(&service, &options());
+    let snippet = &surface.operations["example.clearable#Collision"].snippet;
+    for method in ["clearDescription()", "clearDescription2()"] {
+        assert!(model.contains(&format!("public Builder {method}")));
+        assert!(snippet.contains(&format!(".{method}")));
+    }
+}
+
+#[test]
 fn weather_matches_goldens() {
     let service = weather();
     for file in emit(&service, &options()).unwrap() {

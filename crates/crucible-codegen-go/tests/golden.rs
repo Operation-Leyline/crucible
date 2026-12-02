@@ -236,6 +236,37 @@ fn clearable_inputs_match_golden() {
 }
 
 #[test]
+fn paginated_snippet_clears_the_input_before_opening_the_paginator() {
+    let mut package = crucible_lang::load_package(&model_dir("clearable-snippets")).unwrap();
+    for source in &mut package.files {
+        source.text = source.text
+            .replace("operation Clear {\n    http PATCH \"/notes\"", "readonly operation Clear {\n    http POST \"/notes\"\n    paginated(inputToken: pageToken, outputToken: pageToken, items: items)")
+            .replace("        other?: string\n    }", "        other?: string\n        pageToken?: string\n    }\n    output { items: Items pageToken?: string }");
+        source.text.push_str("\nlist Items: string\n");
+    }
+    let compiled = crucible_lang::compile(&package, None);
+    let service = compiled
+        .service
+        .as_ref()
+        .unwrap_or_else(|| panic!("{}", compiled.render()));
+    let options = Options {
+        metadata: Default::default(),
+        module_path: "example.com/clearable".into(),
+        package_name: "clearable".into(),
+        endpoint: None,
+    };
+    let surface = crucible_codegen_go::surface(service, &options);
+    let snippet = surface.operations["example.clearable#Clear"]
+        .paginated_snippet
+        .as_deref()
+        .unwrap();
+    assert!(
+        snippet.find("input.ClearDescription()").unwrap()
+            < snippet.find("client.ClearPages(input)").unwrap()
+    );
+}
+
+#[test]
 fn weather_matches_goldens() {
     let service = weather();
     let files = emit(
