@@ -7,7 +7,7 @@
 use crucible_codegen_common::guide::Guide;
 use crucible_codegen_common::snippet::{self, Call, Kind, Node, added_headers_sentence, env_var};
 use crucible_codegen_common::surface::Middleware;
-use crucible_ir::ir::{Service, Shape, SimpleKind};
+use crucible_ir::ir::{ResponseMode, Service, Shape, SimpleKind};
 
 use crate::{Options, client_name, field, literal};
 
@@ -406,17 +406,28 @@ pub(crate) fn snippets(
     body.push_str(&assign);
     let invoke = format!("client${method}({argument_name})");
     let mut statements = Vec::new();
-    match call.output {
-        Some(output) if !output.members.is_empty() => {
-            statements.push(format!("output <- {invoke}"));
-            for member in &output.members {
-                statements.push(format!(
-                    "print({})",
-                    element("output", &field(&member.name))
-                ));
+    if call.operation.response_mode == ResponseMode::ServerStream {
+        statements.push(format!("stream <- {invoke}"));
+        statements.push("tryCatch({".into());
+        statements.push(format!(
+            "{INDENT}while (!is.null(item <- stream$next_item())) {{"
+        ));
+        statements.push(format!("{INDENT}{INDENT}print(item)"));
+        statements.push(format!("{INDENT}}}"));
+        statements.push("}, finally = stream$close())".into());
+    } else {
+        match call.output {
+            Some(output) if !output.members.is_empty() => {
+                statements.push(format!("output <- {invoke}"));
+                for member in &output.members {
+                    statements.push(format!(
+                        "print({})",
+                        element("output", &field(&member.name))
+                    ));
+                }
             }
+            _ => statements.push(invoke),
         }
-        _ => statements.push(invoke),
     }
     match call.error {
         Some(case) => {
@@ -525,6 +536,17 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
     guide.retries = "Set `max_attempts` in `client_config()` to change the attempt limit (3, \
         the first included); `max_attempts = 1` turns retries off."
         .to_owned();
+    if crate::stream::supported(service) {
+        guide.install.insert(
+            0,
+            "# Source installation requires libcurl development headers (7.54 or later).".into(),
+        );
+        guide
+            .retries
+            .push_str(" Only opening failures are eligible for retry on streaming calls.");
+        guide.errors.push(' ');
+        guide.errors.push_str(crate::stream::CONTRACT);
+    }
     guide.add_client_guide("r");
     guide
 }

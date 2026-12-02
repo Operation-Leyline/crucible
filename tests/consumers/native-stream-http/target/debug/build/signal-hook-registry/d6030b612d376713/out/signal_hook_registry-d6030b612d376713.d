@@ -1,0 +1,9 @@
+/home/orca/orca/workspaces/crucible/crucible-539-rebase/tests/consumers/native-stream-http/target/debug/build/signal-hook-registry/d6030b612d376713/out/signal_hook_registry-d6030b612d376713.d: /home/orca/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/lib.rs /home/orca/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/half_lock.rs /home/orca/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/vec_map.rs
+
+/home/orca/orca/workspaces/crucible/crucible-539-rebase/tests/consumers/native-stream-http/target/debug/build/signal-hook-registry/d6030b612d376713/out/libsignal_hook_registry-d6030b612d376713.rlib: /home/orca/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/lib.rs /home/orca/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/half_lock.rs /home/orca/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/vec_map.rs
+
+/home/orca/orca/workspaces/crucible/crucible-539-rebase/tests/consumers/native-stream-http/target/debug/build/signal-hook-registry/d6030b612d376713/out/libsignal_hook_registry-d6030b612d376713.rmeta: /home/orca/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/lib.rs /home/orca/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/half_lock.rs /home/orca/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/vec_map.rs
+
+/home/orca/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/lib.rs:
+/home/orca/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/half_lock.rs:
+/home/orca/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/signal-hook-registry-1.4.8/src/vec_map.rs:

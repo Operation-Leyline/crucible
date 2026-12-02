@@ -73,6 +73,40 @@ fn weather_package_is_deterministic() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn streaming_packages_emit_pull_iteration_and_native_transport() {
+    let service = load("server-stream");
+    let files = emit(&service, &options()).unwrap();
+    let output = |path| {
+        files
+            .iter()
+            .find(|file| file.path == path)
+            .map(|file| file.contents.as_str())
+            .unwrap_or_else(|| panic!("missing {path}"))
+    };
+    assert!(output("R/runtime.R").contains("max_stream_event_bytes = 1048576L"));
+    assert!(output("R/zzz-schema.R").contains(r#"\"serverStream\":true"#));
+    assert!(output("src/clock.c").contains("&crucible_stream_poll"));
+    assert!(output("DESCRIPTION").contains("SystemRequirements: libcurl"));
+    let surface = crucible_codegen_r::surface(&service, &options());
+    for op in service
+        .operations
+        .iter()
+        .filter(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
+    {
+        let entry = &surface.operations[&op.id.to_string()];
+        assert_eq!(entry.output.as_ref().unwrap().style, "pull-iterator");
+        assert!(entry.snippet.contains("stream$next_item()"));
+        assert!(entry.snippet.contains("finally = stream$close()"));
+    }
+
+    let buffered = emit(&weather(), &options()).unwrap();
+    assert!(buffered.iter().all(|file| {
+        !["R/stream.R", "src/stream.c", "src/Makevars"].contains(&file.path.as_str())
+            && !file.contents.contains("max_stream_event_bytes = 1048576L")
+    }));
+}
 #[test]
 fn invalid_metadata_and_collisions_are_diagnosed() {
     let service = weather();

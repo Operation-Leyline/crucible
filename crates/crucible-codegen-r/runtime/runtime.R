@@ -177,27 +177,40 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
   if (!is.null(op$output)) body <- .crucible_apply_headers(op$output, op$response, response, body)
   body
 }
+.crucible_error_text <- function(value) {
+  if (is.character(value) && length(value) == 1L && !inherits(value, c('crucible_number', 'crucible_long'))) value else NULL
+}
+.crucible_error_target <- function(op, name, status) {
+  matches <- Filter(function(target) {
+    shape <- .crucible_shape(target)
+    code <- shape$error$wireCode
+    if (!is.null(name)) (if (is.null(code)) shape$name else code) == name else as.numeric(shape$error$status) == status
+  }, op$errors)
+  if (length(matches) == 1L) matches[[1L]] else NULL
+}
+.crucible_service_condition <- function(target, name, message, status, headers, request_id, model) {
+  shape <- if (!is.null(target)) .crucible_shape(target) else NULL; traits <- shape$error
+  if (is.null(name)) name <- if (!is.null(shape)) shape$name else 'UnknownError'
+  if (is.null(message)) message <- paste('HTTP', status)
+  metadata <- list(name = name, message = message, status = status, request_id = request_id, headers = headers, retryable = isTRUE(traits$retryable), throttling = isTRUE(traits$throttling))
+  error <- .crucible_condition(c(if (!is.null(model)) shape$name, 'ServiceException', 'crucible_service_error'), message, metadata = metadata, model = model)
+  error
+}
 .crucible_failure <- function(op, response) {
   body <- tryCatch(json_parse(response$body), error = function(e) json_object())
   if (!.crucible_is_object(body)) body <- json_object()
-  text <- function(value) if (is.character(value) && length(value) == 1L && !inherits(value, c('crucible_number', 'crucible_long'))) value else NULL
-  name <- text(body[['__type']])
-  if (!is.null(response$headers[['x-crucible-error']])) name <- response$headers[['x-crucible-error']]
-  matches <- Filter(function(target) { shape <- .crucible_shape(target); if (!is.null(name)) (if (!is.null(shape$error$wireCode)) shape$error$wireCode else shape$name) == name else as.numeric(shape$error$status) == response$status }, op$errors)
-  target <- if (length(matches) == 1L) matches[[1L]] else NULL
-  shape <- if (!is.null(target)) .crucible_shape(target) else NULL; traits <- shape$error
-  if (is.null(name)) name <- if (!is.null(shape)) shape$name else 'UnknownError'
-  message <- text(body[['message']])
-  if (is.null(message)) message <- paste('HTTP', response$status)
-  request_id <- response$headers[['x-request-id']]
-  if (is.null(request_id)) request_id <- text(body[['requestId']])
-  metadata <- list(name = name, message = message, status = response$status, request_id = request_id, headers = response$headers, retryable = isTRUE(traits$retryable), throttling = isTRUE(traits$throttling))
-  model <- if (is.null(target)) NULL else tryCatch({
+  headers <- response$headers
+  name <- headers[['x-crucible-error']]
+  if (is.null(name)) name <- .crucible_error_text(body[['__type']])
+  target <- .crucible_error_target(op, name, response$status)
+  traits <- if (!is.null(target)) .crucible_shape(target)$error else NULL
+  request_id <- headers[['x-request-id']]
+  if (is.null(request_id)) request_id <- .crucible_error_text(body[['requestId']])
+  model <- if (is.null(target) || isTRUE(response[['body_discarded']])) NULL else tryCatch({
     object <- if (is.null(traits$payload)) body else { value <- json_object(); value[traits$payload[[1L]]] <- list(.crucible_payload(target, traits, response$body)); value }
     .crucible_codec(.crucible_apply_headers(target, traits, response, object), target)
   }, error = function(e) NULL)
-  error <- .crucible_condition(c(if (!is.null(model)) shape$name, 'ServiceException', 'crucible_service_error'), message, metadata = metadata, model = model)
-  error
+  .crucible_service_condition(target, name, .crucible_error_text(body[['message']]), response$status, headers, request_id, model)
 }
 .crucible_media <- function(value, bindings, member, encode) {
   if (!identical(bindings$headerEncodings[[member]], 'base64')) return(value)
@@ -239,17 +252,29 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
   endpoint <- sub('/+$', '', endpoint)
   transport <- if (is.null(config$transport)) .crucible_transport() else config$transport
   closed <- FALSE; client <- new.env(parent = emptyenv())
-  client$close <- function() { if (!closed && is.null(config$transport)) attr(transport, 'close')(); closed <<- TRUE; transport <<- NULL; invisible(NULL) }
+  streams <- .crucible_cleanups()
+  client$close <- function() {
+    if (!closed) {
+      closed <<- TRUE
+      streams$run()
+      if (is.null(config$transport)) attr(transport, 'close')()
+      transport <<- NULL
+    }
+    invisible(NULL)
+  }
   operation <- function(name) { op <- .crucible_schema$operations[[name]]; if (is.null(op)) stop('Unknown operation: ', name, call. = FALSE); op }
   version_header <- .crucible_schema[['apiVersionHeader']]
   if (is.null(version_header)) version_header <- 'crucible-version'
   version_header <- tolower(version_header)
   prepare <- function(op, values) .crucible_prepare(op, values, config, endpoint, version_header)
-  send <- function(op, prepared, scope) {
+  send <- function(op, prepared, scope, cancellation = NULL) {
     if (closed) stop('Client is closed', call. = FALSE)
+    stream <- isTRUE(op[['serverStream']])
+    if (stream && !is.null(config$transport)) stop('Response streams require the default transport', call. = FALSE)
     read_body <- length(op$response$body) > 0L || !is.null(op$response$payload)
     for (attempt in seq_len(config$max_attempts)) {
       scope$check(); request <- prepared$request
+      if (stream && is.null(request$headers[['accept']])) request$headers[['accept']] <- 'text/event-stream'
       # The token is resolved on every attempt so a refreshed token applies.
       # Middleware runs first so a header it presets also bypasses the provider.
       for (middleware in config$middleware) { scope$check(); request <- .crucible_request(middleware(request)) }
@@ -264,7 +289,19 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
       authority <- tolower(.crucible_url(request$url)); hostname <- sub(':[0-9]+$', '', authority)
       credentialed <- preset || !is.null(token) || !is.null(request$headers[['authorization']])
       if (credentialed && !startsWith(tolower(request$url), 'https://') && !hostname %in% c('localhost','127.0.0.1','[::1]')) stop('Credentials require HTTPS or loopback HTTP', call. = FALSE)
-      response <- tryCatch(transport(request, read_body, scope), crucible_network = function(e) e)
+      response <- tryCatch({
+        if (stream) .crucible_open_stream(request, scope, config$max_stream_event_bytes)
+        else transport(request, read_body, scope)
+      }, crucible_network = function(e) e)
+      if (stream && !is.null(response$lease)) {
+        claimed <- FALSE
+        on.exit(if (!claimed) response$lease$close(), add = TRUE)
+        scope$check()
+        if (closed) stop('Client is closed', call. = FALSE)
+        result <- .crucible_response_stream(op, response, scope, config$max_stream_event_bytes, cancellation, streams$add)
+        claimed <- TRUE
+        return(result)
+      }
       scope$check()
       if (inherits(response, 'crucible_network')) {
         if (!isTRUE(op$safe) || attempt >= config$max_attempts) stop(response)
@@ -284,7 +321,8 @@ client_config <- function(endpoint = NULL, token = NULL, transport = NULL, timeo
   invoke <- function(name, input, timeout, cancellation) {
     scope <- .crucible_scope(timeout, cancellation); scope$check(); op <- operation(name)
     values <- if (is.null(op$input)) json_object() else .crucible_codec(input, op$input, TRUE)
-    result <- send(op, prepare(op, values), scope)
+    result <- send(op, prepare(op, values), scope, cancellation)
+    if (isTRUE(op[['serverStream']])) return(result)
     output <- if (is.null(op$output)) NULL else .crucible_codec(result, op$output)
     scope$check(); output
   }

@@ -9,6 +9,7 @@ from sdk_conformance_model import add_clearable_inputs
 from sdk_native_docs_model import qualification_model
 from sdk_http_fixture import fixture
 from r_http_fixture import edge_fixture
+from r_streaming import qualify_streaming
 
 R = os.environ.get("R", "R")
 RSCRIPT = os.environ.get("RSCRIPT", "Rscript")
@@ -159,6 +160,7 @@ def qualify(output):
     run(R, "CMD", "INSTALL", "--no-multiarch", "-l", str(library), str(output / "payload"))
     run(RSCRIPT, str(ROOT / "crates/crucible-codegen-r/tests/payload_content_type.R"), str(library), "payload.client")
     check_snippets(output)
+    qualify_streaming(output / "streaming", generate, R, RSCRIPT)
     print("R native package build/install, consumer and snippet qualification passed")
 
 

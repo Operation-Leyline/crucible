@@ -1065,6 +1065,7 @@ to (Go's `weather.Optional[string]`, set with `weather.Some(value)`).
 | `next-value` | `for output.Next()` with `output.Value()` and a final `output.Err()` check | Go response streams |
 | `flow` | `output.items.collect { item -> ... }` within `use` | Kotlin response streams |
 | `iterator` | Read each item with `<operation>_next` in C or `next()` in C++. The native type describes each item. | C and C++ response streams |
+| `pull-iterator` | `item <- output$next_item()`; the output type describes each item | R response streams |
 
 SDK calls follow the language's conventions. Streaming calls return a live
 response with its own iteration and cleanup methods.

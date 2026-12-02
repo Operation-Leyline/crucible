@@ -3,7 +3,7 @@
 [All clients](../clients.md) · [Repository overview](../../README.md)
 
 `crucible generate r` emits an installable R package with native model
-constructors, operation methods, error conditions, and lazy paginators. It uses
+constructors, operation methods, error conditions, lazy paginators, and typed response streams. It uses
 the shared lowered IR for bindings, defaults, nullability, timestamp formats,
 retry traits, pagination, and bearer authentication. The package speaks the Crucible JSON protocol.
 
@@ -13,6 +13,8 @@ Use R 4.1 or later with the `curl`, `jsonlite`, and `openssl` packages installed
 Source installation also needs R's C package build tools, including Rtools on
 Windows. A registered C routine supplies a monotonic clock for deadlines.
 The generated package declares its dependencies in `DESCRIPTION`.
+Packages with response-stream operations also need the libcurl development
+headers and libraries (7.54.0 or later) for source installation.
 
 Use your service's `.cru` package directory as described in [preparing a model](../clients.md#preparing-a-model).
 
@@ -198,6 +200,41 @@ repeat {
 Creating a paginator sends no request. Each invocation fetches one page with a
 new call deadline. A repeated token produces an error before another request.
 
+## Response streams
+
+An operation declared with `output stream Item` opens the response and returns
+a single-consumer iterator. Opening HTTP errors raise the usual service
+conditions. Each `next_item()` returns a decoded model value. It returns `NULL`
+after the completion event and body EOF. Unknown union members retain their
+`member` and `value`, as in other decoded R unions.
+
+```r
+stream <- client$watch()
+tryCatch({
+  print(stream$metadata$request_id)
+  while (!is.null(item <- stream$next_item())) {
+    print(item)
+  }
+}, finally = stream$close())
+```
+
+Call `stream$close()` when you stop early or abandon a stream before reading.
+Closing the client releases its open streams. An explicit `cancel$cancel()`
+releases any streams using that token. The total call budget includes opening,
+retry waits, reads, and elapsed time between pulls. The next read checks
+cancellation and expiry before returning a buffered item.
+
+Streaming uses the default HTTP transport. Authentication, request middleware,
+and eligible opening retries work as they do for ordinary calls. A successful
+opening ends the retry phase. `max_stream_event_bytes` in `client_config()`
+bounds each SSE frame and opening error body. The default is 1 MiB and the
+minimum is 256 bytes. Responses use identity content encoding.
+
+Modeled late errors raise the generated condition with document-decoded
+members in `error$model`. `error$metadata$status` gives the terminal status.
+Malformed streams raise `crucible_stream_protocol`. Transport failures raise
+`crucible_network`. See the [response streaming wire contract](../streaming.md#wire-contract).
+
 ## Authentication
 
 Bearer is the only authentication scheme. `client_config(token = )` takes a
@@ -222,6 +259,8 @@ Run `cargo test -p crucible-codegen-r` for deterministic package snapshots and
 diagnostics. `python tools/test-r.py` builds and installs the generated source
 package into an isolated R library, runs shared retry/header fixtures, and
 tests native HTTP against the weather service and loopback transport fixture.
+It also tests installed R stream clients against the shared SSE profile vectors
+and the Rust streaming fixture.
 Set `R` and `RSCRIPT` to select a toolchain.
 
 The adapted full Leyline model is generated and loaded separately. This proves
