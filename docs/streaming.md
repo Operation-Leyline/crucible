@@ -261,6 +261,8 @@ headers, and requires one terminal followed by EOF. See the
 
 Ruby streaming calls open a single-use `Runtime::ResponseStream` that includes
 `Enumerable`. The block form closes the connection when the block exits.
+Ruby packages with response streams require `json` 2.19.2 or later in the 2.x
+series.
 
 ```ruby
 client.watch do |events|

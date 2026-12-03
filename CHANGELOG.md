@@ -41,6 +41,8 @@ version's section when it is prepared.
 
 ### Fixed
 
+- Ruby stream clients reject duplicate JSON keys with the strict parser from
+  `json` 2.19.2 or later in the 2.x series. (#389)
 - Send JSON `null` with the payload `Content-Type` from C# SDKs when an unmarked document payload is explicitly null. (#537)
 - Prefer the `X-Crucible-Error` header when Java and Kotlin SDKs identify service errors. (#418)
 - Preserve Python task cancellation during response stream opening and cleanup. (#438)

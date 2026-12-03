@@ -6,14 +6,6 @@ module CrucibleGenerated
     class ResponseStream
       include ::Enumerable
 
-      UniqueObject = ::Class.new(::Hash) do
-        def []=(key, value)
-          raise ::ArgumentError, 'Duplicate JSON member' if key?(key)
-          super
-        end
-      end
-      private_constant :UniqueObject
-
       attr_reader :metadata
 
       def initialize(body, scope, limit:, item:, failure:)
@@ -208,7 +200,7 @@ module CrucibleGenerated
       end
 
       def decode(text)
-        value = ::JSON.parse(text, object_class: UniqueObject, decimal_class: JsonNumber,
+        value = ::JSON.parse(text, allow_duplicate_key: false, decimal_class: JsonNumber,
           max_nesting: 255, create_additions: false, allow_nan: false)
         ExactJson.validate_strings(value)
         value
