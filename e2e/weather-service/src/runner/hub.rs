@@ -76,7 +76,6 @@ impl RunnerChannelHandler for Hub {
                 RunnerEvent::Offer(String::new())
             }
             RunnerRequest::Keepalive(text) => RunnerEvent::Offer(text),
-            _ => return Ok(()),
         };
         self.note("message".to_owned());
         connection
