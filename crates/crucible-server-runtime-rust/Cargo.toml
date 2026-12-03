@@ -18,7 +18,7 @@ exclude.workspace = true
 # is a deployment change, not a rebuild with different features.
 default = ["http", "lambda"]
 # A dedicated HTTP server: containers, ECS, a laptop.
-http = ["dep:hyper", "dep:hyper-util", "axum/ws", "tokio/net", "tokio/signal", "tokio/sync"]
+http = ["dep:base64", "dep:hyper", "dep:hyper-util", "axum/ws", "tokio/net", "tokio/signal", "tokio/sync"]
 # AWS Lambda: HTTP events (Function URLs, API Gateway, ALB) and direct JSON invokes.
 lambda = ["dep:lambda_http", "dep:lambda_runtime", "dep:base64"]
 logging = ["dep:tracing-subscriber"]

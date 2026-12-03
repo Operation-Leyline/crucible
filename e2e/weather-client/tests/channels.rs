@@ -496,3 +496,52 @@ async fn transient_refusals_are_retried_until_the_attempts_run_out() {
         other => panic!("{other:?}"),
     }
 }
+
+#[tokio::test]
+async fn http_rejects_malformed_browser_credentials_before_the_channel_opens() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let server = serve().await;
+    for offers in [
+        "crucible.json.v1, crucible.bearer.!!!",
+        "crucible.bearer.cnVubmVyLXRva2Vu",
+    ] {
+        let mut request = format!("ws://{}/runner/socket", server.address)
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("sec-websocket-protocol", offers.parse().unwrap());
+        let Err(tokio_tungstenite::tungstenite::Error::Http(response)) =
+            tokio_tungstenite::connect_async(request).await
+        else {
+            panic!("the handshake should return HTTP 400");
+        };
+        assert_eq!(response.status(), 400);
+        assert!(response.headers().get("sec-websocket-protocol").is_none());
+    }
+    assert!(server.hub.log().is_empty());
+}
+
+#[tokio::test]
+async fn http_selects_the_public_protocol_across_repeated_request_headers() {
+    let server = serve().await;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let response = reqwest::Client::new()
+        .get(format!("http://{}/runner/socket", server.address))
+        .header("connection", "upgrade")
+        .header("upgrade", "websocket")
+        .header("sec-websocket-version", "13")
+        .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+        .header("sec-websocket-protocol", "crucible.bearer.cnVubmVyLXRva2Vu")
+        .header("sec-websocket-protocol", "crucible.json.v1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 101);
+    assert_eq!(
+        response.headers()["sec-websocket-protocol"],
+        "crucible.json.v1"
+    );
+    assert_eq!(server.hub.log()[0], "connect runner-7");
+}

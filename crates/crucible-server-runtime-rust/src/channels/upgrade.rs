@@ -4,7 +4,7 @@
 use axum::body::Body;
 use axum::extract::FromRequestParts;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::http::Request;
+use axum::http::{Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 
 use crucible_wire::channel::MAX_MESSAGE_BYTES;
@@ -20,6 +20,13 @@ pub(crate) async fn serve(service: &Crucible, route: &Route, request: Request<Bo
     let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
         Ok(upgrade) => upgrade,
         Err(rejection) => return rejection.into_response(),
+    };
+    // Axum retains every offered protocol from the original request, even
+    // when the protocol and credential arrived on separate header lines.
+    let upgrade = match super::subprotocol::negotiate(&mut parts.headers) {
+        Ok(true) => upgrade.protocols([super::subprotocol::PROTOCOL]),
+        Ok(false) => upgrade,
+        Err(()) => return (StatusCode::BAD_REQUEST, "invalid channel subprotocol").into_response(),
     };
     let id = uuid::Uuid::new_v4().to_string();
     let connections = service.connections().clone();

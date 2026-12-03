@@ -307,6 +307,14 @@ fn release_link(name: &str, prefix: &str) -> String {
     link(name, &format!("{prefix}{}", release_path(name)))
 }
 
+fn channel_message_link(d: &Description, id: &Value) -> String {
+    let id = string(id);
+    d.shapes.get(id).map_or_else(
+        || code(&label(id)),
+        |shape| link(string(&shape["name"]), &shape_path(shape)),
+    )
+}
+
 pub(super) fn render(service: &Service, d: &Description) -> Vec<File> {
     let mut summary = "# Summary\n\n- [Service overview](index.md)\n".to_owned();
     let mut index = format!(
@@ -362,6 +370,20 @@ pub(super) fn render(service: &Service, d: &Description) -> Vec<File> {
     }
     index.push_str("\n## Service errors\n\n");
     index.push_str(&errors(d, &d.service["errors"], ""));
+    if !d.channels.is_empty() {
+        index.push_str("## WebSocket channels\n\n");
+        for channel in d.channels.values() {
+            index.push_str(&format!(
+                "### {}\n\n{}{}- Path `{}`\n- Client message {}\n- Server message {}\n\n",
+                heading(string(&channel["name"])),
+                notes(channel),
+                docs(channel),
+                string(&channel["path"]),
+                channel_message_link(d, &channel["clientMessage"]),
+                channel_message_link(d, &channel["serverMessage"]),
+            ));
+        }
+    }
     index.push_str("## Operations\n\n");
     for group in groups(d) {
         let Some(resource) = group.resource else {

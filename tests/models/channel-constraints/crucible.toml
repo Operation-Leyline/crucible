@@ -1,0 +1,6 @@
+schema_version = 1
+
+[model]
+namespace = "example.channelconstraints"
+language = 1
+sources = ["."]

@@ -9,6 +9,7 @@
 //! - `client.ts`: the client class
 //! - `index.ts`: the public surface
 
+mod channels;
 mod client;
 mod errors;
 mod models;
@@ -188,6 +189,7 @@ pub struct File {
 pub fn capabilities() -> crucible_ir::Capabilities {
     use crucible_ir::Feature;
     crucible_ir::Capabilities::new([
+        Feature::Channels,
         Feature::GreedyLabels,
         Feature::Sparse,
         Feature::Clearable,
@@ -273,6 +275,7 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
     for problem in options.metadata.problems() {
         diagnostics.push(&service.id, format!("npm package metadata: {problem}"));
     }
+    channels::check_names(service, &client, &mut diagnostics);
     permissions::check_names(service, &mut diagnostics);
     roles::check_names(service, &mut diagnostics);
     let methods = client::method_names(service)
@@ -311,9 +314,10 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
             index(
                 &client,
                 &format!(
-                    "{}{}",
+                    "{}{}{}",
                     permissions::index_exports(service),
-                    roles::index_exports(service)
+                    roles::index_exports(service),
+                    channels::index_exports(service)
                 ),
             ),
         ),
@@ -323,6 +327,12 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
     .into_iter()
     .chain(permissions.map(|contents| file("src/permissions.ts", contents)))
     .chain(roles.map(|contents| file("src/roles.ts", contents)))
+    .chain((!service.channels.is_empty()).then(|| {
+        file(
+            "src/channels.ts",
+            channels::emit(service, options.endpoint.as_deref()),
+        )
+    }))
     .chain(package_docs(service, options))
     .chain(
         options
@@ -365,6 +375,12 @@ fn runtime(service: &Service) -> String {
             "extends ServiceError {}\n\n\ntype DebugMember",
             "extends ServiceError {}\n\ntype DebugMember",
         );
+    }
+    if !service.channels.is_empty() {
+        result.push('\n');
+        result.push_str(include_str!("../runtime/channel-validation.ts"));
+        result.push('\n');
+        result.push_str(include_str!("../runtime/channel.ts"));
     }
     result
 }

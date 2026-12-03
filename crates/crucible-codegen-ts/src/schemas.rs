@@ -67,61 +67,8 @@ pub(crate) fn emit(service: &Service, types: &ModelTypes<'_>) -> String {
             }
         };
         let shape = service.shape(id).expect("reachable shape");
-        let schema = match shape {
-            Shape::List(list) => format!(
-                "list(() => {}{})",
-                member_schema(&list.member),
-                if list.sparse || list.constraints.unique_items {
-                    format!(
-                        ", {{ sparse: {}, unique: {} }}",
-                        list.sparse, list.constraints.unique_items
-                    )
-                } else {
-                    String::new()
-                }
-            ),
-            Shape::Map(map) => format!(
-                "map(() => {}{})",
-                member_schema(&map.value),
-                if map.sparse { ", { sparse: true }" } else { "" }
-            ),
-            Shape::Structure(structure) | Shape::Union(structure) => {
-                let members: Vec<String> = structure
-                    .members
-                    .iter()
-                    .filter(|member| document || !is_payload(service, id, &member.name))
-                    .map(|member| format!("{}: {}", property(&member.name), member_schema(member)))
-                    .collect();
-                let defaults: Vec<String> = structure
-                    .members
-                    .iter()
-                    .filter_map(|member| {
-                        let value = service.document_wire_default(member)?;
-                        Some(format!(
-                            "{}: parseJson({})",
-                            property(&member.name),
-                            literal(&value.to_string())
-                        ))
-                    })
-                    .collect();
-                let required: Vec<String> = structure
-                    .members
-                    .iter()
-                    .filter(|member| !member.optional_on_client())
-                    .map(|member| literal(&member.name))
-                    .collect();
-                if matches!(shape, Shape::Union(_)) {
-                    format!("union(() => ({{ {} }}))", members.join(", "))
-                } else {
-                    format!(
-                        "structure(() => ({{ {} }}), {{ {} }}, [{}])",
-                        members.join(", "),
-                        defaults.join(", "),
-                        required.join(", ")
-                    )
-                }
-            }
-            _ => continue,
+        let Some(schema) = shape_schema(service, id, shape, member_schema, document, false) else {
+            continue;
         };
         out.push_str(&format!(
             "\nexport const {}: Schema = {schema};\n",
@@ -192,6 +139,76 @@ pub(crate) fn emit(service: &Service, types: &ModelTypes<'_>) -> String {
         header.push_str("import * as e from \"./errors.js\";\n");
     }
     header + &out
+}
+
+pub(crate) fn shape_schema(
+    service: &Service,
+    id: &ShapeId,
+    shape: &Shape,
+    member_schema: impl Fn(&Member) -> String,
+    document: bool,
+    channel: bool,
+) -> Option<String> {
+    Some(match shape {
+        Shape::List(list) => format!(
+            "list(() => {}{})",
+            member_schema(&list.member),
+            if list.sparse || list.constraints.unique_items {
+                format!(
+                    ", {{ sparse: {}, unique: {} }}",
+                    list.sparse, list.constraints.unique_items
+                )
+            } else {
+                String::new()
+            }
+        ),
+        Shape::Map(map) => format!(
+            "map(() => {}{})",
+            member_schema(&map.value),
+            if map.sparse { ", { sparse: true }" } else { "" }
+        ),
+        Shape::Structure(structure) | Shape::Union(structure) => {
+            let members: Vec<String> = structure
+                .members
+                .iter()
+                .filter(|member| document || !is_payload(service, id, &member.name))
+                .map(|member| format!("{}: {}", property(&member.name), member_schema(member)))
+                .collect();
+            let defaults: Vec<String> = structure
+                .members
+                .iter()
+                .filter_map(|member| {
+                    let value = service.document_wire_default(member)?;
+                    Some(format!(
+                        "{}: parseJson({})",
+                        property(&member.name),
+                        literal(&value.to_string())
+                    ))
+                })
+                .collect();
+            let required: Vec<String> = structure
+                .members
+                .iter()
+                .filter(|member| !member.optional_on_client())
+                .map(|member| literal(&member.name))
+                .collect();
+            if matches!(shape, Shape::Union(_)) {
+                format!(
+                    "union(() => ({{ {} }}){})",
+                    members.join(", "),
+                    if channel { ", true" } else { "" }
+                )
+            } else {
+                format!(
+                    "structure(() => ({{ {} }}), {{ {} }}, [{}])",
+                    members.join(", "),
+                    defaults.join(", "),
+                    required.join(", ")
+                )
+            }
+        }
+        _ => return None,
+    })
 }
 
 pub(crate) fn schema_name(service: &Service, id: &ShapeId) -> String {

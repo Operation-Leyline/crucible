@@ -1,5 +1,6 @@
 //! One jsii-compatible construct library from a resolved provisioning plan.
 
+mod channels;
 mod source;
 
 use crucible_codegen_infra::Plan;
@@ -75,7 +76,7 @@ pub struct File {
 }
 
 pub fn emit(service: &Service, plan: &Plan, options: &Options) -> Result<Vec<File>, Diagnostics> {
-    let mut diagnostics = crucible_codegen_infra::unsupported_channels(service);
+    let mut diagnostics = Diagnostics::default();
     for (field, value) in [
         ("package_name", &options.package_name),
         ("package_version", &options.package_version),
@@ -110,14 +111,25 @@ pub fn emit(service: &Service, plan: &Plan, options: &Options) -> Result<Vec<Fil
         "devDependencies": { "aws-cdk-lib": "2.272.0", "constructs": "10.8.1", "jsii": "~5.9.0", "jsii-pacmak": "^1.0.0", "@types/node": "^22.0.0" },
         "jsii": { "outdir": "dist", "targets": targets, "tsc": { "rootDir": "src", "outDir": "lib" } },
     });
-    Ok(vec![
+    let has_resources = plan.resources.iter().any(|resource| resource.cdk.is_some());
+    let mut readme = format!(
+        "# {}\n\nGenerated CDK constructs for `{}`.",
+        options.package_name, service.id
+    );
+    if has_resources {
+        readme.push_str(" Supply the service token of an existing provider that implements the configured resource contract. This package does not create a provider or implement resource lifecycle operations.");
+    }
+    if !service.channels.is_empty() {
+        readme.push_str("\n\nInstantiate a generated WebSocket channel construct with the Lambda that serves the channel. Use the construct's `url` to connect and `managementUrl` for the Management API.");
+    }
+    readme.push_str("\n\nRun `npm install` and `npm run build` to compile the jsii assembly. Run `npm run package` to package configured language targets. Node.js is required by jsii consumers.\n");
+    if has_resources {
+        readme.push_str("\nModel constraints are checked for concrete values. Deployment-time tokens are checked by the provider. Replacement and deletion behavior belong to that provider; immutable documentation does not enforce replacement.\n");
+    }
+    let mut files = vec![
         File {
             path: "src/index.ts".into(),
             contents: source,
-        },
-        File {
-            path: "src/validation.ts".into(),
-            contents: include_str!("../runtime/validation.ts").replace("\r\n", "\n"),
         },
         File {
             path: "package.json".into(),
@@ -125,12 +137,25 @@ pub fn emit(service: &Service, plan: &Plan, options: &Options) -> Result<Vec<Fil
         },
         File {
             path: "README.md".into(),
-            contents: format!(
-                "# {}\n\nGenerated CDK constructs for `{}`. Supply the service token of an existing provider that implements the configured resource contract. This package does not create a provider or implement resource lifecycle operations.\n\nRun `npm install` and `npm run build` to compile the jsii assembly. Run `npm run package` to package configured language targets. Node.js is required by jsii consumers.\n\nModel constraints are checked for concrete values. Deployment-time tokens are checked by the provider. Replacement and deletion behavior belong to that provider; immutable documentation does not enforce replacement.\n",
-                options.package_name, service.id
-            ),
+            contents: readme,
         },
-    ])
+    ];
+    if has_resources {
+        files.insert(
+            1,
+            File {
+                path: "src/validation.ts".into(),
+                contents: include_str!("../runtime/validation.ts").replace("\r\n", "\n"),
+            },
+        );
+    }
+    if !service.channels.is_empty() {
+        files.push(File {
+            path: "src/channels.ts".into(),
+            contents: channels::emit(service),
+        });
+    }
+    Ok(files)
 }
 
 fn validate_metadata(

@@ -115,6 +115,18 @@ def main():
         assert "inventory_widget" in json.loads(schema.stdout)["provider_schemas"]["registry.terraform.io/example/inventory"]["resource_schemas"]
         run(terraform, "validate", cwd=consumer, env=tfenv)
         qualify_cli(terraform, consumer, tfenv)
+        channel_consumer = OUT / "websocket-consumer"
+        channel_consumer.mkdir(exist_ok=True)
+        inputs = {"function_arn": "arn:aws:lambda:us-east-1:123456789012:function:runner",
+                  "invoke_arn": "arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/"
+                                "arn:aws:lambda:us-east-1:123456789012:function:runner/invocations",
+                  "role_name": "runner"}
+        (channel_consumer / "main.tf.json").write_text(json.dumps({
+            "module": {"channels": {"source": "../websocket",
+                                    "channel_functions": {"example.channels#RunnerChannel": inputs}}},
+        }), encoding="utf-8")
+        run(terraform, "init", "-backend=false", "-input=false", cwd=channel_consumer, env=tfenv)
+        run(terraform, "validate", cwd=channel_consumer, env=tfenv)
 
 
 if __name__ == "__main__":

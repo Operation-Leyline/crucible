@@ -63,6 +63,21 @@ const textOf = (view) =>
 const elements = (view, tag) => nodes(view).filter((n) => typeof n === "object" && (!tag || n.tag === tag));
 const htmlOf = (view) => [view].flat(Infinity).filter(Boolean).map(x.toHTML).join("");
 
+test("the service reference lists channels and links their message types", () => {
+  const description = structuredClone(STREAMS);
+  const message = "example.streams#Progress";
+  description.channels = {
+    "example.streams#Updates": {
+      name: "Updates", path: "/updates/socket", clientMessage: message, serverMessage: message,
+    },
+  };
+  const html = htmlOf(x.pageFor(x.index(description), { kind: "overview" }).view);
+  assert.match(html, /WebSocket channels/);
+  assert.match(html, /<code>\/updates\/socket<\/code>/);
+  assert.match(html, /Client message<\/dt><dd><a href="#\/shape\/example.streams%23Progress">Progress/);
+  assert.match(html, /Server message<\/dt><dd><a href="#\/shape\/example.streams%23Progress">Progress/);
+});
+
 test("stream references link the item and late error shapes and show SSE examples", () => {
   const model = x.index(STREAMS);
   const watch = x.operationView(model, "example.streams#Watch");

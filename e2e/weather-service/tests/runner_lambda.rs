@@ -243,3 +243,33 @@ async fn unknown_events_and_http_requests_are_not_confused() {
     let answer = lambda_event(&harness.service, http).await.unwrap();
     assert_eq!(answer["statusCode"], 200);
 }
+
+#[tokio::test]
+async fn browser_subprotocol_authenticates_and_echoes_only_the_public_protocol() {
+    let harness = harness();
+    let mut event = json!({
+        "requestContext": context("CONNECT", "browser"),
+        "headers": { "Sec-WebSocket-Protocol": "crucible.json.v1" },
+    });
+    let answer = lambda_event(&harness.service, event.clone()).await.unwrap();
+    assert_eq!(answer["statusCode"], 401);
+    assert!(answer.get("headers").is_none());
+    assert!(harness.hub.log().is_empty());
+
+    event["multiValueHeaders"] = json!({
+        "sec-websocket-protocol": ["crucible.json.v1", "crucible.bearer.cnVubmVyLXRva2Vu"],
+    });
+    let answer = lambda_event(&harness.service, event.clone()).await.unwrap();
+    assert_eq!(answer["statusCode"], 200);
+    assert_eq!(
+        answer["headers"],
+        json!({ "Sec-WebSocket-Protocol": "crucible.json.v1" })
+    );
+    assert_eq!(harness.hub.open_ids(), ["browser"]);
+
+    event["headers"]["Authorization"] = json!("Bearer runner-token");
+    let answer = lambda_event(&harness.service, event).await.unwrap();
+    assert_eq!(answer["statusCode"], 400);
+    assert!(answer.get("headers").is_none());
+    assert_eq!(harness.hub.log(), ["connect runner-7"]);
+}

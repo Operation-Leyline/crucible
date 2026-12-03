@@ -3,8 +3,8 @@
 A channel models a WebSocket connection that carries typed JSON messages in
 both directions. The compiler checks channel declarations and publishes them
 in `describe.json` and the OpenAPI extension `x-crucible-channels`. The Rust
-server serves them on the `http` and `lambda` hosts, and the Rust client
-connects to them ([Serving a channel](#serving-a-channel)).
+server serves them on the `http` and `lambda` hosts. The Rust and TypeScript
+clients connect to them.
 
 ## Declare a channel
 
@@ -236,9 +236,107 @@ client error such as `401`. A send while reconnecting is refused with
 `ChannelError::NotConnected`: delivery is at most once, and nothing is queued
 or replayed.
 
-## Roadmap
+## The TypeScript client
 
-TypeScript clients and infrastructure generation (the WebSocket API and its
-routes in CDK and Terraform) can follow. Channels are served by the Rust
-generator only; the other generators report a channel as an unsupported
-capability.
+Generate the SDK with `crucible generate ts`. Each channel gets a typed connect
+function that uses the standard `WebSocket` API in browsers and Node.js 22+.
+The function appends the modeled path to `endpoint`. Pass `url` instead for a
+complete WebSocket address such as an API Gateway stage URL.
+
+```ts
+import { connectRunnerChannel } from "@example/runner";
+
+const runner = await connectRunnerChannel({
+  endpoint: "https://runner.example",
+  token: async () => getRunnerToken(),
+  keepalive: { message: { keepalive: "ping" } },
+});
+
+try {
+  runner.send({ hello: { name: "runner-7" } });
+  for await (const event of runner.events()) {
+    if (event.kind === "message" && event.message.offer !== undefined) {
+      await acceptOffer(event.message.offer);
+    }
+    if (event.kind === "reconnected") await catchUpOnJobs();
+    if (event.kind === "closed") break;
+  }
+} finally {
+  runner.close();
+}
+```
+
+Use `for await (const message of runner)` to read just the server messages.
+Unknown server variants use `$unknown` with the variant name and raw JSON
+payload. Invalid or oversized messages are dropped and appear as `invalid`
+events. `send` validates the client message before writing and throws a
+`ChannelError` for invalid messages, messages larger than 128 KB, or sends
+while disconnected. Reconnects ask the token provider again. The client makes
+up to eight reconnect attempts per disconnect by default, with a randomized
+exponential delay capped at 30 seconds. Set `reconnect: false` to disable
+reconnects, or set `reconnect.maxAttempts` to change the limit. A failed first
+handshake rejects the connect call. The standard WebSocket API reports
+handshake failures without an HTTP status.
+
+The WebSocket API sends bearer credentials in a separate
+`Sec-WebSocket-Protocol` offer. The Rust hosts turn that offer into an
+`Authorization` header before authentication and return only the public
+`crucible.json.v1` protocol after the handshake succeeds. Use `wss:` for
+deployed endpoints and exclude handshake headers from proxy or gateway logs
+that could expose credentials.
+
+The standard WebSocket API has no control over ping frames or fragmentation.
+Enable `keepalive` with a message your channel models. Its default interval is
+four minutes. For API Gateway, keep payloads sent by a TypeScript client within
+its 32 KB frame limit. Configure an application heartbeat below the 10-minute
+idle limit and use `reconnected` to catch up after the two-hour connection
+limit or a network interruption. Messages sent on a previous connection
+are never replayed.
+[AWS API Gateway WebSocket quotas](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-execution-service-websocket-limits-table.html)
+
+## Deploy with CDK or Terraform
+
+Generate infrastructure with `crucible generate cdk` or
+`crucible generate terraform`. A channel-only deployment can use a bindings
+file containing `{"resources": {}}`. Each deployed channel gets its own
+API Gateway WebSocket API, stage, Lambda integration, and `$connect`,
+`$disconnect`, and `$default` routes. API Gateway can invoke the supplied Lambda
+and its role can post to and close connections for that API and stage.
+The Rust service handles connect authentication inside the Lambda.
+
+**CDK.** Instantiate the generated construct for the channel and pass the
+Lambda that serves it. The construct sets `CRUCIBLE_CHANNEL` on the function.
+
+```ts
+import { RunnerChannelWebSocket } from "@example/runner-cdk";
+
+const channel = new RunnerChannelWebSocket(stack, "RunnerSocket", {
+  handler: runnerFunction,
+  stageName: "prod",
+});
+```
+
+Use `channel.url` for clients and `channel.managementUrl` for the
+Management API.
+
+**Terraform.** Use the generated `websocket/` module. Pass one entry per
+channel you want to deploy, keyed by its full shape ID. Set
+`CRUCIBLE_CHANNEL` to that ID in each Lambda's environment.
+
+```hcl
+module "channels" {
+  source = "./generated/terraform/websocket"
+  channel_functions = {
+    "example.runner#RunnerChannel" = {
+      function_arn = aws_lambda_function.runner.arn
+      invoke_arn   = aws_lambda_function.runner.invoke_arn
+      role_name    = aws_iam_role.runner.name
+    }
+  }
+}
+```
+
+Use `websocket_urls` for clients and `management_urls` for the Management API.
+Configure the Rust Lambda's `ManagementApi` implementation with the matching
+management endpoint. Services that also have provisioning bindings can use
+the generated Terraform provider alongside this module.

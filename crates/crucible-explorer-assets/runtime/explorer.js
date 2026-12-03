@@ -98,6 +98,7 @@
       d: description,
       service: description.service,
       operations: description.operations || {},
+      channels: description.channels || {},
       shapes: description.shapes || {},
       resources: description.resources || {},
       versions,
@@ -751,6 +752,17 @@
     out.push(...permissionsSection(s));
     out.push(...rolesSection(s, m));
     out.push(h("h2", {}, "Service errors"), errorsTable(m, s.errors));
+    if (names(m.channels).length) {
+      out.push(h("h2", {}, "WebSocket channels"));
+      for (const id of names(m.channels)) {
+        const channel = m.channels[id];
+        out.push(h("h3", {}, channel.name, " ", badges(channel)), prose(m, channel));
+        out.push(h("dl", { class: "cx-facts" },
+          h("dt", {}, "Path"), h("dd", {}, code(channel.path)),
+          h("dt", {}, "Client message"), h("dd", {}, typeRef(m, channel.clientMessage)),
+          h("dt", {}, "Server message"), h("dd", {}, typeRef(m, channel.serverMessage))));
+      }
+    }
     out.push(h("h2", {}, "Operations"));
     for (const group of navigation(m).filter((g) => g.kind === "resource" || g.kind === "service")) {
       out.push(h("h3", {}, group.kind === "resource" ? link("resource", group.id, group.label) : group.label, " ", group.item ? badges(group.item) : null));

@@ -68,6 +68,20 @@ def prepare(work, npm, node):
     return artifact
 
 
+def qualify_channels(work, npm, node):
+    package = work / "channels"
+    bindings = work / "channel-bindings.json"
+    bindings.write_text('{"resources": {}}', encoding="utf-8")
+    cli = os.environ.get("CRUCIBLE_BIN")
+    command = [str(Path(cli).resolve())] if cli else ["cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--"]
+    run(*command, "generate", "cdk", ROOT / "tests/models/channels", "--bindings", bindings,
+        "--config", FIXTURES / "options.json", "--out", package)
+    run(npm, "install", "--ignore-scripts", "--no-audit", "--no-fund", cwd=package)
+    run(npm, "run", "build", cwd=package)
+    copy("channels.cjs", package / "channels.cjs")
+    run(node, "channels.cjs", cwd=package)
+
+
 def typescript(work, tarball, npm, node):
     consumer = work / "typescript"
     consumer.mkdir(exist_ok=True)
@@ -174,6 +188,7 @@ def main():
     os.environ.setdefault("CARGO_TARGET_DIR", str(ROOT / "target/cdk-consumer-rust"))
     os.environ.setdefault("CARGO_BUILD_JOBS", "2")
     tarball = prepare(work, npm, node)
+    qualify_channels(work, npm, node)
     # TypeScript is the synthesis oracle, even for a one-language matrix job.
     expected = typescript(work, tarball, npm, node)
     for language in languages:

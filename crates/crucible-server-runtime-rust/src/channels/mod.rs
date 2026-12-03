@@ -25,6 +25,8 @@ mod send;
 mod send_error;
 #[cfg(feature = "http")]
 mod session;
+#[cfg(any(feature = "http", feature = "lambda"))]
+mod subprotocol;
 mod unavailable_pusher;
 #[cfg(feature = "http")]
 pub(crate) mod upgrade;
