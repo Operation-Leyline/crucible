@@ -219,6 +219,13 @@ fn response_stream_surface_matches_golden() {
     assert!(watch.snippet.contains("try (var events = client.watch())"));
     let readme = files.iter().find(|file| file.path == "README.md").unwrap();
     assert!(readme.contents.contains("maxStreamEventBytes"));
+    let agents = files.iter().find(|file| file.path == "AGENTS.md").unwrap();
+    assert!(
+        agents
+            .contents
+            .contains("`hasNext()` and `next()` inside try-with-resources")
+    );
+    assert!(!agents.contents.contains("event iterable"));
 }
 #[test]
 fn configuration_diagnostics_are_collected() {

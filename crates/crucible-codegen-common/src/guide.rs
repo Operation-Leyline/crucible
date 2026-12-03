@@ -839,7 +839,9 @@ pub fn agents(service: &Service, surface: &Surface, guide: &Guide) -> String {
             .join(", "),
         if surface.operations.values().any(|op| op.output.as_ref().is_some_and(|output| output.style == "flow")) {
             "Each takes its input type. Buffered methods return their output type. Collect streaming events from `ResponseStream.items`."
-        } else if surface.operations.values().any(|op| op.output.as_ref().is_some_and(|output| matches!(output.style.as_str(), "async-iterator" | "iterator"))) {
+        } else if guide.language == "Java" && surface.operations.values().any(|op| op.output.as_ref().is_some_and(|output| output.style == "iterator")) {
+            "Each takes its input type. Buffered methods return their output type. Streaming methods return a `ResponseStream`; read it with `hasNext()` and `next()` inside try-with-resources."
+        } else if surface.operations.values().any(|op| op.output.as_ref().is_some_and(|output| output.style == "async-iterator")) {
             "Each takes its input type. Buffered methods return their output type; streaming methods resolve to a ResponseStream event iterable."
         } else {
             "Each takes its input type and returns its output type."
