@@ -220,3 +220,35 @@ fn channel_module_has_one_opt_in_deployment_per_modeled_channel() {
         std::fs::write(path, &module.contents).unwrap();
     }
 }
+
+#[test]
+fn the_go_constructor_reserves_new_only_for_shapes_in_the_http_sdk() {
+    let mut channels = crucible_lang::load_service(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models/channels"),
+    )
+    .unwrap();
+    let new: crucible_ir::ShapeId = "example.channels#New".parse().unwrap();
+    let old = std::mem::replace(&mut channels.channels[0].client_message, new.clone());
+    let shape = channels.shapes.remove(&old).unwrap();
+    channels.shapes.insert(new.clone(), shape);
+    let channel_plan = resolve(
+        &channels,
+        &serde_json::from_str(r#"{"resources": {}}"#).unwrap(),
+    )
+    .unwrap();
+    assert!(emit(&channels, &channel_plan, &options()).is_ok());
+
+    let (mut mixed, bindings) = fixture();
+    mixed.channels = channels.channels;
+    mixed.shapes.extend(channels.shapes);
+    let plan = resolve(&mixed, &bindings).unwrap();
+    assert!(emit(&mixed, &plan, &options()).is_ok());
+
+    // An explicit HTTP SDK export retains the same type in the provider.
+    mixed.export_roots.push(new);
+    let error = emit(&mixed, &plan, &options()).err().unwrap().to_string();
+    assert!(
+        error.contains("Go declaration conflicts with the Terraform provider constructor New"),
+        "{error}"
+    );
+}

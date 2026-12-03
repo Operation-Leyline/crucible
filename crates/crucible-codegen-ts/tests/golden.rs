@@ -1216,3 +1216,42 @@ fn clearable_client_typing_is_input_only() {
     assert!(model.contains("reply?: string;"), "{model}");
     assert!(!model.contains("reply?: string | null;"));
 }
+
+#[test]
+fn channel_exports_reject_model_and_client_name_collisions() {
+    let mut service = load("runner-channel");
+    let mut options = options("runner");
+    options.client_name = Some("ChannelError".into());
+    let error = emit(&service, &options).unwrap_err().to_string();
+    assert!(
+        error.contains("`ChannelError` collides with a TypeScript channel export"),
+        "{error}"
+    );
+
+    options.client_name = None;
+    let hello: crucible_ir::ShapeId = "example.runner#Hello".parse().unwrap();
+    let shape = service.shapes[&hello].clone();
+    service.shapes.insert(
+        "example.runner#connectRunnerChannel".parse().unwrap(),
+        shape,
+    );
+    let error = emit(&service, &options).unwrap_err().to_string();
+    assert!(
+        error.contains("`connectRunnerChannel` collides with a TypeScript channel export"),
+        "{error}"
+    );
+}
+
+#[test]
+fn channels_from_distinct_namespaces_cannot_share_a_typescript_export() {
+    let mut service = load("runner-channel");
+    let mut duplicate = service.channels[0].clone();
+    duplicate.id = "example.other#RunnerChannel".parse().unwrap();
+    duplicate.path = "/other/socket".into();
+    service.channels.push(duplicate);
+    let error = emit(&service, &options("runner")).unwrap_err().to_string();
+    assert!(
+        error.contains("duplicate TypeScript channel export `connectRunnerChannel`"),
+        "{error}"
+    );
+}

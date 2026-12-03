@@ -522,3 +522,26 @@ async fn http_rejects_malformed_browser_credentials_before_the_channel_opens() {
     }
     assert!(server.hub.log().is_empty());
 }
+
+#[tokio::test]
+async fn http_selects_the_public_protocol_across_repeated_request_headers() {
+    let server = serve().await;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let response = reqwest::Client::new()
+        .get(format!("http://{}/runner/socket", server.address))
+        .header("connection", "upgrade")
+        .header("upgrade", "websocket")
+        .header("sec-websocket-version", "13")
+        .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+        .header("sec-websocket-protocol", "crucible.bearer.cnVubmVyLXRva2Vu")
+        .header("sec-websocket-protocol", "crucible.json.v1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 101);
+    assert_eq!(
+        response.headers()["sec-websocket-protocol"],
+        "crucible.json.v1"
+    );
+    assert_eq!(server.hub.log()[0], "connect runner-7");
+}
