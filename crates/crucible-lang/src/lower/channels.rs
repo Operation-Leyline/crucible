@@ -180,6 +180,7 @@ impl<'a> Lowerer<'a> {
             docs,
             notes,
             auth,
+            anonymous: modifiers.contains("anonymous"),
             requirements,
             client_message: client_message?,
             server_message: server_message?,

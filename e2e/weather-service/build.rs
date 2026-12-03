@@ -263,6 +263,14 @@ fn main() {
             .unwrap(),
     )
     .unwrap();
+    // Channels: tests/channels.rs serves this model's WebSocket channel.
+    let runner = "../../tests/models/runner-channel";
+    println!("cargo::rerun-if-changed={runner}");
+    std::fs::write(
+        out.join("runner_channel.rs"),
+        crucible_build::model(runner).server().render().unwrap(),
+    )
+    .unwrap();
     crucible_build::model("weather_model")
         .server()
         .explorer()

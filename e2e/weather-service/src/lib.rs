@@ -22,6 +22,7 @@ use crucible_server_runtime_rust::{Crucible, InvokeProtocol, JsonProtocol};
 crucible_server_runtime_rust::include_service!();
 mod middlewares;
 mod operations;
+pub mod runner;
 mod store;
 
 pub use operations::Weather;

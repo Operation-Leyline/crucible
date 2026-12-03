@@ -36,6 +36,7 @@ mod auth_refusal;
 mod caller_binding;
 #[cfg(any(feature = "page-tokens", feature = "idempotency"))]
 mod canonical_json;
+pub mod channels;
 pub mod context;
 mod deadline_exceeded;
 mod decoded_job;
@@ -157,7 +158,7 @@ pub mod __generated {
     pub use crucible_wire::field::Field;
     pub use crucible_wire::number::{BigDecimal, BigInteger};
     pub use crucible_wire::{
-        codec, error, field, number, open, operation, permissions, time, validate,
+        channel, codec, error, field, number, open, operation, permissions, time, validate,
     };
 
     pub use chrono;

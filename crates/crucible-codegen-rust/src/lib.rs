@@ -16,8 +16,10 @@
 //! a service-named client such as `WeatherClient`, all against `crucible-client-runtime-rust`.
 
 mod builders;
+mod channels;
 mod client;
 mod client_api;
+mod client_channels;
 mod client_options;
 mod client_package;
 mod client_permissions;
@@ -130,6 +132,7 @@ pub fn client_capabilities() -> crucible_ir::Capabilities {
         Feature::RetryableReasons,
         Feature::VersionHeader,
         Feature::UnversionedRequired,
+        Feature::Channels,
     ])
 }
 
@@ -216,6 +219,7 @@ pub(crate) fn body(
     // The current model's catalogue only: every release is authorized by
     // the current role table, as by the current requirements.
     body.push_str(&roles::module(service, diagnostics));
+    body.push_str(&channels::emit(service, diagnostics));
     body
 }
 
@@ -376,7 +380,7 @@ pub fn generate_client(service: &Service) -> Result<String, Diagnostics> {
         client::emit(service, &mut diagnostics),
         client_permissions::module(service, &mut diagnostics),
         client_roles::module(service, &mut diagnostics),
-    );
+    ) + &client_channels::emit(service, &mut diagnostics);
     let exports = client_api::exports(service, &mut diagnostics);
     if !diagnostics.is_empty() {
         return Err(diagnostics);

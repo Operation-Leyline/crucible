@@ -7,7 +7,9 @@ edition = "2024"
 publish = false
 
 [dependencies]
-crucible-server-runtime-rust = { path = "../../crates/crucible-server-runtime-rust", features = ["explorer"] }
+crucible-server-runtime-rust = { path = "../../crates/crucible-server-runtime-rust", features = ["explorer", "permissions"] }
+crucible-auth = { path = "../../crates/crucible-auth" }
+axum = "0.8"
 weather-model = { path = "../weather-model" }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 serde_json = "1"
@@ -25,7 +27,6 @@ crucible-client-runtime-rust = { path = "../../crates/crucible-client-runtime-ru
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json"] }
 serde = "1"
-axum = "0.8"
 criterion = { version = "0.7", default-features = false, features = ["async_tokio"] }
 stats_alloc = "0.1"
 base64 = "0.22"

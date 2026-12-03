@@ -5,24 +5,52 @@ use crucible_codegen::{Client, Generator, RustServerOptions, Server};
 mod common;
 
 #[test]
+fn rust_server_and_client_generate_channel_bindings() {
+    let service = common::load("channels");
+    let server = Generator::from(Server::Rust(RustServerOptions::default()))
+        .emit(&service)
+        .unwrap();
+    let server: String = server.iter().map(|file| file.contents.as_str()).collect();
+    for name in [
+        "RunnerChannelHandler",
+        "RunnerChannelSender",
+        "RunnerChannelConnection",
+        "RunnerChannelConnect",
+        // The internal channel is in the server audience.
+        "SupervisorChannelHandler",
+    ] {
+        assert!(server.contains(name), "{name}");
+    }
+    let client = Client::Rust(Default::default()).emit(&service).unwrap();
+    let client: String = client.iter().map(|file| file.contents.as_str()).collect();
+    assert!(client.contains("RunnerChannelClient"));
+    assert!(
+        client.contains("\"/runner/socket\", false, \"\""),
+        "a public channel is public in the client's ChannelInfo"
+    );
+    // The internal channel is not in the external client.
+    assert!(!client.contains("SupervisorChannel"));
+}
+
+#[cfg(feature = "ts")]
+#[test]
 fn unfinished_generators_report_channel_requirements() {
     let service = common::load("channels");
-    let client = Client::Rust(Default::default());
+    let client = Client::Ts(crucible_codegen::TsOptions {
+        package_name: "channels".into(),
+        package_version: "1.0.0".into(),
+        client_name: None,
+        endpoint: None,
+        middleware: vec![],
+        package_json: None,
+        metadata: Default::default(),
+    });
     let external = client.emit(&service).unwrap_err().to_string();
     assert!(
         external.contains("RunnerChannel")
             && external.contains("unsupported target capability channels")
     );
     assert!(!external.contains("SupervisorChannel"));
-
-    let server = Server::Rust(RustServerOptions::default());
-    let internal = Generator::from(server)
-        .emit(&service)
-        .unwrap_err()
-        .to_string();
-    for name in ["RunnerChannel", "SupervisorChannel"] {
-        assert!(internal.contains(name), "{internal}");
-    }
 }
 
 #[cfg(feature = "docs")]
@@ -70,4 +98,19 @@ fn unfinished_infrastructure_reports_channels() {
     .to_string();
     assert!(error.contains("RunnerChannel"));
     assert!(error.contains("channels are not supported by infrastructure generators"));
+}
+
+#[test]
+fn the_client_channel_info_carries_the_models_internal_flag() {
+    let mut service = common::load("channels");
+    for channel in &mut service.channels {
+        channel.internal = true;
+    }
+    // Generate directly: the audience filter would otherwise leave no
+    // internal channel in the external client.
+    let client = crucible_codegen_rust::generate_client(&service).unwrap();
+    assert!(
+        client.contains("\"/runner/socket\", true, \"\""),
+        "an internal channel says so in the client's ChannelInfo"
+    );
 }

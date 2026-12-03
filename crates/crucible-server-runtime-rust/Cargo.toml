@@ -18,7 +18,7 @@ exclude.workspace = true
 # is a deployment change, not a rebuild with different features.
 default = ["http", "lambda"]
 # A dedicated HTTP server: containers, ECS, a laptop.
-http = ["dep:hyper", "dep:hyper-util", "tokio/net", "tokio/signal", "tokio/sync"]
+http = ["dep:hyper", "dep:hyper-util", "axum/ws", "tokio/net", "tokio/signal", "tokio/sync"]
 # AWS Lambda: HTTP events (Function URLs, API Gateway, ALB) and direct JSON invokes.
 lambda = ["dep:lambda_http", "dep:lambda_runtime", "dep:base64"]
 logging = ["dep:tracing-subscriber"]
@@ -63,7 +63,7 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_path_to_error = "0.1"
 serde_json.workspace = true
-tokio = { version = "1", features = ["rt", "macros", "time"] }
+tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", optional = true, features = ["env-filter", "json"] }
