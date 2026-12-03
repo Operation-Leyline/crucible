@@ -442,8 +442,10 @@ clients cancel promptly.
 Rust servers, Rust clients, TypeScript web/Node clients, Python sync/async clients,
 and Go, C#, Ruby, and PHP clients implement profile 1. Other clients diagnose `server-streaming`
 instead of emitting a unary API. OpenAPI includes
-SSE and `x-crucible-stream` item/control metadata. Static references, explorer,
-MCP, and direct invocation still refuse streams.
+SSE and `x-crucible-stream` item and control metadata. Static API references
+and the local Explorer support profile 1. MCP and direct invocation still
+refuse streams. Changing response cardinality is a breaking change in the
+compatibility guard.
 
 [Backlog #389](https://github.com/Operation-Leyline/crucible/issues/389) tracks
 client parity and the remaining tooling and host qualification.

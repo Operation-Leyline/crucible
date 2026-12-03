@@ -201,6 +201,9 @@ summary. Generated packages record the highest `id` in `crucible.json`, and
 SDK releases count the entries in between ([SDK packaging](sdk-packaging.md#evidence-for-the-kind-phase-2)).
 Changes confined to Rust server bindings are recorded in the changelog.
 Check that every such PR since the previous tag has one.
+Reference-only changes (Markdown, HTML, `describe.json`, or reference samples
+in `sdks.json`) go in the changelog. The SDK counter tracks changes to
+language packages and runtimes that affect SDK releases.
 
 ## Publishing the merged version
 

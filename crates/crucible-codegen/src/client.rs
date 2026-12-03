@@ -203,6 +203,23 @@ impl Client {
             #[cfg(feature = "go")]
             Self::Go(ref options) => {
                 let mut surface = crucible_codegen_go::surface(service, options);
+                // Go's surface names the item. The streaming method returns
+                // a pointer to the response stream, which yields item pointers.
+                for operation in &service.operations {
+                    if operation.response_mode == crucible_ir::ir::ResponseMode::ServerStream
+                        && let Some(output) = surface
+                            .operations
+                            .get_mut(&operation.id.to_string())
+                            .and_then(|entry| entry.output.as_mut())
+                    {
+                        output.type_name = format!(
+                            "*{}ResponseStream[*{}]",
+                            surface.package.qualifier, output.type_name
+                        );
+                        output.style = "next-value".into();
+                        output.members.clear();
+                    }
+                }
                 surface.guide = Some(crucible_codegen_go::guide_document(service, options));
                 surface
             }

@@ -2,6 +2,9 @@
 (function (root) {
   "use strict";
   const JSON_PROTOCOL = "crucibleJson";
+  const STREAM_PROFILE = "crucible-json-sse/1";
+  const MAX_STREAM_EVENT_BYTES = 1024 * 1024;
+  const MAX_VISIBLE_ITEMS = 100;
   const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
   const percent = (value) => encodeURIComponent(String(value)).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   const scalar = (value) => typeof value === "string" ? value : JSON.stringify(value);
@@ -18,7 +21,8 @@
   }
 
   function callable(operation) {
-    return operation.callable !== false && operation.protocol === JSON_PROTOCOL;
+    return operation.callable !== false && operation.protocol === JSON_PROTOCOL &&
+      (operation.responseMode !== "server-stream" || operation.stream?.profile === STREAM_PROFILE);
   }
 
   function timestamp(value, format) {
@@ -141,14 +145,16 @@
   }
 
   const quote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
-  function curl(request) {
-    const parts = ["curl", "-i", "-X", request.method, quote(request.url)];
+  function curl(request, streaming) {
+    const parts = ["curl", "-i"];
+    if (streaming) parts.push("--no-buffer");
+    parts.push("-X", request.method, quote(request.url));
     for (const [name, value] of request.headers) parts.push("-H", quote(`${name}: ${value}`));
     if (request.body !== undefined) parts.push("--data-binary", request.body instanceof Uint8Array ? "@payload.bin" : quote(request.body));
     return parts.join(" ");
   }
 
-  function errorName(description, operation, response, body) {
+  function errorName(description, operation, response, body, matchStatus = true) {
     if (response.status < 400) return null;
     const errors = (operation.errors || []).map((id) => description.shapes[id]).filter(Boolean);
     let code = response.headers.get("X-Crucible-Error") || body && (body.__type || body.code);
@@ -157,8 +163,144 @@
       const match = errors.find((shape) => shape.name === code || shape.error && shape.error.wireCode.split("#").at(-1) === code);
       return match ? match.name : code;
     }
+    if (!matchStatus) return null;
     const matches = errors.filter((shape) => shape.error && shape.error.status === response.status);
     return matches.length === 1 ? matches[0].name : null;
+  }
+
+  const jsonObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  const malformed = (reason) => new Error(`Malformed stream: ${reason}`);
+
+  function streamEvent({ kind, data, bytes }, stream, onItem) {
+    let value;
+    try { value = JSON.parse(data); } catch (_) { throw malformed("invalid JSON"); }
+    if (kind === (stream.itemEvent ?? "message")) {
+      if (!jsonObject(value)) throw malformed("expected a JSON object for the stream item");
+      // Keep the wire text so the viewer preserves numbers beyond JS precision.
+      onItem(data, bytes);
+      return null;
+    }
+    if (kind === (stream.completeEvent ?? "crucible.complete")) {
+      if (!jsonObject(value) || Object.keys(value).length) throw malformed("invalid completion event");
+      return { complete: true };
+    }
+    if (kind === (stream.errorEvent ?? "crucible.error")) {
+      if (!jsonObject(value) || typeof value.type !== "string" || !value.type ||
+          !Number.isInteger(value.status) || value.status < 400 || value.status > 599 || !jsonObject(value.error)) {
+        throw malformed("invalid terminal error envelope");
+      }
+      return { type: value.type, status: value.status, data };
+    }
+    throw malformed(`unsupported event ${kind}`);
+  }
+
+  function openReader(body, signal) {
+    const reader = body.getReader();
+    const cancel = () => { void reader.cancel().catch(() => {}); };
+    signal.addEventListener("abort", cancel, { once: true });
+    return {
+      read() {
+        signal.throwIfAborted();
+        return reader.read();
+      },
+      close() {
+        signal.removeEventListener("abort", cancel);
+        cancel();
+        reader.releaseLock();
+      },
+    };
+  }
+
+  async function readOpeningError(body, signal) {
+    if (!body) return { text: "", limited: false };
+    const reader = openReader(body, signal);
+    const decoder = new TextDecoder();
+    let remaining = MAX_STREAM_EVENT_BYTES, text = "";
+    try {
+      while (remaining > 0) {
+        const chunk = await reader.read();
+        signal.throwIfAborted();
+        if (chunk.done) return { text: text + decoder.decode(), limited: false };
+        const bytes = chunk.value.subarray(0, remaining);
+        remaining -= bytes.length;
+        text += decoder.decode(bytes, { stream: true });
+      }
+      // Stop at the cap even if the peer keeps the response open at that size.
+      return { text, limited: true };
+    } finally { reader.close(); }
+  }
+
+  async function readStream(response, stream, signal, onItem) {
+    const contentType = response.headers.get("Content-Type") || "";
+    if (!response.body || contentType.split(";", 1)[0].trim().toLowerCase() !== "text/event-stream" ||
+        !/;\s*crucible-stream\s*=\s*(?:"1"|1)\s*(?:;|$)/i.test(contentType)) {
+      response.body?.cancel().catch(() => {});
+      throw malformed("expected text/event-stream with Crucible profile 1");
+    }
+    const reader = openReader(response.body, signal);
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    const lineBytes = new Uint8Array(MAX_STREAM_EVENT_BYTES);
+    let lineLength = 0, frameBytes = 0, afterCR = null;
+    let firstLine = true, event = "", data = [], terminal = null;
+    let pendingFrame = null;
+    try {
+      for (;;) {
+        let chunk;
+        try { chunk = await reader.read(); } catch (error) { throw new Error(`Stream interrupted: ${error.message}`); }
+        signal.throwIfAborted();
+        if (chunk.done) break;
+        for (const byte of chunk.value) {
+          if (afterCR !== null) {
+            const precedingBytes = afterCR;
+            afterCR = null;
+            if (byte === 10) {
+              // The preceding CR already dispatched its line. Its optional
+              // LF still belongs to that frame, even if the count reset.
+              if (precedingBytes === MAX_STREAM_EVENT_BYTES) throw malformed("event exceeds 1 MiB");
+              if (frameBytes) frameBytes++;
+              continue;
+            }
+            if (pendingFrame) {
+              terminal = streamEvent(pendingFrame, stream, onItem);
+              pendingFrame = null;
+            }
+          }
+          if (terminal) throw malformed("data after terminal event");
+          if (++frameBytes > MAX_STREAM_EVENT_BYTES) throw malformed("event exceeds 1 MiB");
+          if (byte !== 10 && byte !== 13) {
+            lineBytes[lineLength++] = byte;
+            continue;
+          }
+          if (byte === 13) afterCR = frameBytes;
+          let line;
+          try { line = decoder.decode(lineBytes.subarray(0, lineLength)); }
+          catch (_) { throw malformed("invalid UTF-8"); }
+          lineLength = 0;
+          if (firstLine && line.startsWith("\uFEFF")) line = line.slice(1);
+          firstLine = false;
+          if (!line) {
+            if (data.length) {
+              const frame = { kind: event || "message", data: data.join("\n"), bytes: frameBytes };
+              // At the limit, a CR only ends a valid frame if no LF follows it.
+              if (byte === 13 && frameBytes === MAX_STREAM_EVENT_BYTES) pendingFrame = frame;
+              else terminal = streamEvent(frame, stream, onItem);
+            }
+            event = "";
+            data = [];
+            frameBytes = 0;
+          } else if (!line.startsWith(":")) {
+            const colon = line.indexOf(":");
+            const field = colon < 0 ? line : line.slice(0, colon);
+            const value = colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, "");
+            if (field === "event") event = value;
+            if (field === "data") data.push(value);
+          }
+        }
+      }
+      if (pendingFrame) terminal = streamEvent(pendingFrame, stream, onItem);
+      if (!terminal) throw new Error("Stream truncated: EOF without a terminal event.");
+      return terminal;
+    } finally { reader.close(); }
   }
 
   function resolveSchema(schema, rootSchema) {
@@ -194,6 +336,7 @@
     const doc = container.ownerDocument;
     const config = root.CRUCIBLE_EXPLORER_CONFIG || {};
     const description = context.description;
+    const streaming = operation.responseMode === "server-stream";
     const base = serviceBase(root.location.href, config.prefixSegments);
     const element = (tag, text, className) => {
       const node = doc.createElement(tag);
@@ -205,7 +348,7 @@
     if (!callable(operation)) {
       const headers = new Headers(operation.protocolHeaders || {});
       const request = { url: `${base.href}${operation.uri.replace(/^\/+/, "")}`, method: operation.method, headers, body: new Uint8Array() };
-      container.append(element("p", "This stream needs curl or a native client. Supply the modeled labels and a correctly encoded payload.bin."), element("pre", curl(request), "cx-code"));
+      container.append(element("p", "This stream needs curl or a native client. Supply the modeled labels and a correctly encoded payload.bin."), element("pre", curl(request, streaming), "cx-code"));
       return;
     }
     const form = element("form", null, "cx-try-form");
@@ -302,20 +445,102 @@
     clear.addEventListener("click", () => { credentials = {}; saveCredentials(); form.querySelectorAll('input[type="password"]').forEach((input) => { input.value = ""; }); });
     const responseView = element("pre", "", "cx-code cx-try-response");
     responseView.setAttribute("aria-label", "Response status, headers and body");
+    let activeStream = null;
+    const cancel = streaming ? element("button", "Cancel stream") : null;
+    const streamState = streaming ? element("p", "", "cx-try-stream-state") : null;
+    const streamCount = streaming ? element("p", "", "cx-muted") : null;
+    const streamItems = streaming ? element("ol", null, "cx-try-stream-items") : null;
+    const terminalView = streaming ? element("pre", "", "cx-code cx-try-response") : null;
+    if (streaming) {
+      cancel.type = "button";
+      cancel.disabled = true;
+      cancel.addEventListener("click", () => activeStream?.abort());
+      streamState.setAttribute("role", "status");
+      streamItems.setAttribute("aria-label", "Stream items in arrival order");
+      terminalView.setAttribute("aria-label", "Terminal error envelope");
+      terminalView.hidden = true;
+    }
     let pageInput = null;
     const request = () => buildRequest(description, operation, JSON.parse(raw.value), base, credentials, config);
     copy.addEventListener("click", async () => {
-      try { await root.navigator.clipboard.writeText(curl(request())); status.textContent = "Copied curl command (includes entered credentials)."; }
+      try { await root.navigator.clipboard.writeText(curl(request(), streaming)); status.textContent = "Copied curl command (includes entered credentials)."; }
       catch (error) { status.textContent = error.message; }
     });
     if (config.readOnly && !operation.readonly) { send.disabled = true; status.textContent = "Explorer is read-only; this operation is not @readonly."; }
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      send.disabled = true; next.disabled = true; status.textContent = "Sending…";
+      if (activeStream) return;
+      send.disabled = true;
+      next.disabled = true;
+      if (streaming) {
+        activeStream = new AbortController();
+        cancel.disabled = false;
+        streamState.textContent = "Opening stream…";
+        streamCount.textContent = "";
+        responseView.textContent = "";
+        status.textContent = "";
+        streamItems.replaceChildren();
+        streamItems.start = 1;
+        terminalView.textContent = "";
+        terminalView.hidden = true;
+      } else {
+        status.textContent = "Sending…";
+      }
       try {
         const input = JSON.parse(raw.value);
         const r = buildRequest(description, operation, input, base, credentials, config);
-        const response = await root.fetch(r.url, { method: r.method, headers: r.headers, body: r.body, credentials: "same-origin", redirect: "error" });
+        const options = { method: r.method, headers: r.headers, body: r.body, credentials: "same-origin", redirect: "error" };
+        if (activeStream) options.signal = activeStream.signal;
+        const response = await root.fetch(r.url, options);
+        options.signal?.throwIfAborted();
+        if (streaming && response.ok) {
+          responseView.textContent = `HTTP ${response.status} ${response.statusText}\n${Array.from(response.headers, ([k, v]) => `${k}: ${v}`).join("\n")}`;
+          streamState.textContent = "Streaming…";
+          let received = 0, visibleBytes = 0;
+          const visible = [];
+          const terminal = await readStream(response, operation.stream, options.signal, (data, bytes) => {
+            const item = element("li");
+            item.append(element("pre", data, "cx-code cx-try-response"));
+            visible.push({ item, bytes });
+            visibleBytes += bytes;
+            received++;
+            while (visible.length > MAX_VISIBLE_ITEMS || visibleBytes > MAX_STREAM_EVENT_BYTES) {
+              const oldest = visible.shift();
+              visibleBytes -= oldest.bytes;
+              oldest.item.remove();
+            }
+            streamItems.start = received - visible.length + 1;
+            streamItems.append(item);
+            streamCount.textContent = `${received} ${received === 1 ? "item" : "items"} received` +
+              (received > visible.length ? ` (showing the latest ${visible.length})` : "");
+          });
+          if (terminal.complete) {
+            streamState.textContent = "Stream completed.";
+          } else {
+            const modeled = (operation.stream.lateErrors || []).some((error) => error.type === terminal.type);
+            streamState.textContent = `${modeled ? "Modeled late stream error" : "Late stream error"}: ${terminal.type} (status ${terminal.status})`;
+            terminalView.textContent = terminal.data;
+            terminalView.hidden = false;
+          }
+          return;
+        }
+        if (streaming) {
+          const headline = `HTTP ${response.status} ${response.statusText}`;
+          const headers = Array.from(response.headers, ([k, v]) => `${k}: ${v}`).join("\n");
+          responseView.textContent = `${headline}\n${headers}`;
+          streamState.textContent = `Stream opening failed (HTTP ${response.status}).`;
+          const preview = await readOpeningError(response.body, options.signal);
+          let body = null;
+          if (!preview.limited) {
+            try { body = JSON.parse(preview.text); } catch (_) { /* Show the raw preview. */ }
+          }
+          const name = errorName(description, operation, response, body, false);
+          const modeled = (operation.errors || []).some((id) => description.shapes[id]?.name === name);
+          const label = name ? `\n${modeled ? "Modeled error" : "Error code"}: ${name}` : "";
+          const limitNote = preview.limited ? "\n\nResponse preview limited to 1 MiB." : "";
+          responseView.textContent = `${headline}${label}\n${headers}\n\n${preview.text}${limitNote}`;
+          return;
+        }
         const text = await response.text();
         let body;
         try { body = JSON.parse(text); } catch (_) { body = null; }
@@ -324,13 +549,24 @@
         pageInput = response.ok ? nextInput(operation, body, input, description) : null;
         next.disabled = !pageInput;
         status.textContent = `HTTP ${response.status}`;
-      } catch (error) { status.textContent = error.message; }
-      finally { send.disabled = Boolean(config.readOnly && !operation.readonly); }
+      } catch (error) {
+        if (streaming) streamState.textContent = activeStream.signal.aborted ? "Stream cancelled." : error.message;
+        else status.textContent = error.message;
+      } finally {
+        if (streaming) {
+          activeStream = null;
+          cancel.disabled = true;
+        }
+        send.disabled = Boolean(config.readOnly && !operation.readonly);
+      }
     });
     next.addEventListener("click", () => { if (pageInput) { raw.value = JSON.stringify(pageInput, null, 2); syncForm(); form.requestSubmit(); } });
-    actions.append(send, copy, next, clear);
-    form.append(actions, status, responseView);
+    actions.append(send, copy, streaming ? cancel : next, clear);
+    form.append(actions, status);
+    if (streaming) form.append(streamState, responseView, terminalView, streamCount, streamItems);
+    else form.append(responseView);
     container.append(form);
+    if (streaming) return () => activeStream?.abort();
   }
 
   const api = { buildRequest, serviceBase, callable, curl, errorName, nextInput, panel };

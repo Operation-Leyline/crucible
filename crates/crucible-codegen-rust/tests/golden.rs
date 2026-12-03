@@ -45,12 +45,18 @@ fn only_adapter_visible_streams_are_diagnosed() {
         explorer: Some(Audience::Internal),
         ..Options::default()
     };
-    assert!(generate(&internal, &options).is_err());
+    let explorer = generate(&internal, &options).unwrap();
+    assert!(explorer.contains("server-stream"));
 
+    let options = Options {
+        mcp: true,
+        explorer: Some(Audience::Internal),
+        ..Options::default()
+    };
     let service = common::load("server-stream");
     let errors = generate(&service, &options).unwrap_err();
     assert!(
-        errors.to_string().contains("MCP or the explorer"),
+        errors.to_string().contains("not yet supported by MCP"),
         "{errors}"
     );
 }

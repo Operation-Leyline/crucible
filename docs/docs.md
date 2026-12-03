@@ -12,6 +12,10 @@ including resources, pagination, idempotency tokens, retryable errors, and all
 documentation notes. The Markdown and HTML renderers, and the in-service Explorer, read the same
 description data.
 
+Streaming operation pages link to the item type and show JSON over Server-Sent
+Events (SSE). They document ordinary HTTP failures while opening and typed
+failures after opening. See [Response streams](streaming.md#wire-contract).
+
 ## Generating a reference
 
 From a checkout, generate the Weather reference from a package directory:
@@ -558,11 +562,12 @@ or SDK URL tables. Changing documentation metadata does not require a migration.
 | `id`, `name`, `internal`, `documentation`, `notes` | Identity and common API metadata |
 | `resources` | All binding resource IDs, sorted; empty for service operations |
 | `protocol`, `method`, `uri`, `status` | Selected wire protocol, method, URI template including literal queries, successful status |
-| `protocolHeaders` | Required fixed request headers, resolved in lowering; excludes a content type overridden by a modeled header |
+| `protocolHeaders` | Fixed request headers. For streams, includes `Accept: text/event-stream; crucible-stream=1` unless the model binds `Accept`. A modeled content-type header overrides the default request content type |
 | `responseProtocolHeaders` | Fixed response headers for the modeled response, resolved in lowering |
 | `request`, `response` | Fully resolved binding objects below |
 | `input`, `output` | Nullable shape IDs; null means no modeled value/Unit |
 | `inputSchema`, `outputSchema` | JSON Schemas for the entire input/output's document value, including bound members: self-contained with `$defs` and local `$ref` references, a `$ref` into the root `schemas`, or absent, by the reference's schema mode ([Operation schemas](#operation-schemas)) |
+| `responseMode`, `stream` | Present on streaming operations. `responseMode` is `server-stream`. `stream` gives the `item` shape ID, wire `profile`, SSE `itemEvent`, `completeEvent`, and `errorEvent`, and the modeled `lateErrors` as `{shape, type, status}` entries |
 | `errors` | Effective operation and inherited service error-ID array |
 | `auth` | Effective authentication scheme IDs |
 | `readonly`, `idempotent`, `idempotencyToken` | Retry/idempotency flags and nullable input token member name |
@@ -579,6 +584,13 @@ OpenAPI and MCP. They describe logical document values rather than an HTTP
 envelope; binding descriptions separately determine the wire location. Nullable/required/default
 behavior, effective constraints, and documentation notes reuse the shared schema
 implementation.
+
+On a streaming operation, `output` and `outputSchema` describe one stream
+item. An example or sample's `output` holds `headers` for the opening response,
+`item` for the JSON value of one event, and `itemJson` for the same value as
+serialized text. Renderers use `itemJson` to preserve numeric precision when
+displaying wire examples. Modeled error examples use the ordinary opening
+response format.
 
 ### Roles
 
@@ -1047,7 +1059,10 @@ to (Go's `weather.Optional[string]`, set with `weather.Some(value)`).
 | `fields` | `output.name` (struct fields) | Go, C++ |
 | `functions` | `name(output)`: each member's getter function | C |
 | `elements` | `output$name` | R |
-| `async-iterator` | `for await (const item of output)`; the native type is `models.ResponseStream<models.Item>` | TypeScript response streams |
+| `async-iterator` | `for await (const item of output)` (TypeScript) or `await foreach` (C#) | TypeScript and C# response streams |
+| `async-next` | `while let Some(item) = output.next().await` | Rust response streams |
+| `iterator` | `for item in output` inside `with`; the asynchronous client returns `AsyncResponseStream` for `async with` and `async for` | Python response streams |
+| `next-value` | `for output.Next()` with `output.Value()` and a final `output.Err()` check | Go response streams |
 
 How a method is called is each language's own convention, the same for
 every operation:

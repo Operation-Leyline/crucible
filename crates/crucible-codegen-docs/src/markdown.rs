@@ -1274,6 +1274,24 @@ fn message(d: &Description, op: &Value, request: bool) -> String {
         http.push_str(&format!("\n\n{{{}}}", string(&b["payload"]["member"])));
     }
     out.push_str(&fence("http", &http));
+    if !request && op["responseMode"] == "server-stream" {
+        let stream = &op["stream"];
+        out.push_str(&format!(
+            "Response cardinality is **stream**. Each {} event carries one {} value as JSON over \
+             Server-Sent Events (SSE), profile {}.\n\n\
+             A stream ends with exactly one {} event (`{{}}`) or {} event (`type`, `status`, `error`), \
+             followed by EOF. EOF without a terminal event means the stream was interrupted.\n\n\
+             The service request deadline continues after opening. Cancel the request or close \
+             the SDK stream to stop reading. Cancellation at the client does not guarantee that \
+             remote work has stopped. After opening, clients do not reconnect or replay the request.\n\n",
+            code(string(&stream["itemEvent"])),
+            type_of(d, &stream["item"]),
+            code(string(&stream["profile"])),
+            code(string(&stream["completeEvent"])),
+            code(string(&stream["errorEvent"])),
+        ));
+        return out;
+    }
     if request && version_header(d).is_some() && op["sender"].is_null() {
         out.push_str(&format!(
             "{} names the release this page describes. {}\n\n",
@@ -1332,8 +1350,8 @@ fn message(d: &Description, op: &Value, request: bool) -> String {
     out
 }
 
-fn example_message(message: &Value, request: bool, status: &Value) -> String {
-    let mut wire = if request {
+fn operation_example(op: &Value, key: &str, message: &Value, status: &Value) -> String {
+    let mut wire = if key == "input" {
         format!(
             "{} {} HTTP/1.1",
             string(&message["method"]),
@@ -1354,6 +1372,15 @@ fn example_message(message: &Value, request: bool, status: &Value) -> String {
             wire.push_str(&format!("\n{name}: {}", string(value)));
         }
     }
+    if key == "output" && op["responseMode"] == "server-stream" {
+        wire.push_str(&format!(
+            "\n\nevent: {}\ndata: {}\n\nevent: {}\ndata: {{}}\n",
+            string(&op["stream"]["itemEvent"]),
+            string(&message["itemJson"]),
+            string(&op["stream"]["completeEvent"]),
+        ));
+        return fence("http", &wire);
+    }
     if !message["body"].is_null() {
         wire.push_str(&format!("\n\n{}", json(&message["body"])));
     }
@@ -1372,6 +1399,24 @@ fn example_message(message: &Value, request: bool, status: &Value) -> String {
     }
     fence("http", &wire)
 }
+
+fn sample_warnings(sample: &Value, output_only: bool) -> String {
+    let paths: Vec<_> = list(&sample["fallbacks"])
+        .iter()
+        .map(|fallback| string(&fallback["path"]))
+        .filter(|path| !output_only || path.starts_with("output"))
+        .map(code)
+        .collect();
+    if paths.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Placeholders that do not meet their constraints: {}.\n\n",
+            paths.join(", ")
+        )
+    }
+}
+
 fn operation(d: &Description, op: &Value) -> String {
     let mut out = format!(
         "# {}\n\n{}{}{}",
@@ -1388,8 +1433,28 @@ fn operation(d: &Description, op: &Value) -> String {
     out.push_str(&authorization(op));
     out.push_str(&message(d, op, true));
     out.push_str(&message(d, op, false));
-    out.push_str("## Errors\n\n");
+    let streaming = op["responseMode"] == "server-stream";
+    if streaming {
+        out.push_str("## Opening errors\n\nBefore the stream opens, failures use the ordinary HTTP status, headers, and error body.\n\n");
+    } else {
+        out.push_str("## Errors\n\n");
+    }
     out.push_str(&errors(d, &op["errors"], "../"));
+    if streaming {
+        out.push_str("## Late stream errors\n\nAfter opening, the HTTP status stays fixed. The `crucible.error` envelope gives the failure's `type` and `status`. Its `error` object carries all modeled fields as JSON, including members that an opening error binds to headers or a payload. An unmodeled failure can also end the stream.\n\n");
+        let late_errors = list(&op["stream"]["lateErrors"]);
+        if !late_errors.is_empty() {
+            out.push_str("| Type | Status |\n|---|---|\n");
+            for error in late_errors {
+                out.push_str(&format!(
+                    "| {} | {} |\n",
+                    type_of(d, &error["shape"]),
+                    error["status"]
+                ));
+            }
+            out.push('\n');
+        }
+    }
     out.push_str("## Idempotency and retries\n\n");
     out.push_str(&format!(
         "Readonly: {}. Idempotent: {}.\n\n",
@@ -1413,9 +1478,10 @@ fn operation(d: &Description, op: &Value) -> String {
             "\nFollow the output token until absent or empty; reject repeated tokens.\n\n",
         );
     }
-    if !list(&op["examples"]).is_empty() {
+    let examples = list(&op["examples"]);
+    if !examples.is_empty() {
         out.push_str("## Examples\n\n");
-        for e in list(&op["examples"]) {
+        for e in examples {
             out.push_str(&format!(
                 "### {}\n\n{}",
                 heading(string(&e["title"])),
@@ -1426,8 +1492,22 @@ fn operation(d: &Description, op: &Value) -> String {
             }
             for (key, label) in [
                 ("input", "Request"),
-                ("output", "Response"),
-                ("error", "Error response"),
+                (
+                    "output",
+                    if streaming {
+                        "Response stream"
+                    } else {
+                        "Response"
+                    },
+                ),
+                (
+                    "error",
+                    if streaming {
+                        "Opening error response"
+                    } else {
+                        "Error response"
+                    },
+                ),
             ] {
                 if !e[key].is_null() {
                     out.push_str(&format!("{label}:\n\n"));
@@ -1436,29 +1516,40 @@ fn operation(d: &Description, op: &Value) -> String {
                     } else {
                         (&e[key], &op["status"])
                     };
-                    out.push_str(&example_message(message, key == "input", status));
+                    out.push_str(&operation_example(op, key, message, status));
                 }
             }
+        }
+        if streaming && examples.iter().all(|example| example["output"].is_null()) {
+            out.push_str("### Generated response stream\n\nThe item comes from the model's types and constraints.\n\n");
+            out.push_str(&sample_warnings(&op["sample"], true));
+            out.push_str(&operation_example(
+                op,
+                "output",
+                &op["sample"]["output"],
+                &op["status"],
+            ));
         }
     } else if !op["sample"].is_null() {
         // Without an example, the sample the model implies, marked as such.
         out.push_str(&format!("## Generated sample\n\n{GENERATED_NOTE}\n\n"));
-        // The same warning the static reference shows.
-        let fallbacks: Vec<String> = list(&op["sample"]["fallbacks"])
-            .iter()
-            .map(|f| code(string(&f["path"])))
-            .collect();
-        if !fallbacks.is_empty() {
-            out.push_str(&format!(
-                "Placeholders that do not meet their constraints: {}.\n\n",
-                fallbacks.join(", ")
-            ));
-        }
-        for (key, label) in [("input", "Request"), ("output", "Response")] {
+        out.push_str(&sample_warnings(&op["sample"], false));
+        for (key, label) in [
+            ("input", "Request"),
+            (
+                "output",
+                if streaming {
+                    "Response stream"
+                } else {
+                    "Response"
+                },
+            ),
+        ] {
             out.push_str(&format!("{label}:\n\n"));
-            out.push_str(&example_message(
+            out.push_str(&operation_example(
+                op,
+                key,
                 &op["sample"][key],
-                key == "input",
                 &op["status"],
             ));
         }

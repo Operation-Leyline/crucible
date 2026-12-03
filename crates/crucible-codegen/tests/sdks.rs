@@ -817,6 +817,108 @@ fn the_raw_requests_guide_does_not_call_a_stream_or_a_payload_error_json() {
     );
 }
 
+#[test]
+fn the_reference_bundle_describes_streaming_sdk_calls_and_curl() {
+    let (_directory, path) = repository("server-stream", TS_AND_RUST);
+    let document: serde_json::Value =
+        serde_json::from_str(&describe(&path, "server-stream", Audience::External).unwrap())
+            .unwrap();
+    let watch = "example.streams#Watch";
+    let read = "example.streams#Read";
+    let ts = &document["sdks"]["ts"]["operations"];
+    assert_eq!(ts[watch]["output"]["style"], "async-iterator");
+    assert!(ts[watch]["snippet"].as_str().unwrap().contains("for await"));
+    assert_eq!(ts[read]["output"]["style"], "properties");
+    let rust = &document["sdks"]["rust"]["operations"];
+    assert_eq!(
+        rust[watch]["output"]["type"],
+        "runtime::ResponseStream<Progress, WatchError>"
+    );
+    assert_eq!(rust[watch]["output"]["style"], "async-next");
+    assert!(
+        rust[watch]["snippet"]
+            .as_str()
+            .unwrap()
+            .contains("events.next().await")
+    );
+    assert_eq!(rust[read]["output"]["style"], "methods");
+    let raw = &document["http"]["operations"];
+    let publish = raw["example.streams#Publish"]["snippet"].as_str().unwrap();
+    assert!(publish.starts_with("curl --no-buffer -X POST"), "{publish}");
+    assert!(
+        publish.contains("Accept: text/event-stream; crucible-stream=1"),
+        "{publish}"
+    );
+    assert!(
+        !raw[read]["snippet"]
+            .as_str()
+            .unwrap()
+            .contains("--no-buffer")
+    );
+}
+
+#[test]
+#[cfg(all(feature = "python", feature = "go", feature = "csharp"))]
+fn the_reference_bundle_describes_native_stream_consumption() {
+    let config = r#"schema_version = 1
+model = "model"
+
+[sdk.python]
+package = "streams"
+module_name = "streams"
+out = "generated/python"
+
+[sdk.go]
+package = "streams"
+module_path = "example.com/streams"
+out = "generated/go"
+
+[sdk.csharp]
+package_id = "Example.Streams"
+namespace = "Example.Streams"
+out = "generated/csharp"
+"#;
+    let (_directory, path) = repository("server-stream", config);
+    let document: serde_json::Value =
+        serde_json::from_str(&describe(&path, "server-stream", Audience::External).unwrap())
+            .unwrap();
+    let operations = |language: &str| &document["sdks"][language]["operations"];
+    for (language, style, type_fragment, iteration) in [
+        (
+            "python",
+            "iterator",
+            "streams.ResponseStream[streams.Progress]",
+            "for event in events",
+        ),
+        (
+            "go",
+            "next-value",
+            "*streams.ResponseStream[*streams.Progress]",
+            "events.Next()",
+        ),
+        (
+            "csharp",
+            "async-iterator",
+            "ResponseStream<",
+            "await foreach",
+        ),
+    ] {
+        let watch = &operations(language)["example.streams#Watch"];
+        assert_eq!(watch["output"]["style"], style);
+        assert!(
+            watch["output"]["type"]
+                .as_str()
+                .unwrap()
+                .contains(type_fragment),
+            "{watch}"
+        );
+        assert!(
+            watch["snippet"].as_str().unwrap().contains(iteration),
+            "{watch}"
+        );
+    }
+}
+
 /// The endpoint is quoted for the shell as the commands quote model text:
 /// an apostrophe in it neither ends the string nor runs what follows.
 #[test]
