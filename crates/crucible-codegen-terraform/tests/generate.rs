@@ -181,8 +181,9 @@ fn channel_module_has_one_opt_in_deployment_per_modeled_channel() {
     )
     .unwrap();
     let files = emit(&service, &plan, &options()).unwrap();
-    assert_eq!(files, emit(&service, &plan, &options()).unwrap());
+    let regenerated = emit(&service, &plan, &options()).unwrap();
     assert_eq!(files.len(), 1);
+    assert_eq!(files[0].contents, regenerated[0].contents);
     assert_eq!(files[0].path, "websocket/main.tf");
     for value in [
         "example.channels#RunnerChannel",
