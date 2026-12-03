@@ -27,6 +27,7 @@ features! {
     RetryableReasons => "retryable-reasons",
     VersionHeader => "version-header",
     UnversionedRequired => "unversioned-required",
+    Channels => "channels",
 }
 
 impl fmt::Display for Feature {

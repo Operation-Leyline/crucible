@@ -298,7 +298,7 @@ impl Checker<'_> {
     /// (authorization name, value), not the symbols naming it. Naming the
     /// primary the old value became an alias of is no change: grants under
     /// the alias satisfy it.
-    fn same_clause(&self, old: &Requirement, new: &Requirement) -> bool {
+    pub(crate) fn same_clause(&self, old: &Requirement, new: &Requirement) -> bool {
         if old.mode != new.mode || old.bindings != new.bindings || old.when != new.when {
             return false;
         }

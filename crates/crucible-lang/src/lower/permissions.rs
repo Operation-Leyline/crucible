@@ -441,7 +441,7 @@ impl<'a> Lowerer<'a> {
         id: &ShapeId,
         operation: &'a Operation,
     ) -> Requirements {
-        let clauses: Vec<&crate::ast::Requirement> = operation
+        let clauses = operation
             .entries
             .iter()
             .filter_map(|entry| match entry {
@@ -449,6 +449,16 @@ impl<'a> Lowerer<'a> {
                 _ => None,
             })
             .collect();
+        self.lower_requirements(file, id, Some(operation), clauses)
+    }
+
+    pub(super) fn lower_requirements(
+        &mut self,
+        file: usize,
+        id: &ShapeId,
+        operation: Option<&'a Operation>,
+        clauses: Vec<&crate::ast::Requirement>,
+    ) -> Requirements {
         if clauses.is_empty() {
             return Requirements::Undeclared;
         }
@@ -473,7 +483,8 @@ impl<'a> Lowerer<'a> {
                         file,
                         clause.span,
                         format!(
-                            "permissions.exclusive: {word} stands alone; an operation with it declares no other requirement"
+                            "permissions.exclusive: {word} stands alone; {} with it declares no other requirement",
+                            if operation.is_some() { "an operation" } else { "a channel" }
                         ),
                     );
                 }
@@ -492,7 +503,9 @@ impl<'a> Lowerer<'a> {
                 _ => unreachable!("filtered"),
             };
         }
-        let (own, bound) = self.input_identifiers(operation);
+        let (own, bound) = operation
+            .map(|op| self.input_identifiers(op))
+            .unwrap_or_default();
         if own.is_some() {
             self.permission_facts
                 .identifier_members
@@ -535,7 +548,8 @@ impl<'a> Lowerer<'a> {
                 }
                 _ => unreachable!("standalone clauses returned above"),
             };
-            let resource = match (resource_name, &operation.attachment) {
+            let attachment = operation.and_then(|op| op.attachment.as_ref());
+            let resource = match (resource_name, attachment) {
                 (Some(name), _) => {
                     // The refusal is what a caller of the operation reads: a
                     // 403 names the resource type and a 404 the resource.
@@ -548,8 +562,8 @@ impl<'a> Lowerer<'a> {
                             file,
                             clause.span,
                             format!(
-                                "permissions.internal-resource: `{}` is internal, and `{}` is part of the external contract: its requirement would name an internal resource to its callers; make the operation `internal`",
-                                name.name, operation.name.name
+                                "permissions.internal-resource: `{}` is internal, and `{}` is part of the external contract: its requirement would name an internal resource to its callers; make the {} `internal`",
+                                name.name, id.name(), if operation.is_some() { "operation" } else { "channel" }
                             ),
                         );
                     }
@@ -564,7 +578,7 @@ impl<'a> Lowerer<'a> {
                             clause.span,
                             format!(
                                 "permissions.target: `{}` is a collection operation, so it has no `{}` instance: write `on {}(*)` to require it on every one, or name a parent",
-                                operation.name.name, attachment.resource.name, attachment.resource.name
+                                id.name(), attachment.resource.name, attachment.resource.name
                             ),
                         );
                         continue;
@@ -577,7 +591,7 @@ impl<'a> Lowerer<'a> {
                         clause.span,
                         format!(
                             "permissions.target: `{}` is attached to no resource, so name the one the permission is on: `requires {} on Resource`",
-                            operation.name.name, permission.name
+                            id.name(), permission.name
                         ),
                     );
                     continue;
@@ -1082,6 +1096,9 @@ impl<'a> Lowerer<'a> {
         let others = self.reached_by_other_services(probe.id.name());
         let mut drafts = probe.clone();
         drafts.operations.retain(|op| !others.contains(&op.id));
+        drafts
+            .channels
+            .retain(|channel| !others.contains(&channel.id));
         // The enum names the service's resources; a draft is not one yet.
         drafts.permission_types = None;
         for (id, permissions) in &self.declared_permissions {
@@ -1119,11 +1136,12 @@ impl<'a> Lowerer<'a> {
         self.report_permission_findings(findings);
     }
 
-    /// The operations and resources other services of the package reach:
-    /// the operations they list, the resources under the roots they list,
-    /// and the operations attached to those.
+    /// The operations, channels and resources other services reach:
+    /// the declarations they list, the resources under the roots they list,
+    /// and the operations attached to those resources.
     fn reached_by_other_services(&self, chosen: &str) -> BTreeSet<ShapeId> {
         let mut operations: BTreeSet<&str> = BTreeSet::new();
+        let mut channels: BTreeSet<&str> = BTreeSet::new();
         let mut roots: BTreeSet<&str> = BTreeSet::new();
         for decl in self.decls.values() {
             let Decl::Service(block) = &decl.item.decl else {
@@ -1135,6 +1153,7 @@ impl<'a> Lowerer<'a> {
             for clause in &block.clauses {
                 let into = match clause.name.name.as_str() {
                     "operations" => &mut operations,
+                    "channels" => &mut channels,
                     "resources" => &mut roots,
                     _ => continue,
                 };
@@ -1147,7 +1166,7 @@ impl<'a> Lowerer<'a> {
             }
         }
         let mut reached = BTreeSet::new();
-        if operations.is_empty() && roots.is_empty() {
+        if operations.is_empty() && channels.is_empty() && roots.is_empty() {
             return reached;
         }
         let under_root = |resource: &str| {
@@ -1160,6 +1179,9 @@ impl<'a> Lowerer<'a> {
                 continue;
             }
             match &decl.item.decl {
+                Decl::Channel(channel) if channels.contains(channel.name.name.as_str()) => {
+                    reached.insert(self.ref_id(&channel.name.name));
+                }
                 Decl::Resource(resource) if under_root(&resource.name.name) => {
                     reached.insert(self.ref_id(&resource.name.name));
                 }

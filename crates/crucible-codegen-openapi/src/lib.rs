@@ -35,6 +35,7 @@ pub fn capabilities() -> Capabilities {
         Feature::RetryableReasons,
         Feature::VersionHeader,
         Feature::UnversionedRequired,
+        Feature::Channels,
     ])
 }
 
@@ -45,6 +46,9 @@ pub fn generate(service: &Service, options: &Options) -> Result<String, Diagnost
         .require_capabilities(&capabilities())
         .err()
         .unwrap_or_default();
+    for channel in &service.channels {
+        crucible_ir::validate::channel(service, channel, &mut diagnostics);
+    }
     // OpenAPI has one operation per path/method, regardless of literal queries,
     // and forbids differently named templates at the same path hierarchy.
     let mut routes = BTreeSet::new();
@@ -153,6 +157,17 @@ pub fn generate(service: &Service, options: &Options) -> Result<String, Diagnost
         "x-crucible-traits": traits(&service.traits),
     });
     annotate(&mut document, &service.notes, Slot::Root);
+    if !service.channels.is_empty() {
+        let mut channels = crucible_codegen_common::describe::channels(service);
+        for channel in &service.channels {
+            let schema = |id| json!({"$ref": format!("#/components/schemas/{}", key(id))});
+            if let Some(value) = channels.get_mut(&channel.id.to_string()) {
+                value["clientMessageSchema"] = schema(&channel.client_message);
+                value["serverMessageSchema"] = schema(&channel.server_message);
+            }
+        }
+        document["x-crucible-channels"] = json!(channels);
+    }
     // The permission registry with tiers and aliases; internal entries only
     // in a server-audience document, whose IR keeps them.
     let registry = crucible_codegen_common::permissions::registry(service, true);

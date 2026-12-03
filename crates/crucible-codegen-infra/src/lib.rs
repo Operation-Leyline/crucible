@@ -119,6 +119,18 @@ pub struct Property {
     pub timestamp_format: Option<TimestampFormat>,
 }
 
+/// Every channel an infrastructure generator would otherwise omit.
+pub fn unsupported_channels(service: &Service) -> Diagnostics {
+    let mut diagnostics = Diagnostics::default();
+    for channel in &service.channels {
+        diagnostics.push(
+            &channel.id,
+            "channels are not supported by infrastructure generators",
+        );
+    }
+    diagnostics
+}
+
 /// Select and resolve model members once, before invoking any emitter.
 pub fn resolve(service: &Service, bindings: &Bindings) -> Result<Plan, Diagnostics> {
     let mut diagnostics = Diagnostics::default();

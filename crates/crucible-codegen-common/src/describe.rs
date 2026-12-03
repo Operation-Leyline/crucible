@@ -28,6 +28,9 @@ pub struct Description {
     pub scopes: Option<Value>,
     pub resources: BTreeMap<String, Value>,
     pub operations: BTreeMap<String, Value>,
+    /// WebSocket contracts keyed by channel ID, when the service declares any.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub channels: BTreeMap<String, Value>,
     pub shapes: BTreeMap<String, Value>,
     /// The release chain (decision 78): `null` for a service without an
     /// `api_version`. See [`versions`].
@@ -570,6 +573,9 @@ fn describe_inner(
             }
         }
     }
+    for channel in &service.channels {
+        crucible_ir::validate::channel(service, channel, &mut diagnostics);
+    }
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
@@ -645,6 +651,7 @@ fn describe_inner(
         scopes: None,
         resources,
         operations,
+        channels: channels(service),
         shapes,
         versions,
         navigation: navigation(service),
@@ -696,6 +703,35 @@ fn describe_inner(
     }
     sort_objects(&mut description.versions);
     Ok(description)
+}
+
+/// Channel metadata shared by the reference and the OpenAPI extension.
+pub fn channels(service: &Service) -> BTreeMap<String, Value> {
+    service
+        .channels
+        .iter()
+        .map(|channel| {
+            let mut value = json!({
+                "id": channel.id,
+                "name": service.name_of(&channel.id),
+                "internal": channel.internal,
+                "path": channel.path,
+                "documentation": documentation(service, channel.docs.as_deref()),
+                "notes": notes(&channel.notes),
+                "auth": channel.auth,
+                "clientMessage": channel.client_message,
+                "serverMessage": channel.server_message,
+                "maxMessageBytes": crucible_ir::ir::Channel::MAX_MESSAGE_BYTES,
+            });
+            if let Some(requirements) =
+                crate::permissions::describe_requirements(service, &channel.requirements)
+            {
+                value["requirements"] = requirements;
+            }
+            summarize(&mut value);
+            (channel.id.to_string(), value)
+        })
+        .collect()
 }
 
 fn operation(service: &Service, op: &Operation, explorer: bool) -> Value {

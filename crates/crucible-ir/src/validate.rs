@@ -20,6 +20,7 @@ use crate::lower_examples::Check;
 use crate::shape_id::ShapeId;
 
 mod authorization;
+mod channels;
 mod roles;
 
 pub use authorization::{
@@ -27,6 +28,7 @@ pub use authorization::{
     derived_authorization_name, needs_not_found, not_found_id, permission_value_valid, permissions,
     permissions_from_ir,
 };
+pub use channels::channel;
 pub use roles::{RoleFinding, RoleList, RoleSite, roles};
 
 /// Headers the HTTP layer owns: framing and hop-by-hop headers (decision
@@ -122,6 +124,7 @@ pub fn service(service: &Service, diagnostics: &mut Diagnostics) {
         self::operation(service, operation, diagnostics);
     }
     routes(&service.operations, diagnostics);
+    channels::validate(service, diagnostics);
     sender_lifecycle(service, diagnostics);
 }
 

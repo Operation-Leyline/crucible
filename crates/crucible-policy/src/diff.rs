@@ -54,6 +54,16 @@ pub fn diff_migrated(
         checker.wire();
         checker.permissions_wire();
         checker.roles_wire();
+        // Channel frames do not go through HTTP release migrations.
+        let mut channels = Checker {
+            renames: &Renames::new(),
+            retypes: &BTreeMap::new(),
+            report: std::mem::take(&mut checker.report),
+            seen: BTreeSet::new(),
+            ..checker
+        };
+        channels.channels_wire();
+        checker.report = channels.report;
     }
     if compatibility.sdk_source.value {
         // SDKs are generated from the client view, without the operations a

@@ -1,0 +1,48 @@
+service RunnerService {
+    version "1"
+    protocol json
+    operations [Ping]
+    resources [Runner]
+}
+
+readonly anonymous operation Ping {
+    http GET "/ping"
+}
+
+resource Runner {
+    id runnerId: string
+    permission connect = "runner:connect"
+}
+
+/// Job messages exchanged with a runner.
+channel RunnerChannel {
+    path "/runner/socket"
+    requires bearer
+    requires connect on Runner(*)
+    client message RunnerRequest
+    server message RunnerEvent
+}
+
+union RunnerRequest {
+    hello: Hello
+    keepalive: string
+}
+
+structure Hello {
+    name: string { length 1..64 }
+}
+
+union RunnerEvent {
+    offer: string
+    cancel: string
+}
+
+internal channel SupervisorChannel {
+    path "/supervisor/socket"
+    client message SupervisorRequest
+    server message RunnerEvent
+}
+
+internal union SupervisorRequest {
+    inspect: string
+}

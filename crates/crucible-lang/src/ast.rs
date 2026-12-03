@@ -148,6 +148,7 @@ pub enum Decl {
     Protocol(Block),
     Resource(Resource),
     Operation(Operation),
+    Channel(Channel),
     Template(Template),
     Structure(Structure),
     Union(Union),
@@ -314,6 +315,20 @@ pub struct Operation {
     pub name: Ident,
     pub attachment: Option<Attachment>,
     pub entries: Vec<OpEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Channel {
+    pub name: Ident,
+    pub entries: Vec<ChannelEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChannelEntry {
+    Path(StrLit),
+    ClientMessage(Ident),
+    ServerMessage(Ident),
+    Requirement(Box<Requirement>),
 }
 
 /// `reads Graph`, `on Graph collection`.

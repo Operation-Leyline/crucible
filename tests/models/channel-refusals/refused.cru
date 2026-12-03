@@ -1,0 +1,52 @@
+service Refused {
+    version "1"
+    protocol json
+    operations [Ping]
+    resources [Runner]
+}
+
+readonly anonymous operation Ping {
+    http GET "/ping"
+}
+
+resource Runner {
+    id runnerId: string
+    permission connect = "runner:connect"
+}
+
+union Message {
+    text: string
+}
+
+channel BoundToMessage {
+    path "/ping"
+    requires bearer
+    requires connect on Runner(runnerId)
+    client message Message
+    server message Message
+}
+
+channel DuplicatePath {
+    path "/ping"
+    client message Message
+    server message Message
+}
+
+channel WrongTypes {
+    path "/no/{label}?query"
+    client message Message
+    server message Message
+}
+
+channel MissingEntries {
+    client message string
+}
+
+anonymous channel ConflictingAuth {
+    path "/anonymous"
+    requires bearer
+    requires bearer
+    requires none
+    client message Message
+    server message Message
+}
