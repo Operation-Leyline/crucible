@@ -1,3 +1,13 @@
+/** Backoff after an established channel disconnects. */
+export interface ChannelReconnectConfig {
+  /** Consecutive reconnect attempts per disconnect. Defaults to 8. */
+  readonly maxAttempts?: number;
+  /** Initial full-jitter backoff ceiling in milliseconds. Defaults to 250. */
+  readonly baseDelayMs?: number;
+  /** Maximum full-jitter backoff ceiling in milliseconds. Defaults to 30,000. */
+  readonly maxDelayMs?: number;
+}
+
 /** Configure a WebSocket channel independently of HTTP calls. */
 export interface ChannelConfig<Input> {
   /** Service base URL. HTTP(S) becomes WS(S) and the modeled path is appended. */
@@ -9,7 +19,7 @@ export interface ChannelConfig<Input> {
   /** Time allowed for credentials and the handshake. Defaults to 30 seconds. */
   readonly connectTimeoutMs?: number;
   /** Reconnect after a lost connection. Defaults to 8 attempts with full jitter. */
-  readonly reconnect?: RetryConfig | false;
+  readonly reconnect?: ChannelReconnectConfig | false;
   /** A modeled message sent periodically while connected. Defaults to four minutes when enabled. */
   readonly keepalive?: { readonly message: Exclude<Input, UnknownUnion>; readonly intervalMs?: number };
   /** Cancels both the initial connection and subsequent work. */
@@ -73,7 +83,7 @@ function channelTime(value: number): number {
 
 class ChannelSettings<Input> {
   readonly url: URL;
-  readonly retry: Required<RetryConfig>;
+  readonly retry: Required<ChannelReconnectConfig>;
   readonly timeout: number;
   readonly token?: TokenProvider;
   readonly keepalive?: { readonly text: string; readonly interval: number };

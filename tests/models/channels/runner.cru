@@ -26,6 +26,8 @@ channel RunnerChannel {
 union RunnerRequest {
     hello: Hello
     keepalive: string
+    metrics: Metrics
+    done
 }
 
 structure Hello {
@@ -35,7 +37,23 @@ structure Hello {
 union RunnerEvent {
     offer: string
     cancel: string
+    metrics: Metrics
+    done
 }
+
+structure Metrics {
+    count: integer { range 1..10 }
+    amount: bigDecimal { range -0.015..2.25 }
+    sample: float { range 0.1..0.7 }
+    ratio: double { range 0.1..0.7 }
+    label: MetricName
+    items: MetricItems { unique }
+    counts: MetricCounts
+}
+
+string MetricName { pattern "^[a-z]+$" }
+list MetricItems: integer
+map MetricCounts: MetricName -> integer
 
 internal channel SupervisorChannel {
     path "/supervisor/socket"

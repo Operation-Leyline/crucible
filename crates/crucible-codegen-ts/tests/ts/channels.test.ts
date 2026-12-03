@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ChannelError, connectRunnerChannel } from "./generated-channels/src/index.js";
+import { Decimal, connectRunnerChannel as connectMetrics, stringifyJson } from "./generated-channel-constraints/src/index.js";
+import type { Metrics } from "./generated-channel-constraints/src/index.js";
 import { channelBigInteger, fromWire, parseJson, toWire } from "./generated-channels/src/runtime.js";
 
 const endpoint = "https://runner.example";
@@ -10,10 +12,11 @@ class Socket extends EventTarget {
   static readonly OPEN = 1;
   static readonly CLOSING = 2;
   static readonly sockets: Socket[] = [];
+  static selectedProtocol = protocol;
   static waitForSend?: (message: string) => void;
   readyState = 0;
   bufferedAmount = 0;
-  readonly protocol = protocol;
+  readonly protocol = Socket.selectedProtocol;
   readonly sent: string[] = [];
 
   constructor(readonly url: URL, readonly protocols: string[]) {
@@ -49,6 +52,7 @@ async function fake(run: () => Promise<void>) {
   } finally {
     globalThis.WebSocket = real;
     Socket.sockets.length = 0;
+    Socket.selectedProtocol = protocol;
     Socket.waitForSend = undefined;
   }
 }
@@ -144,3 +148,90 @@ test("channel big integers enforce the Rust wire digit limit before expanding ex
   assert.throws(() => fromWire(channelBigInteger, parseJson("1e10000")), /outside range/);
   assert.throws(() => toWire(channelBigInteger, 10n ** 10000n), /outside range/);
 });
+
+test("a handshake that omits the negotiated channel protocol rejects and closes the socket", () => fake(async () => {
+  Socket.selectedProtocol = "";
+  await assert.rejects(connectRunnerChannel({ endpoint, token: "token" }),
+    error => error instanceof ChannelError && error.kind === "handshake");
+  assert.equal(Socket.sockets[0].readyState, 3);
+}));
+
+test("receive queue overflow closes the socket and reports backpressure", () => fake(async () => {
+  const channel = await connectRunnerChannel({ endpoint, token: "token", reconnect: false });
+  try {
+    const socket = Socket.sockets[0];
+    for (let item = 0; item < 64; item++) socket.receive('{"offer":"job"}');
+    assert.equal(channel.connected, true);
+    socket.receive('{"offer":"overflow"}');
+    assert.equal(channel.connected, false);
+    const events = channel.events();
+    for (let item = 0; item < 64; item++) {
+      assert.deepEqual((await events.next()).value, { kind: "message", message: { offer: "job" } });
+    }
+    const closed = (await events.next()).value;
+    assert.equal(closed?.kind, "closed");
+    assert.equal(closed?.error?.kind, "backpressure");
+    assert.equal((await events.next()).done, true);
+  } finally {
+    channel.close();
+  }
+}));
+
+test("send buffer overflow refuses the new message without closing the socket", () => fake(async () => {
+  const channel = await connectRunnerChannel({ endpoint, token: "token", reconnect: false });
+  try {
+    const socket = Socket.sockets[0];
+    const message = { keepalive: "ping" };
+    socket.bufferedAmount = 64 * 128 * 1024 - JSON.stringify(message).length;
+    channel.send(message);
+    socket.bufferedAmount++;
+    assert.throws(() => channel.send(message), /send buffer is full/);
+    assert.deepEqual(socket.sent, [JSON.stringify(message)]);
+    assert.equal(channel.connected, true);
+  } finally {
+    channel.close();
+  }
+}));
+
+test("generated channels enforce range, pattern, collection and unit constraints in both directions", () => fake(async () => {
+  const channel = await connectMetrics({ endpoint, token: "token", reconnect: false });
+  try {
+    const events = channel.events();
+    const socket = Socket.sockets[0];
+    const metrics: Metrics = {
+      count: 1, amount: new Decimal("-1e-2"), sample: Math.fround(0.7), ratio: 0.7,
+      label: "runner", items: [1, 2], counts: { success: 2 },
+    };
+    const valid = { metrics };
+    const wire = stringifyJson(valid);
+    channel.send(valid);
+    assert.equal(socket.sent[0], wire);
+    socket.receive(wire);
+    const received = (await events.next()).value;
+    assert.equal(received?.kind, "message");
+    assert.ok(received.message.metrics?.amount.equals(metrics.amount));
+
+    for (const invalid of [
+      { count: 0 }, { count: -5 }, { count: 11 },
+      { amount: new Decimal("-0.016") }, { amount: new Decimal("2.25000000000000000001") },
+      { sample: 0.7000001 }, { ratio: 0.71 }, { label: "Runner1" },
+      { items: [1, 1] }, { counts: { BadKey: 2 } },
+    ] satisfies Partial<Metrics>[]) {
+      const message = { metrics: { ...metrics, ...invalid } };
+      assert.throws(() => channel.send(message), /client model/);
+      socket.receive(stringifyJson(message));
+      assert.equal((await events.next()).value?.kind, "invalid");
+    }
+
+    channel.send({ done: {} });
+    assert.equal(socket.sent[1], '{"done":{}}');
+    socket.receive('{"done":{}}');
+    assert.deepEqual((await events.next()).value, { kind: "message", message: { done: {} } });
+    // @ts-expect-error Send also checks values from untyped callers.
+    assert.throws(() => channel.send({ done: { unexpected: true } }), /client model/);
+    socket.receive('{"done":{"unexpected":true}}');
+    assert.equal((await events.next()).value?.kind, "invalid");
+  } finally {
+    channel.close();
+  }
+}));

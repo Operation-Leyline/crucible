@@ -17,18 +17,27 @@ async fn main() {
     let sender = Arc::new(RunnerChannelSender::new(service.pusher()));
     let app = service
         .into_router()
-        .route("/test/connections", get({
-            let hub = hub.clone();
-            move || async move { Json(hub.open_ids()) }
-        }))
+        .route(
+            "/test/connections",
+            get({
+                let hub = hub.clone();
+                move || async move { Json(hub.open_ids()) }
+            }),
+        )
         .route("/test/log", get(move || async move { Json(hub.log()) }))
-        .route("/test/push/{id}", post(move |Path(id): Path<String>| async move {
-            match sender.send(&id, &RunnerEvent::Offer("outside".into())).await {
-                Ok(()) => StatusCode::NO_CONTENT,
-                Err(SendError::Closed) => StatusCode::GONE,
-                Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            }
-        }));
+        .route(
+            "/test/push/{id}",
+            post(move |Path(id): Path<String>| async move {
+                match sender
+                    .send(&id, &RunnerEvent::Offer("outside".into()))
+                    .await
+                {
+                    Ok(()) => StatusCode::NO_CONTENT,
+                    Err(SendError::Closed) => StatusCode::GONE,
+                    Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
+                }
+            }),
+        );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     println!("listening on {}", listener.local_addr().unwrap());
     axum::serve(listener, app).await.unwrap();

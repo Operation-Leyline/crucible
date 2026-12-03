@@ -13,6 +13,7 @@ const EXPORTS: &[&str] = &[
     "ChannelConnection",
     "ChannelError",
     "ChannelEvent",
+    "ChannelReconnectConfig",
 ];
 
 fn connect_name(channel: &Channel) -> String {
@@ -53,7 +54,7 @@ pub(crate) fn index_exports(service: &Service) -> &'static str {
     if service.channels.is_empty() {
         ""
     } else {
-        "export * from \"./channels.js\";\nexport { ChannelConnection, ChannelError } from \"./runtime.js\";\nexport type { ChannelConfig, ChannelEvent } from \"./runtime.js\";\n"
+        "export * from \"./channels.js\";\nexport { ChannelConnection, ChannelError } from \"./runtime.js\";\nexport type { ChannelConfig, ChannelEvent, ChannelReconnectConfig } from \"./runtime.js\";\n"
     }
 }
 

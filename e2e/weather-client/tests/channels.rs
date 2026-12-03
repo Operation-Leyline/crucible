@@ -496,3 +496,29 @@ async fn transient_refusals_are_retried_until_the_attempts_run_out() {
         other => panic!("{other:?}"),
     }
 }
+
+#[tokio::test]
+async fn http_rejects_malformed_browser_credentials_before_the_channel_opens() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let server = serve().await;
+    for offers in [
+        "crucible.json.v1, crucible.bearer.!!!",
+        "crucible.bearer.cnVubmVyLXRva2Vu",
+    ] {
+        let mut request = format!("ws://{}/runner/socket", server.address)
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("sec-websocket-protocol", offers.parse().unwrap());
+        let Err(tokio_tungstenite::tungstenite::Error::Http(response)) =
+            tokio_tungstenite::connect_async(request).await
+        else {
+            panic!("the handshake should return HTTP 400");
+        };
+        assert_eq!(response.status(), 400);
+        assert!(response.headers().get("sec-websocket-protocol").is_none());
+    }
+    assert!(server.hub.log().is_empty());
+}

@@ -261,7 +261,10 @@ async fn browser_subprotocol_authenticates_and_echoes_only_the_public_protocol()
     });
     let answer = lambda_event(&harness.service, event.clone()).await.unwrap();
     assert_eq!(answer["statusCode"], 200);
-    assert_eq!(answer["headers"], json!({ "Sec-WebSocket-Protocol": "crucible.json.v1" }));
+    assert_eq!(
+        answer["headers"],
+        json!({ "Sec-WebSocket-Protocol": "crucible.json.v1" })
+    );
     assert_eq!(harness.hub.open_ids(), ["browser"]);
 
     event["headers"]["Authorization"] = json!("Bearer runner-token");

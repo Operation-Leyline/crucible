@@ -56,3 +56,43 @@ pub(super) fn negotiate(headers: &mut HeaderMap) -> Result<bool, ()> {
     }
     Ok(protocol)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        AUTHORIZATION, HeaderMap, HeaderValue, PROTOCOL, SEC_WEBSOCKET_PROTOCOL, negotiate,
+    };
+
+    #[test]
+    fn refuses_malformed_and_ambiguous_bearer_offers() {
+        for value in [
+            "crucible.bearer.dG9rZW4tMQ",
+            "crucible.json.v1, crucible.bearer.!!!",
+            "crucible.json.v1, crucible.bearer.dG9rZW4tMQ==",
+            "crucible.json.v1, crucible.bearer.YSBi", // a b
+            "crucible.json.v1, crucible.bearer.YT1i", // a=b
+            "crucible.json.v1, crucible.bearer.dG9rZW4tMQ, crucible.bearer.dG9rZW4tMg",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(SEC_WEBSOCKET_PROTOCOL, HeaderValue::from_static(value));
+            assert_eq!(negotiate(&mut headers), Err(()), "{value}");
+            assert!(!headers.contains_key(AUTHORIZATION));
+        }
+    }
+
+    #[test]
+    fn replaces_the_offer_with_sensitive_bearer_auth_and_a_public_protocol() {
+        let mut headers = HeaderMap::new();
+        headers.append(SEC_WEBSOCKET_PROTOCOL, HeaderValue::from_static(PROTOCOL));
+        // "a+/=" contains RFC 6750 token characters that need transport encoding.
+        headers.append(
+            SEC_WEBSOCKET_PROTOCOL,
+            HeaderValue::from_static("crucible.bearer.YSsvPQ"),
+        );
+        assert_eq!(negotiate(&mut headers), Ok(true));
+        assert_eq!(headers[AUTHORIZATION], "Bearer a+/=");
+        assert!(headers[AUTHORIZATION].is_sensitive());
+        assert_eq!(headers[SEC_WEBSOCKET_PROTOCOL], PROTOCOL);
+        assert_eq!(headers.get_all(SEC_WEBSOCKET_PROTOCOL).iter().count(), 1);
+    }
+}
