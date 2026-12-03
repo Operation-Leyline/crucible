@@ -52,16 +52,38 @@ impl Session {
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                     Some(Ok(Message::Binary(_))) => break Some((UNSUPPORTED_DATA, "text messages only")),
                     Some(Ok(Message::Text(text))) => {
-                        match handle(&self.route, &connection, text.as_str().to_owned()).await {
-                            Ok(()) => {}
-                            Err(Fault::Message(error)) => {
+                        // The handler runs beside the outbox drain: a handler
+                        // that pushes to its own connection (or one whose
+                        // outbox other pushers filled) would otherwise wait
+                        // for a slot only this task frees.
+                        let work = handle(&self.route, &connection, text.as_str().to_owned());
+                        tokio::pin!(work);
+                        let result = loop {
+                            tokio::select! {
+                                result = &mut work => break Ok(result),
+                                outgoing = outbox.receiver.recv() => match outgoing {
+                                    Some(Outbound::Text(text)) => {
+                                        if !write(&mut sink, text).await {
+                                            break Err(None);
+                                        }
+                                    }
+                                    Some(Outbound::Close) | None => {
+                                        break Err(Some((1000, "closed by the service")));
+                                    }
+                                },
+                            }
+                        };
+                        match result {
+                            Err(reason) => break reason,
+                            Ok(Ok(())) => {}
+                            Ok(Err(Fault::Message(error))) => {
                                 tracing::debug!(connection = connection.id(), %error, "refused a channel message");
                                 break Some(match error {
                                     crucible_wire::channel::MessageError::TooLarge { .. } => (TOO_BIG, "message too big"),
                                     _ => (INVALID_PAYLOAD, "invalid message"),
                                 });
                             }
-                            Err(Fault::Handler(error)) => {
+                            Ok(Err(Fault::Handler(error))) => {
                                 tracing::error!(connection = connection.id(), %error, "a channel message handler failed");
                                 break Some((INTERNAL_ERROR, "internal error"));
                             }
@@ -70,7 +92,7 @@ impl Session {
                 },
                 outgoing = outbox.receiver.recv() => match outgoing {
                     Some(Outbound::Text(text)) => {
-                        if sink.send(Message::Text(text.into())).await.is_err() {
+                        if !write(&mut sink, text).await {
                             break None;
                         }
                     }
@@ -79,19 +101,36 @@ impl Session {
             }
         };
         if let Some((code, reason)) = reason {
-            let _ = sink
-                .send(Message::Close(Some(CloseFrame {
+            let _ = tokio::time::timeout(
+                WRITE_TIMEOUT,
+                sink.send(Message::Close(Some(CloseFrame {
                     code,
                     reason: reason.into(),
-                })))
-                .await;
+                }))),
+            )
+            .await;
         }
-        let _ = sink.close().await;
+        let _ = tokio::time::timeout(WRITE_TIMEOUT, sink.close()).await;
         // Forget the socket before the handler runs, so a push it makes to
         // this connection is `Gone`, as it will be from anywhere.
         drop(outbox);
         disconnect(&self.route, &connection).await;
     }
+}
+
+/// How long one write to a client may take: a client that stops reading is
+/// dropped instead of holding its session and its pushers forever.
+const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Writes one text message; false when the socket failed or stalled.
+async fn write<S>(sink: &mut S, text: String) -> bool
+where
+    S: futures_util::Sink<Message> + Unpin,
+{
+    matches!(
+        tokio::time::timeout(WRITE_TIMEOUT, sink.send(Message::Text(text.into()))).await,
+        Ok(Ok(()))
+    )
 }
 
 impl Drop for Session {

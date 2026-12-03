@@ -173,10 +173,15 @@ async fn a_refused_connect_never_opens() {
 #[tokio::test]
 async fn a_plain_request_to_the_channel_path_runs_nothing() {
     let server = serve().await;
-    let response = reqwest::get(format!("http://{}/runner/socket", server.address))
+    // Valid credentials, so the only refusal left is the upgrade check itself.
+    let response = reqwest::Client::new()
+        .get(format!("http://{}/runner/socket", server.address))
+        .bearer_auth("runner-token")
+        .send()
         .await
         .unwrap();
     assert!(response.status().is_client_error());
+    assert_ne!(response.status(), 401);
     assert!(server.hub.log().is_empty());
 }
 
@@ -369,4 +374,96 @@ async fn the_client_drops_messages_the_model_does_not_allow() {
         runner.recv().await,
         Some(ChannelEvent::Message(RunnerEvent::Cancel(text))) if text == "job-2"
     ));
+}
+
+/// A server that is not a WebSocket server: answers each connection with
+/// the raw HTTP `responses` in turn, or, for `None`, completes the handshake
+/// and then closes the socket.
+async fn refusing(responses: Vec<Option<&'static str>>) -> std::net::SocketAddr {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        for response in responses {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            match response {
+                Some(raw) => {
+                    let mut buffer = [0u8; 4096];
+                    let _ = stream.read(&mut buffer).await;
+                    stream.write_all(raw.as_bytes()).await.unwrap();
+                }
+                None => {
+                    let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                    let _ = socket.close(None).await;
+                }
+            }
+        }
+        // Keep accepting so later attempts are refused, not reset.
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 4096];
+            let _ = stream.read(&mut buffer).await;
+            let _ = stream
+                .write_all(b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n")
+                .await;
+        }
+    });
+    address
+}
+
+fn fast_backoff(
+    address: std::net::SocketAddr,
+    max_attempts: Option<u32>,
+) -> crucible_client_runtime_rust::channel::ChannelConfig {
+    RunnerChannelClient::channel_config(&Config::new(format!("http://{address}")))
+        .unwrap()
+        .backoff(Backoff {
+            base: Duration::from_millis(5),
+            max: Duration::from_millis(20),
+            max_attempts,
+        })
+}
+
+#[tokio::test]
+async fn a_refused_reconnect_with_a_client_error_ends_the_client() {
+    let address = refusing(vec![
+        None,
+        Some("HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n"),
+    ])
+    .await;
+    let mut runner = RunnerChannelClient::connect_with(fast_backoff(address, None))
+        .await
+        .unwrap();
+    assert!(matches!(
+        runner.recv().await,
+        Some(ChannelEvent::Disconnected(_))
+    ));
+    assert!(matches!(
+        runner.recv().await,
+        Some(ChannelEvent::Closed(Some(_)))
+    ));
+    assert!(runner.recv().await.is_none());
+}
+
+#[tokio::test]
+async fn transient_refusals_are_retried_until_the_attempts_run_out() {
+    // 503, 503 and then the catch-all 503: three attempts allowed, none opens.
+    let address = refusing(vec![
+        None,
+        Some("HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n"),
+    ])
+    .await;
+    let mut runner = RunnerChannelClient::connect_with(fast_backoff(address, Some(3)))
+        .await
+        .unwrap();
+    assert!(matches!(
+        runner.recv().await,
+        Some(ChannelEvent::Disconnected(_))
+    ));
+    match runner.recv().await {
+        Some(ChannelEvent::Closed(Some(reason))) => {
+            assert!(reason.contains("out of reconnect attempts"), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
 }

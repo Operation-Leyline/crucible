@@ -66,7 +66,10 @@ pub(crate) async fn handle(
 ) -> Value {
     let event: Event = match serde_json::from_str(payload) {
         Ok(event) => event,
-        Err(error) => return answer(400, format!("unreadable WebSocket event: {error}")),
+        Err(error) => {
+            tracing::error!(%error, "unreadable API Gateway WebSocket event");
+            return answer(400, format!("unreadable WebSocket event: {error}"));
+        }
     };
     let Some(route) = service.channel_named(channel) else {
         tracing::error!(
@@ -78,7 +81,14 @@ pub(crate) async fn handle(
         "CONNECT" => connect(service, route, event, meta).await,
         "MESSAGE" => message(service, route, event, meta).await,
         "DISCONNECT" => disconnect(service, route, event, meta).await,
-        other => answer(400, format!("unsupported event type {other}")),
+        other => {
+            tracing::error!(
+                event_type = other,
+                connection = event.context.connection_id,
+                "unsupported API Gateway WebSocket event type"
+            );
+            answer(400, format!("unsupported event type {other}"))
+        }
     }
 }
 

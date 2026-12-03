@@ -50,7 +50,7 @@ pub(crate) fn connect_operation(channel: &Channel) -> Operation {
             &format!("{}{CONNECT}", channel.id.name()),
         ),
         auth: channel.auth.clone(),
-        anonymous: channel.auth.is_empty(),
+        anonymous: channel.anonymous,
         resource: None,
         docs: Some(format!(
             "The handshake of the channel `{}`: it runs authentication, permissions and middleware once, before a connection opens.",

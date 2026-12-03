@@ -174,7 +174,10 @@ The host closes a connection that sends a binary frame (close code `1003`), a
 message that is not JSON, not the union or that breaks a constraint (`1007`),
 a message over 128 KB (`1009`), or whose handler fails (`1011`). Messages of
 one connection are handled in order. Pushes to a connection queue up to 64
-messages; a slower socket makes the pusher wait.
+messages; a push to a full outbox waits five seconds, then fails. A write to
+a client that stops reading is dropped after 30 seconds, closing the
+connection. A handler runs beside the outbox drain, so it can push to its own
+connection without waiting on itself.
 
 ### The `lambda` host
 

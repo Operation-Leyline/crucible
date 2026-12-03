@@ -14,9 +14,12 @@ pub(crate) enum Outbound {
 }
 
 /// How many pushes a connection holds while its socket drains. A full
-/// outbox makes the pusher wait: a slow client slows its pushers, and nothing
-/// grows without bound.
+/// outbox makes the pusher wait five seconds and then fail, so a stalled
+/// client cannot hold its pushers for good, and nothing grows without bound.
 const OUTBOX: usize = 64;
+
+/// How long a push waits for a slot in a full outbox.
+const PUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The sockets one HTTP host holds open, by connection id: where
 /// [`Pusher::push`] finds the connection a handler or another request names.
@@ -74,10 +77,13 @@ impl Pusher for Connections {
     ) -> Pin<Box<dyn Future<Output = Result<(), PushError>> + Send + 'a>> {
         Box::pin(async move {
             let sender = self.sender(connection_id).ok_or(PushError::Gone)?;
-            sender
-                .send(Outbound::Text(text))
-                .await
-                .map_err(|_| PushError::Gone)
+            // A full outbox means the socket is not draining (a stalled
+            // client): fail the push rather than hold the pusher for good.
+            match tokio::time::timeout(PUSH_TIMEOUT, sender.send(Outbound::Text(text))).await {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(_)) => Err(PushError::Gone),
+                Err(_) => Err(PushError::Failed("the connection's outbox is full".into())),
+            }
         })
     }
 
@@ -87,10 +93,11 @@ impl Pusher for Connections {
     ) -> Pin<Box<dyn Future<Output = Result<(), PushError>> + Send + 'a>> {
         Box::pin(async move {
             let sender = self.sender(connection_id).ok_or(PushError::Gone)?;
-            sender
-                .send(Outbound::Close)
-                .await
-                .map_err(|_| PushError::Gone)
+            match tokio::time::timeout(PUSH_TIMEOUT, sender.send(Outbound::Close)).await {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(_)) => Err(PushError::Gone),
+                Err(_) => Err(PushError::Failed("the connection's outbox is full".into())),
+            }
         })
     }
 }
