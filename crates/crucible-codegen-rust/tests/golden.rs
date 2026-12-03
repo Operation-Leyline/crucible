@@ -55,7 +55,10 @@ fn only_adapter_visible_streams_are_diagnosed() {
     };
     let service = common::load("server-stream");
     let errors = generate(&service, &options).unwrap_err();
-    assert!(errors.to_string().contains("not yet supported by MCP"), "{errors}");
+    assert!(
+        errors.to_string().contains("not yet supported by MCP"),
+        "{errors}"
+    );
 }
 
 /// Additive operations reach older projections even without a frozen operation.
