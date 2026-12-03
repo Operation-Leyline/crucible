@@ -20,6 +20,35 @@ Future<void> fails<E>(
   throw StateError('Expected $E');
 }
 
+class PlainTransport implements HttpTransport {
+  @override
+  Future<HttpResponse> send(HttpRequest request,
+          {required bool readBody, required CancellationToken cancellation}) =>
+      throw StateError('a plain transport must not be used for a stream');
+
+  @override
+  void close() {}
+}
+
+class CannedStreamTransport extends PlainTransport
+    implements StreamingHttpTransport {
+  final requests = <HttpRequest>[];
+  var closed = 0;
+
+  @override
+  Future<StreamingHttpResponse> openStream(
+      HttpRequest request, CancellationToken cancellation) async {
+    requests.add(request);
+    return StreamingHttpResponse(
+        HttpResponse(status: 200, headers: {
+          'content-type': 'text/event-stream; crucible-stream=1',
+        }),
+        Stream.value(utf8.encode(
+            'data: {"ready":"injected"}\n\nevent: crucible.complete\ndata: {}\n\n')),
+        () => closed++);
+  }
+}
+
 Future<void> main(List<String> args) async {
   await fails<ArgumentError>(() async {
     ClientConfig(maxStreamEventBytes: 255);
@@ -258,6 +287,30 @@ Future<void> main(List<String> args) async {
     check(items.length == 1 && (items.single as ProgressReady).value == 'first',
         'resume delivered the withheld item once');
   });
+  await fails<StateError>(() async {
+    final sdk = StreamsClient(
+        ClientConfig(endpoint: args[0], transport: PlainTransport()));
+    try {
+      await sdk.watch();
+    } finally {
+      sdk.close();
+    }
+  }, (error) {
+    check(error.message.contains('does not support response streaming'),
+        'plain transport rejection message');
+  });
+  final injected = CannedStreamTransport();
+  final injectedClient = StreamsClient(
+      ClientConfig(endpoint: args[0], token: () => 't', transport: injected));
+  try {
+    final stream = await injectedClient.watch();
+    final items = await stream.toList();
+    check(injected.requests.length == 1, 'injected transport opened the stream');
+    check(items.length == 1 && (items.single as ProgressReady).value == 'injected',
+        'injected transport items decode');
+  } finally {
+    injectedClient.close();
+  }
   print(
       'Dart stream profile, modeled errors, socket release and deadline passed');
 }
