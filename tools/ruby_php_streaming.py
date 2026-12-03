@@ -14,6 +14,12 @@ import zlib
 from sdk_test_support import ROOT, run
 
 PROFILE = b"text/event-stream; charset=utf-8; crucible-stream=1"
+INVALID_PROFILES = {
+    "bad-profile": b"text/event-stream",
+    "duplicate-profile": PROFILE + b"; crucible-stream=1",
+    "unsupported-charset": b"text/event-stream; charset=iso-8859-1; crucible-stream=1",
+    "malformed-profile": PROFILE + b"; unexpected",
+}
 ITEM = b'data: {"ready":"first"}\n\n'
 COMPLETE = b'event: crucible.complete\ndata: {}\n\n'
 VECTORS = ROOT / "tests/conformance/response-stream.json"
@@ -129,8 +135,8 @@ def server():
                 extra = b"X-Reason: wrong\r\n"
             elif name == "late-invalid-field":
                 wire = b'event: crucible.error\ndata: {"type":"HeaderFailure","status":409,"error":{"message":"late","reason":false}}\n\n'
-            elif name == "bad-profile":
-                content_type = b"text/event-stream"
+            elif name in INVALID_PROFILES:
+                content_type = INVALID_PROFILES[name]
             elif name == "quoted-profile":
                 content_type += b'; note="a;\\"b"'
             elif name == "duplicate-json":
@@ -203,8 +209,8 @@ def server():
             worker.join()
     if faults:
         raise ExceptionGroup("stream fixture failures", faults)
-    once = set(cases) | HELD | OPENING_ERRORS | {
-        "post", "late", "late-invalid-field", "duplicate-json", "interrupted", "interrupted-after-terminal", "bad-profile", "quoted-profile",
+    once = set(cases) | HELD | OPENING_ERRORS | INVALID_PROFILES.keys() | {
+        "post", "late", "late-invalid-field", "duplicate-json", "interrupted", "interrupted-after-terminal", "quoted-profile",
         "encoded-success", "custom", "unsafe-oversized", "crlf-over-limit", "cr-at-limit",
         "terminal-cr-at-limit", "large-set", "duplicate-set", "large-document", "cancel-buffered", "deadline-buffered",
         "retry-after-truncated-opening",

@@ -18,6 +18,12 @@ rescue type => error
   error
 end
 
+[255, 1024.0].each do |limit|
+  error = raises(ArgumentError) { Runtime::ClientConfig.new(max_stream_event_bytes: limit) }
+  raise 'Wrong stream size limit diagnostic' unless error.message == 'Stream byte limit must be at least 256'
+end
+raise 'Minimum stream size limit was rejected' unless Runtime::ClientConfig.new(max_stream_event_bytes: 256).max_stream_event_bytes == 256
+
 vectors = JSON.parse(File.read(ENV.fetch('CRUCIBLE_STREAM_VECTORS'))).fetch('cases')
 vectors.each do |vector|
   sdk = client(vector.fetch('name'), max_stream_event_bytes: vector.fetch('limit', 1024 * 1024))
@@ -155,7 +161,12 @@ error = raises(Streams::HeaderFailure) { sdk.watch { |events| events.to_a } }
 raise 'Late field decoded as a header' unless error.reason.value == 'broken' && error.metadata.status == 409
 sdk.close
 
-%w[bad-profile encoded-success duplicate-json interrupted interrupted-after-terminal duplicate-set late-invalid-field].each do |name|
+%w[bad-profile duplicate-profile unsupported-charset malformed-profile encoded-success].each do |name|
+  sdk = client(name)
+  raises(Runtime::StreamProtocolError) { sdk.watch }
+  sdk.close
+end
+%w[duplicate-json interrupted interrupted-after-terminal duplicate-set late-invalid-field].each do |name|
   sdk = client(name)
   raises(Runtime::StreamProtocolError) { sdk.watch { |events| events.to_a } }
   sdk.close

@@ -57,6 +57,10 @@ function throws(string $expected, Closure $run): Throwable
     throw new RuntimeException('Expected ' . $expected);
 }
 
+$invalidLimit = throws(InvalidArgumentException::class, fn() => new ClientConfig(maxStreamEventBytes: 255));
+check($invalidLimit->getMessage() === 'Stream byte limit must be at least 256', 'Wrong stream size limit diagnostic');
+check((new ClientConfig(maxStreamEventBytes: 256))->maxStreamEventBytes === 256, 'Minimum stream size limit was rejected');
+
 $vectors = json_decode(file_get_contents(getenv('CRUCIBLE_STREAM_VECTORS')), true, flags: JSON_THROW_ON_ERROR);
 foreach ($vectors['cases'] as $case) {
     $sdk = client($case['name'], maxStreamEventBytes: $case['limit'] ?? 1048576);
@@ -193,7 +197,12 @@ $error = throws(HeaderFailure::class, fn() => iterator_to_array($sdk->watch()));
 check($error->reason->value === 'broken' && $error->metadata->status === 409, 'Late field decoded as a header');
 $sdk->close();
 
-foreach (['bad-profile', 'encoded-success', 'duplicate-json', 'interrupted', 'interrupted-after-terminal', 'duplicate-set', 'late-invalid-field'] as $name) {
+foreach (['bad-profile', 'duplicate-profile', 'unsupported-charset', 'malformed-profile', 'encoded-success'] as $name) {
+    $sdk = client($name);
+    throws(StreamProtocolError::class, fn() => $sdk->watch());
+    $sdk->close();
+}
+foreach (['duplicate-json', 'interrupted', 'interrupted-after-terminal', 'duplicate-set', 'late-invalid-field'] as $name) {
     $sdk = client($name);
     throws(StreamProtocolError::class, fn() => iterator_to_array($sdk->watch()));
     $sdk->close();
