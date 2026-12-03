@@ -86,12 +86,29 @@ timestamp <- function(seconds, nanoseconds = 0L) {
   paste0(sprintf('%04d-%02d-%02dT%02d:%02d:%02d', p$year,p$month,p$day,p$hour,p$minute,p$second), if (value$nanoseconds) paste0('.',sub('0+$','',sprintf('%09d',value$nanoseconds))) else '', 'Z')
 }
 .crucible_condition <- function(class, message, ...) structure(c(list(message = message, call = NULL), list(...)), class = c(class, 'crucible_error', 'error', 'condition'))
+.crucible_cleanups <- function() {
+  callbacks <- list()
+  next_id <- 0
+  list(add = function(callback) {
+    next_id <<- next_id + 1
+    id <- as.character(next_id)
+    callbacks[[id]] <<- callback
+    function() { callbacks[[id]] <<- NULL; invisible(NULL) }
+  }, run = function() {
+    pending <- callbacks
+    callbacks <<- list()
+    for (callback in pending) callback()
+    invisible(NULL)
+  })
+}
 #' Constructs a cancellation environment with cancel and check methods; an optional predicate is polled by check.
 cancellation_token <- function(predicate = NULL) {
   if (!is.null(predicate) && !is.function(predicate)) stop('Cancellation predicate must be a function', call. = FALSE)
   token <- new.env(parent = emptyenv()); cancelled <- FALSE
-  token$cancel <- function() { cancelled <<- TRUE; invisible(NULL) }
-  token$check <- function() { if (!cancelled && !is.null(predicate)) cancelled <<- isTRUE(predicate()); if (cancelled) stop(.crucible_condition('crucible_cancelled', 'Request cancelled')); invisible(NULL) }
+  callbacks <- .crucible_cleanups()
+  attr(token, 'crucible_on_cancel') <- callbacks$add
+  token$cancel <- function() { cancelled <<- TRUE; callbacks$run() }
+  token$check <- function() { if (!cancelled && !is.null(predicate) && isTRUE(predicate())) token$cancel(); if (cancelled) stop(.crucible_condition('crucible_cancelled', 'Request cancelled')); invisible(NULL) }
   token
 }
 .crucible_now <- function() .Call(C_crucible_now)

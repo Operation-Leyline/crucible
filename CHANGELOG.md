@@ -40,6 +40,7 @@ version's section when it is prepared.
   modeled opening and terminal errors, and explicit cleanup. (#389)
 - Java and Kotlin SDKs support typed server-response streams. (#389)
 - Generate C and C++ clients that consume typed JSON-over-SSE response streams. (#389)
+- Support typed JSON-over-SSE response streams in generated R clients. (#389)
 
 ### Fixed
 

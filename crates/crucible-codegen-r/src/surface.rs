@@ -3,7 +3,7 @@
 
 use crucible_codegen_common::surface::{self, ClientType, Member, Operation, Package, Structure};
 use crucible_ir::ShapeId;
-use crucible_ir::ir::{Service, Shape};
+use crucible_ir::ir::{ResponseMode, Service, Shape};
 
 use crate::{Options, client_name, field, method, pages, r_class};
 
@@ -30,10 +30,14 @@ pub fn surface(service: &Service, options: &Options) -> surface::Surface {
             .input
             .as_ref()
             .map(|id| structure(service, id, "keywords"));
-        entry.output = operation
-            .output
-            .as_ref()
-            .map(|id| structure(service, id, "elements"));
+        entry.output = operation.output.as_ref().map(|id| {
+            let style = if operation.response_mode == ResponseMode::ServerStream {
+                "pull-iterator"
+            } else {
+                "elements"
+            };
+            structure(service, id, style)
+        });
         let call = crucible_codegen_common::snippet::call(service, operation);
         (entry.snippet, entry.paginated_snippet) = crate::snippet::snippets(
             service,

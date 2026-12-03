@@ -1,0 +1,4 @@
+cargo::rerun-if-changed=/home/orca/orca/workspaces/crucible/crucible-539-rebase/tests/consumers/streaming/../../models/server-stream
+cargo::rerun-if-changed=/home/orca/orca/workspaces/crucible/crucible-539-rebase/tests/consumers/streaming/../../models/server-stream/crucible.toml
+cargo::rerun-if-env-changed=CRUCIBLE_MODEL_OUT
+cargo::rerun-if-changed=/home/orca/orca/workspaces/crucible/crucible-539-rebase/tests/consumers/streaming/../../models/server-stream

@@ -1,0 +1,4 @@
+CURL_CFLAGS ?= $(shell pkg-config --cflags libcurl 2>/dev/null)
+CURL_LIBS ?= $(shell pkg-config --libs libcurl 2>/dev/null || echo -lcurl)
+PKG_CPPFLAGS = $(CURL_CFLAGS)
+PKG_LIBS = $(CURL_LIBS)
