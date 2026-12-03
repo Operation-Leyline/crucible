@@ -12,3 +12,4 @@ __pycache__/
 /.sdk/
 *.egg-info/
 crates/crucible-codegen-ts/tests/ts/snippets/generated/
+tests/consumers/native-stream-http/target/
