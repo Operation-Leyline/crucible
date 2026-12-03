@@ -32,7 +32,15 @@ fn rust_server_and_client_generate_channel_bindings() {
 #[test]
 fn unfinished_generators_report_channel_requirements() {
     let service = common::load("channels");
-    let client = Client::Ts(Default::default());
+    let client = Client::Ts(crucible_codegen::TsOptions {
+        package_name: "channels".into(),
+        package_version: "1.0.0".into(),
+        client_name: None,
+        endpoint: None,
+        middleware: vec![],
+        package_json: None,
+        metadata: Default::default(),
+    });
     let external = client.emit(&service).unwrap_err().to_string();
     assert!(
         external.contains("RunnerChannel")
