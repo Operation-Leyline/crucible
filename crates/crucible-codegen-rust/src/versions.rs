@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crucible_ir::ir::{Hook, Operation, RetypeBy, Service, Shape, VersionStep};
+use crucible_ir::ir::{Hook, Operation, ResponseMode, RetypeBy, Service, Shape, VersionStep};
 use crucible_ir::{Diagnostics, ShapeId};
 
 use crate::info::constant;
@@ -297,13 +297,23 @@ pub(crate) fn emit(
                         })
                     });
             if identity {
+                let add = if old_op.response_mode == ResponseMode::ServerStream {
+                    "add_versioned_stream_identity"
+                } else {
+                    "add_versioned_identity"
+                };
                 registrations.push_str(&format!(
-                    "\n            .add_versioned_identity::<{module}::{old}, {serving}>({constant}, __conversions::{chain_name})",
+                    "\n            .{add}::<{module}::{old}, {serving}>({constant}, __conversions::{chain_name})",
                     old = old_op.name(),
                 ));
             } else {
+                let add = if old_op.response_mode == ResponseMode::ServerStream {
+                    "add_versioned_stream"
+                } else {
+                    "add_versioned"
+                };
                 registrations.push_str(&format!(
-                    "\n            .add_versioned::<{module}::{old}, {serving}>({constant}, __conversions::{chain_name}, {served_by})",
+                    "\n            .{add}::<{module}::{old}, {serving}>({constant}, __conversions::{chain_name}, {served_by})",
                     old = old_op.name(),
                 ));
             }
@@ -667,7 +677,8 @@ fn legacy(
     if methods[last].contains_key(&method) {
         // The same operation's handler, recorded for an older version, or
         // a hook that happens to share its name.
-        if !methods[last][&method].register.contains(".add_legacy::<") {
+        let register = &methods[last][&method].register;
+        if !register.contains(".add_legacy::<") && !register.contains(".add_legacy_stream::<") {
             collision(current, last, &method, &operation.id, diagnostics);
         }
         return key;
@@ -680,6 +691,14 @@ fn legacy(
     let output = operation.output.as_ref().map_or("()".to_owned(), |id| {
         format!("super::{module}::{}", old.name_of(id))
     });
+    let (output, add) = if operation.response_mode == ResponseMode::ServerStream {
+        (
+            format!("::crucible_server_runtime_rust::EventStream<{output}>"),
+            "add_legacy_stream",
+        )
+    } else {
+        (output, "add_legacy")
+    };
     let (param, call) = match &input {
         Some(input) => (
             format!(", input: super::{module}::{input}"),
@@ -700,7 +719,7 @@ fn legacy(
         "    fn {method}(&self{param}) -> impl ::std::future::Future<Output = {RT}::Result<{output}>> + Send;\n"
     );
     let register = format!(
-        "\n            .add_legacy::<{module}::{name}, S, _>({constant}, &{module}::SERVICE, implementation.clone(), {call})",
+        "\n            .{add}::<{module}::{name}, S, _>({constant}, &{module}::SERVICE, implementation.clone(), {call})",
         name = operation.name(),
         constant = version_constant(&current.versions[last].name),
     );
@@ -761,6 +780,18 @@ fn conversion(
         .versions
         .get(step + 1)
         .map_or(current.version.as_str(), |next| next.name.as_str());
+    let stream = old_op.response_mode == ResponseMode::ServerStream;
+    let mut refusal = if old_op.response_mode != new_op.response_mode {
+        diagnostics.push(
+            operation,
+            format!(
+                "response cardinality changed between unary and streaming in API versions {version} and {next}; give the new operation a distinct name and keep a handler for the older operation"
+            ),
+        );
+        Some("response cardinality changed")
+    } else {
+        None
+    };
     // Whether a step on `old_shape` and `new_shape` bears on this
     // operation: a value of it reaches the shape on either side, map keys
     // included.
@@ -806,9 +837,6 @@ fn conversion(
             );
         }
     };
-    // A conversion the generator cannot write yet: every other problem of
-    // the operation is still collected before it is refused.
-    let mut refusal = None;
     let inside_error = |shape: &ShapeId, what: &str, diagnostics: &mut Diagnostics| {
         for error in &new_op.errors {
             // A map key is not a place, so a value keying a map inside the
@@ -829,6 +857,7 @@ fn conversion(
     // (`true` upgrades) and enum: one map each, so a value is looked up once
     // and one step never rewrites what another wrote.
     let mut maps: BTreeMap<(bool, &ShapeId), Vec<(String, String)>> = BTreeMap::new();
+    let mut union_tags: BTreeMap<&ShapeId, Vec<(String, String)>> = BTreeMap::new();
     for (at, item) in steps.iter().enumerate() {
         match item {
             VersionStep::Rename {
@@ -965,25 +994,32 @@ fn conversion(
                         fill: false,
                     });
                 }
-                for at in places(
-                    new,
-                    new_op.output.as_ref(),
-                    new_shape,
-                    operation,
-                    diagnostics,
-                ) {
-                    let text = format!(
-                        "Transform::Rename {{ at: {}, from: {}, to: {} }}",
-                        segs(&at),
-                        literal(&to_wire),
-                        literal(&from_wire)
-                    );
-                    downgrade.push(Item {
-                        at,
-                        text,
-                        hook: false,
-                        fill: false,
-                    });
+                if stream && matches!(new.shape(new_shape), Some(Shape::Union(_))) {
+                    union_tags
+                        .entry(new_shape)
+                        .or_default()
+                        .push((to_wire, from_wire));
+                } else {
+                    for at in places(
+                        new,
+                        new_op.output.as_ref(),
+                        new_shape,
+                        operation,
+                        diagnostics,
+                    ) {
+                        let text = format!(
+                            "Transform::Rename {{ at: {}, from: {}, to: {} }}",
+                            segs(&at),
+                            literal(&to_wire),
+                            literal(&from_wire)
+                        );
+                        downgrade.push(Item {
+                            at,
+                            text,
+                            hook: false,
+                            fill: false,
+                        });
+                    }
                 }
                 inside_error(new_shape, "a member renamed", diagnostics);
             }
@@ -1035,6 +1071,21 @@ fn conversion(
                 downgrade: replacement,
                 ..
             } => {
+                if matches!(new.shape(new_shape), Some(Shape::Union(_))) {
+                    if !concerns(old_shape, new_shape) {
+                        continue;
+                    }
+                    if stream
+                        && let (Some(from), Some(to)) = (
+                            wire(new, new_shape, value),
+                            wire(old, old_shape, replacement),
+                        )
+                    {
+                        inside_error(new_shape, "an added union variant", diagnostics);
+                        union_tags.entry(new_shape).or_default().push((from, to));
+                        continue;
+                    }
+                }
                 if !matches!(new.shape(new_shape), Some(Shape::Enum(_))) {
                     diagnostics.push(
                         new_shape,
@@ -1092,9 +1143,10 @@ fn conversion(
                 members,
                 ..
             } if target == operation => {
-                if models[step + 1..]
-                    .iter()
-                    .any(|model| self::operation(model, operation).is_none())
+                if !stream
+                    && models[step + 1..]
+                        .iter()
+                        .any(|model| self::operation(model, operation).is_none())
                 {
                     // A legacy handler answers with its release's errors,
                     // which the current model may not declare.
@@ -1107,13 +1159,20 @@ fn conversion(
                     );
                     continue;
                 }
-                // Errors cross as the current version's types: the error the
-                // older version knows is built as the current model declares it.
-                if current.shape(error).is_none() {
+                // Unary errors keep their current-model representation.
+                // Streams may map again at the next edge, using that release's
+                // own error types and the field names the mapping declares.
+                let (source_model, target_model, target_release) = if stream {
+                    (new, old, version.as_str())
+                } else {
+                    (current, current, "the current model")
+                };
+                if source_model.shape(error).is_none() {
+                    let source_release = if stream { next } else { "the current model" };
                     diagnostics.push(
                         error,
                         format!(
-                            "`add {}.errors {} downgrade {}`, in the migration from API version {version}, names {error}, which the current model does not have; {} is not converted across it",
+                            "`add {}.errors {} downgrade {}`, in the migration from API version {version}, names {error}, which {source_release} does not have; {} is not converted across it",
                             operation.name(),
                             error.name(),
                             replacement.name(),
@@ -1122,11 +1181,11 @@ fn conversion(
                     );
                     continue;
                 }
-                let Some(Shape::Structure(older)) = current.shape(replacement) else {
+                let Some(Shape::Structure(older)) = target_model.shape(replacement) else {
                     diagnostics.push(
                         replacement,
                         format!(
-                            "error {replacement}, which older clients get in place of {error}, is not in the current model"
+                            "error {replacement}, which older clients get in place of {error}, is not in {target_release}"
                         ),
                     );
                     continue;
@@ -1134,7 +1193,7 @@ fn conversion(
                 let mut pairs = Vec::new();
                 for (to, from) in members {
                     if let (Some(target), Some(source)) =
-                        (older.member(to), member_of(current, error, from))
+                        (older.member(to), member_of(source_model, error, from))
                         && target.required
                         && target.default.is_none()
                         && !(source.required || source.default.is_some())
@@ -1148,20 +1207,25 @@ fn conversion(
                             ),
                         );
                     }
-                    match (older.member(to), wire(current, error, from)) {
-                        (Some(to), Some(from)) => pairs.push(format!(
-                            "({}, {})",
-                            literal(&to.name),
-                            literal(&from)
-                        )),
-                        _ => diagnostics.push(
-                            replacement,
-                            format!(
-                                "the current model has no `{to}` on {} or no `{from}` on {}, which the step from API version {version} maps",
-                                replacement.name(),
-                                error.name()
-                            ),
-                        ),
+                    match (older.member(to), wire(source_model, error, from)) {
+                        (Some(to), Some(from)) => {
+                            pairs.push(format!("({}, {})", literal(&to.name), literal(&from)))
+                        }
+                        _ => {
+                            let models = if stream {
+                                "the API models have"
+                            } else {
+                                "the current model has"
+                            };
+                            diagnostics.push(
+                                replacement,
+                                format!(
+                                    "{models} no `{to}` on {} or no `{from}` on {}, which the step from API version {version} maps",
+                                    replacement.name(),
+                                    error.name()
+                                ),
+                            );
+                        }
                     }
                 }
                 let unfilled: Vec<&str> = older
@@ -1181,10 +1245,21 @@ fn conversion(
                         ),
                     );
                 }
+                let constructor = if stream {
+                    format!(
+                        "{RT}::versioning::stream_downgrade_to::<super::super::{}{}>",
+                        module_path(models, current, step),
+                        old.name_of(replacement)
+                    )
+                } else {
+                    format!(
+                        "downgrade_to::<super::super::super::{}>",
+                        current.name_of(replacement)
+                    )
+                };
                 errors.push(format!(
-                    "ErrorDowngrade {{ from: {}, to: downgrade_to::<super::super::super::{}>, members: &[{}] }}",
+                    "ErrorDowngrade {{ from: {}, to: {constructor}, members: &[{}] }}",
                     literal(&error.to_string()),
-                    current.name_of(replacement),
                     pairs.join(", ")
                 ));
             }
@@ -1520,6 +1595,33 @@ fn conversion(
                 Hook::RemoveOperation { .. } => {}
             },
             _ => {}
+        }
+    }
+    for (shape, mut tags) in union_tags {
+        tags.sort();
+        tags.dedup();
+        if tags.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            diagnostics.push(
+                shape,
+                format!("the migration from API version {version} maps one stream union tag to multiple older tags"),
+            );
+            continue;
+        }
+        let table: Vec<String> = tags
+            .iter()
+            .map(|(from, to)| format!("({}, {})", literal(from), literal(to)))
+            .collect();
+        for at in places(new, new_op.output.as_ref(), shape, operation, diagnostics) {
+            downgrade.push(Item {
+                text: format!(
+                    "Transform::MapVariant {{ at: {}, tags: &[{}] }}",
+                    segs(&at),
+                    table.join(", ")
+                ),
+                at,
+                hook: false,
+                fill: false,
+            });
         }
     }
     for ((up, shape), mut values) in maps {

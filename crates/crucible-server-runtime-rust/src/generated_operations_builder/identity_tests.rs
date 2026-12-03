@@ -184,8 +184,13 @@ async fn identity_decodes_current_types_without_either_intermediate_json_seriali
 
     // The previous empty-chain implementation really performs both JSON
     // conversions and uses the older codec before upgrading to CurrentInput.
-    let slow =
-        versioned_entry::<OldOperation, CurrentOperation>(&current, &SERVICE, &[], Arc::default());
+    let slow = versioned_entry::<OldOperation, CurrentOperation>(
+        &current,
+        &SERVICE,
+        &[],
+        Arc::default(),
+        None,
+    );
     let output = invoke(&slow).await;
     assert_eq!(
         output.as_any().downcast_ref::<OldOutput>().unwrap().value,

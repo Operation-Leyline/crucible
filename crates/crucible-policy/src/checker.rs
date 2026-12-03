@@ -190,9 +190,18 @@ impl Checker<'_> {
                     continue;
                 }
                 if !old_codes.contains(&code) {
+                    // A stream downgrade covers one declared terminal error.
+                    // Give each addition its own selector so it cannot cover
+                    // other newly reachable errors of the same operation.
+                    let id = if old_op.response_mode == crucible_ir::ir::ResponseMode::ServerStream
+                    {
+                        old_op.id.with_member(new_error.name())
+                    } else {
+                        old_op.id.clone()
+                    };
                     self.push(
                         "compatibility.error",
-                        &old_op.id,
+                        &id,
                         format!("new modelled error {code:?} can reach old clients"),
                     );
                 }
@@ -635,7 +644,7 @@ impl Checker<'_> {
             .any(|((from, _), (_, to))| from == old && *to == member.name)
     }
 
-    fn member(
+    pub(crate) fn member(
         &mut self,
         id: &ShapeId,
         new_owner: &ShapeId,

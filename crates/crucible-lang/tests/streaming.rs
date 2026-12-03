@@ -191,6 +191,8 @@ fn response_mode_changes_are_breaking_and_old_unary_snapshots_default() {
         .response_mode = ResponseMode::Unary;
     let report = crucible_policy::diff(&old, &new, &Default::default());
     assert!(format!("{report:?}").contains("response cardinality changed"));
+    let report = crucible_policy::diff(&new, &old, &Default::default());
+    assert!(format!("{report:?}").contains("response cardinality changed"));
     let unary = old
         .operations
         .iter()
@@ -200,4 +202,64 @@ fn response_mode_changes_are_breaking_and_old_unary_snapshots_default() {
     assert!(value.get("response_mode").is_none());
     let restored: crucible_ir::ir::Operation = serde_json::from_value(value).unwrap();
     assert_eq!(restored.response_mode, ResponseMode::Unary);
+}
+
+#[test]
+fn stream_item_wire_evolution_uses_output_compatibility() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models/server-stream");
+    let old = crucible_lang::load_service(&path).unwrap();
+    let mut config = crucible_policy::Config::default();
+    config.compatibility.sdk_source.value = false;
+
+    for (before, after, rule) in [
+        ("    ready: string\n", "", None),
+        (
+            "    ready: string",
+            "    ready: string\n    stopped: string",
+            Some("compatibility.enum"),
+        ),
+        ("length 1..64 }\n}", "length 1..32 }\n}", None),
+        (
+            "length 1..64 }\n}",
+            "length 1..128 }\n}",
+            Some("compatibility.constraints"),
+        ),
+        (
+            "    text: string { length 1..64 }",
+            "    text: string { length 1..64 }\n    label?: string",
+            None,
+        ),
+        (
+            "    text: string { length 1..64 }",
+            "    label: string",
+            Some("compatibility.member"),
+        ),
+        (
+            "output stream Progress\n    example \"Ready\" { output { ready: \"ready\" } }",
+            "output stream Update",
+            Some("compatibility.type"),
+        ),
+    ] {
+        let mut package = crucible_lang::load_package(&path).unwrap();
+        for file in &mut package.files {
+            if after.is_empty() {
+                file.text = file.text.replace(
+                    "    example \"Ready\" { output { ready: \"ready\" } }\n",
+                    "",
+                );
+            }
+            file.text = file.text.replace(before, after);
+        }
+        let compiled = crucible_lang::compile(&package, None);
+        assert!(compiled.service.is_some(), "{}", compiled.render());
+        let report = crucible_policy::diff(&old, compiled.service.as_ref().unwrap(), &config);
+        if let Some(rule) = rule {
+            assert!(
+                report.findings.iter().any(|finding| finding.rule == rule),
+                "{report}"
+            );
+        } else {
+            assert!(!report.has_errors(), "{report}");
+        }
+    }
 }

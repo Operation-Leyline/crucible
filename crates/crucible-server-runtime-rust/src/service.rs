@@ -353,15 +353,7 @@ impl Crucible {
                     Some(crate::Resolution::Modelled(error))
                         if job.service.not_found == Some(error.shape_id())
                 );
-                job.outcome = match job.outcome.take() {
-                    Some(Outcome::Failed(error)) => {
-                        Some(Outcome::Failed(match &job.downgrade_error {
-                            Some(downgrade) => downgrade(error),
-                            None => error,
-                        }))
-                    }
-                    other => other,
-                };
+                job.downgrade_failure();
                 let mut response = match job.outcome.take() {
                     Some(Outcome::Answered(response)) => response,
                     outcome => {

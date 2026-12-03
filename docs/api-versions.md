@@ -220,7 +220,7 @@ Host
 |---|---|---|
 | `rename S.a -> b` | `a` becomes `b` | `b` becomes `a` |
 | `require Op.input.m default v` | absent `m` becomes `v` | nothing |
-| `add Enum.V downgrade W` | nothing | `V` becomes `W` |
+| `add Enum.V downgrade W` | nothing | `V` becomes `W`. Stream item unions also support this step when the older variant can carry the payload. |
 | `add Op.errors E downgrade F { x <- y }` | nothing | error `E` becomes `F`, its members mapped |
 | `move Op from METHOD "/old"` | old route routes to `Op` | nothing |
 | `behavior Op.x` | nothing | nothing; the handler branches |
@@ -347,8 +347,8 @@ examples against the server at its version as generated tests
   current schemes (decision 73).
 - **Not converted, and reported:** a member inside a recursive shape; a
   renamed member, reshaped or retyped structure, or added or renamed enum
-  value inside an error; an enum that keys a map; `add .. downgrade` on a
-  union or intEnum; a member with its own wire encoding converted by a
+  value inside an error; an enum that keys a map; `add .. downgrade` on
+  unary unions or intEnums; a member with its own wire encoding converted by a
   hook; a step naming what its release does not have, which only an
   edited IR can hold.
 - **An operation dropped without `remove operation`** is refused at the

@@ -86,6 +86,114 @@ fn package_from(name: &str, baseline: &str, current: &str, migration: &str) -> P
     dir
 }
 
+const STREAM_BASELINE: &str = r#"
+service Shop {
+    version "v1"
+    protocol json
+    operations [Watch]
+    errors [ValidationException, InternalServerException]
+}
+
+readonly anonymous operation Watch {
+    http GET "/watch"
+    output stream Event
+    errors [OldFailure]
+}
+
+union Event { ready: string }
+
+error OldFailure {
+    status 409
+    message: string
+}
+"#;
+
+#[test]
+fn each_stream_error_needs_its_own_compatible_downgrade() {
+    let added = STREAM_BASELINE.replace("errors [OldFailure]", "errors [OldFailure, NewFailure]")
+        + "\nerror NewFailure { status 503\n detail: string }\n";
+    let migration = r#"migration "v2" from "v1" {
+        add Watch.errors NewFailure downgrade OldFailure { message <- detail }
+    }"#;
+    let valid = package_from("stream-error-valid", STREAM_BASELINE, &added, migration);
+    crucible_lang::load_versioned_service(&valid).unwrap();
+
+    let extra = added.replace(
+        "errors [OldFailure, NewFailure]",
+        "errors [OldFailure, NewFailure, OtherFailure]",
+    ) + "\nerror OtherFailure { status 429\n message: string }\n";
+    let invalid = package_from(
+        "stream-error-undeclared",
+        STREAM_BASELINE,
+        &extra,
+        migration,
+    );
+    let error = crucible_lang::load_versioned_service(&invalid).unwrap_err();
+    assert!(
+        error.contains("compatibility.error] example.shop#Watch$OtherFailure"),
+        "{error}"
+    );
+
+    let wrong_type = added.replace("detail: string", "detail: integer");
+    let invalid = package_from("stream-error-type", STREAM_BASELINE, &wrong_type, migration);
+    let error = crucible_lang::load_versioned_service(&invalid).unwrap_err();
+    assert!(
+        error.contains("cannot supply the older stream error member"),
+        "{error}"
+    );
+
+    let old = crucible_lang::load_service(&valid).unwrap();
+    let new = crucible_lang::load_service(&valid.with_extension("staging")).unwrap();
+    let mut wire_only = Config::default();
+    wire_only.compatibility.sdk_source.value = false;
+    assert!(!crucible_policy::diff(&old, &new, &wire_only).has_errors());
+    assert!(crucible_policy::diff(&old, &new, &Config::default()).has_errors());
+}
+
+#[test]
+fn stream_union_addition_requires_a_compatible_payload() {
+    let added = STREAM_BASELINE.replace(
+        "union Event { ready: string }",
+        "union Event { ready: string, progress: string }",
+    );
+    let migration = r#"migration "v2" from "v1" { add Event.progress downgrade ready }"#;
+    let valid = package_from("stream-union-valid", STREAM_BASELINE, &added, migration);
+    let model = crucible_lang::load_versioned_service(&valid).unwrap();
+    let previous = &model.versions[0].service;
+    let item = previous.operations[0].output.as_ref().unwrap();
+    assert!(
+        previous
+            .shape(item)
+            .unwrap()
+            .members()
+            .iter()
+            .all(|m| m.name != "progress")
+    );
+
+    let wrong_type = added.replace("progress: string", "progress: integer");
+    let invalid = package_from("stream-union-type", STREAM_BASELINE, &wrong_type, migration);
+    let error = crucible_lang::load_versioned_service(&invalid).unwrap_err();
+    assert!(error.contains("cannot supply the older variant"), "{error}");
+}
+
+#[test]
+fn a_route_migration_cannot_cover_a_cardinality_change() {
+    let unary = STREAM_BASELINE
+        .replace("output stream Event", "output { ready: string }")
+        .replace("/watch", "/new");
+    let dir = package_from(
+        "stream-cardinality",
+        STREAM_BASELINE,
+        &unary,
+        r#"migration "v2" from "v1" { move Watch from GET "/watch" }"#,
+    );
+    let error = crucible_lang::load_versioned_service(&dir).unwrap_err();
+    assert!(
+        error.contains("response cardinality changed between unary and streaming"),
+        "{error}"
+    );
+}
+
 /// An enum whose second value's wire value spells the first's symbol.
 const COLOR: &str = "\nenum Color { RED = \"r\", SPECIAL = \"RED\" }\n";
 

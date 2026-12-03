@@ -1,0 +1,8 @@
+schema_version = 1
+
+[model]
+namespace = "example.versionedStreams"
+imports = ["crucible.errors"]
+
+[model.baseline]
+path = "releases/v2.json"

@@ -1,12 +1,38 @@
 use crate::checker::Checker;
-use crate::{Config, Report};
-use crucible_ir::ir::Service;
+use crate::direction::Direction;
+use crate::{Config, Report, Severity};
+use crucible_ir::ir::{Member, Service};
 use crucible_ir::{Audience, ShapeId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Members renamed between two releases: `(old structure, old member)` to
 /// `(new structure, new member)`.
 pub type Renames = BTreeMap<(ShapeId, String), (ShapeId, String)>;
+
+/// Whether a migration can copy a response member's JSON from a newer
+/// producer into an older member, including nested shapes.
+pub fn output_member_compatible(old: (&Service, &Member), new: (&Service, &Member)) -> bool {
+    let mut checker = Checker {
+        old: old.0,
+        new: new.0,
+        external_old: None,
+        full_new: new.0,
+        renames: &Renames::new(),
+        retypes: &BTreeMap::new(),
+        severity: Severity::Error,
+        report: Report::default(),
+        seen: BTreeSet::new(),
+    };
+    checker.member(
+        &old.1.target,
+        &new.1.target,
+        old.1,
+        new.1,
+        Direction::Output,
+        None,
+    );
+    !checker.report.has_errors()
+}
 
 /// Compare old clients against a new service, and optionally the model's SDK symbols.
 /// Unsupported wire families produce a finding instead of a compatibility pass.

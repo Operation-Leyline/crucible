@@ -178,6 +178,15 @@ impl Job {
         });
     }
 
+    pub(crate) fn downgrade_failure(&mut self) {
+        if matches!(self.outcome, Some(Outcome::Failed(_)))
+            && let Some(downgrade) = self.downgrade_error.take()
+            && let Some(Outcome::Failed(error)) = self.outcome.take()
+        {
+            self.outcome = Some(Outcome::Failed((downgrade.apply)(error)));
+        }
+    }
+
     /// Replaces a failure, as an exception translator does. Ignored when the
     /// operation succeeded.
     pub fn replace_error(&mut self, error: Error) {
@@ -297,9 +306,11 @@ impl Job {
                 _ => Resolution::Framework(framework.clone()),
             };
         }
-        let modelled = self
-            .errors
-            .and_then(|release| (release.classify)(error.get_ref()))
+        let modelled = crate::versioning::historical_stream_error(error)
+            .or_else(|| {
+                self.errors
+                    .and_then(|release| (release.classify)(error.get_ref()))
+            })
             .or_else(|| (self.service.classify)(error.get_ref()));
         match modelled {
             // The service's designated not-found error is its answer for a
@@ -308,7 +319,10 @@ impl Job {
             // (`requires none`) is a 404, not an internal error.
             Some(modelled)
                 if self
-                    .operation()
+                    .downgrade_error
+                    .as_ref()
+                    .and_then(|downgrade| downgrade.stream_handler)
+                    .or_else(|| self.operation())
                     .is_none_or(|op| op.declares(modelled.info().name))
                     || self.service.not_found == Some(modelled.shape_id()) =>
             {
