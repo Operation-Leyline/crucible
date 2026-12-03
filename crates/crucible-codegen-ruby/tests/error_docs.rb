@@ -19,6 +19,7 @@ serving = Thread.new do
       headers = "HTTP/1.1 #{test.fetch('status')} Fixture\r\nConnection: close\r\nContent-Length: #{test.fetch('body').bytesize}\r\nx-request-id: documentation-consumer\r\n"
       headers << "x-crucible-error: #{test['identity']}\r\n" unless test['identity'].nil?
       headers << "X-Error-Reason: #{test['header']}\r\n" unless test['header'].nil?
+      headers << "X-Labels: #{test['labelsHeader']}\r\n" unless test['labelsHeader'].nil?
       socket.write(headers + "\r\n" + test.fetch('body'))
     ensure
       socket.close
@@ -35,6 +36,8 @@ begin
     if test.fetch('status') == 200
       output = client.inspect_value
       raise "#{test['name']}: output reason" unless output.detail == 'from body' && output.reason == expected_reason
+      expected_labels = test['labelsHeader'].nil? ? ErrorDocs::Runtime::UNSET : %w[first second]
+      raise "#{test['name']}: output labels" unless output.labels == expected_labels
       next
     end
     begin
