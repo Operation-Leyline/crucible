@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ChannelError, connectRunnerChannel } from "./generated-channels/src/index.js";
+import { channelBigInteger, fromWire, parseJson, toWire } from "./generated-channels/src/runtime.js";
 
 const endpoint = "https://runner.example";
 const protocol = "crucible.json.v1";
@@ -136,3 +137,10 @@ test("credential cancellation and bounded reconnect stop without leaking a socke
     channel.close();
   }
 }));
+
+
+test("channel big integers enforce the Rust wire digit limit before expanding exponents", () => {
+  assert.equal(fromWire(channelBigInteger, parseJson("1e9999")), 10n ** 9999n);
+  assert.throws(() => fromWire(channelBigInteger, parseJson("1e10000")), /outside range/);
+  assert.throws(() => toWire(channelBigInteger, 10n ** 10000n), /outside range/);
+});

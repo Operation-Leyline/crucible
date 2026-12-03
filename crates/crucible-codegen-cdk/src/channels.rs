@@ -24,7 +24,7 @@ export class {class} extends Construct {{
     super(scope, id);
     const {{ api, stage }} = deployChannel(this, {name}, props);
     this.url = `${{api.attrApiEndpoint}}/${{stage.ref}}`;
-    this.managementUrl = `https://${{api.ref}}.execute-api.${{Stack.of(this).region}}.${{Stack.of(this).urlSuffix}}/${{stage.ref}}`;
+    this.managementUrl = `https://${{api.ref}}.execute-api.${{Stack.of(this).region}}.${{Stack.of(this).urlSuffix}}/${{stage.stageName}}`;
   }}
 }}"
         )

@@ -1,5 +1,8 @@
 // Static checks for the channel's lowered member constraints. They consume
 // native values after conversion and the exact wire values for uniqueness.
+// Match the Rust wire decoder and reject exponent expansion before allocating it.
+export const channelBigInteger: Schema = { kind: "bigInteger", maxDigits: 10_000 };
+
 type ChannelChecks = {
   minLength?: number;
   maxLength?: number;

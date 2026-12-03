@@ -176,7 +176,8 @@ export type TimestampFormat = "date-time" | "http-date" | "epoch-seconds";
 /** Static wire conversion and validation metadata emitted from the lowered IR. */
 export type Schema =
   | { readonly kind: "checked"; readonly schema: Schema; readonly check: (native: unknown, wire: unknown) => void }
-  | { readonly kind: "string" | "boolean" | "document" | "blob" | "bigInteger" | "bigDecimal" }
+  | { readonly kind: "string" | "boolean" | "document" | "blob" | "bigDecimal" }
+  | { readonly kind: "bigInteger"; readonly maxDigits?: number }
   | { readonly kind: "number" }
   | { readonly kind: "integer"; readonly bits: 8 | 16 | 32 | 64 }
   | { readonly kind: "timestamp"; readonly format: TimestampFormat }
@@ -234,7 +235,7 @@ class JsonNumber {
   constructor(readonly text: string) {}
 }
 
-function exactInteger(value: unknown, bits: 8 | 16 | 32 | 64 | undefined, encoding: boolean): bigint {
+function exactInteger(value: unknown, bits: 8 | 16 | 32 | 64 | undefined, encoding: boolean, maxDigits = Infinity): bigint {
   if (encoding && ((bits === 64 || bits === undefined) ? typeof value !== "bigint" : typeof value !== "number")) {
     throw new TypeError((bits === 64 || bits === undefined) ? "an exact integer is a bigint" : "an integer is a number");
   }
@@ -251,14 +252,14 @@ function exactInteger(value: unknown, bits: 8 | 16 | 32 | 64 | undefined, encodi
   if (digits.length === 0) return 0n;
   const shift = Number(match[4] ?? "0") - (match[3]?.length ?? 0);
   if (!Number.isSafeInteger(shift)) throw new TypeError("integer outside range");
+  const digitLimit = bits === undefined ? maxDigits : 19;
+  if (digits.length + shift > digitLimit) throw new TypeError("integer outside range");
   if (shift < 0) {
     if (-shift >= digits.length || !/^0*$/.test(digits.slice(shift))) throw new TypeError("fractional integer");
     digits = digits.slice(0, shift);
   } else {
-    if (bits !== undefined && digits.length + shift > 19) throw new TypeError("integer outside range");
     digits += "0".repeat(shift);
   }
-  if (bits !== undefined && digits.length > 19) throw new TypeError("integer outside range");
   const result = BigInt(match[1] + digits);
   if (bits === undefined) return result;
   const maximum = 1n << BigInt(bits - 1);
@@ -301,7 +302,7 @@ export function toWire(schema: Schema | undefined, value: unknown): unknown {
       schema.check(value, wire);
       return wire;
     }
-    case "bigInteger": return exactInteger(value, undefined, true);
+    case "bigInteger": return exactInteger(value, undefined, true, schema.maxDigits);
     case "bigDecimal":
       if (!(value instanceof Decimal)) throw new TypeError("a bigDecimal is a Decimal");
       return new JsonNumber(value.toString());
@@ -336,7 +337,7 @@ export function fromWire(schema: Schema | undefined, value: unknown): unknown {
       schema.check(native, value);
       return native;
     }
-    case "bigInteger": return exactInteger(value, undefined, false);
+    case "bigInteger": return exactInteger(value, undefined, false, schema.maxDigits);
     case "bigDecimal":
       if (!(value instanceof JsonNumber) && typeof value !== "number" && typeof value !== "bigint") throw new TypeError("expected decimal number");
       return new Decimal(value instanceof JsonNumber ? value.text : String(value));

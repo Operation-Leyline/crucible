@@ -19,10 +19,10 @@ pub(super) fn negotiate(headers: &mut HeaderMap) -> Result<bool, ()> {
         for offer in value.to_str().map_err(|_| ())?.split(',').map(str::trim) {
             if offer == PROTOCOL {
                 protocol = true;
-            } else if let Some(encoded) = offer.strip_prefix(BEARER) {
-                if credential.replace(encoded).is_some() {
-                    return Err(());
-                }
+            } else if let Some(encoded) = offer.strip_prefix(BEARER)
+                && credential.replace(encoded).is_some()
+            {
+                return Err(());
             }
         }
     }

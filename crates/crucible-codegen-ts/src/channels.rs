@@ -78,13 +78,19 @@ pub(crate) fn emit(service: &Service, endpoint: Option<&str>) -> String {
         }
     }
     let mut out = format!(
-        "{}import type * as m from \"./models.js\";\nimport type {{ ChannelConfig, ChannelConnection, Schema }} from \"./runtime.js\";\nimport {{ bigDecimal, bigInteger, blob, boolean, checked, document, integer, list, map, number, openChannel, parseJson, string, structure, timestamp, union }} from \"./runtime.js\";\n",
+        "{}import type * as m from \"./models.js\";\nimport type {{ ChannelConfig, ChannelConnection, Schema }} from \"./runtime.js\";\nimport {{ bigDecimal, blob, boolean, channelBigInteger, checked, document, integer, list, map, number, openChannel, parseJson, string, structure, timestamp, union }} from \"./runtime.js\";\n",
         crate::HEADER
     );
     for id in seen {
         let shape = service.shape(id).unwrap();
         let member_schema = |member: &Member| {
-            let name = schemas::body_schema(service, &converting, member).unwrap();
+            let name = if matches!(service.shape(&member.target), Some(Shape::Simple(simple))
+                if simple.kind == SimpleKind::BigInteger)
+            {
+                "channelBigInteger".to_owned()
+            } else {
+                schemas::body_schema(service, &converting, member).unwrap()
+            };
             let mut checks = member_checks(service, member);
             if let Some(Shape::Map(map)) = service.shape(&member.target) {
                 let key = member_checks(service, &map.key);
