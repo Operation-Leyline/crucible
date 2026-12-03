@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use crucible_ir::ir::{AuthScheme, Service, Shape};
-use crucible_ir::{Audience, Feature};
+use crucible_ir::ir::{ApiVersion, AuthScheme, Hook, Service, Shape, VersionStep};
+use crucible_ir::{Audience, Diagnostics, Feature};
 use crucible_policy::diff;
 
 fn model(name: &str) -> PathBuf {
@@ -384,4 +384,89 @@ fn recursive_server_message_envelopes_can_add_variants() {
     ]);
     let report = diff(&old, &new, &Default::default());
     assert!(report.findings.is_empty(), "{report:?}");
+}
+
+#[test]
+fn hiding_a_server_message_variant_breaks_the_public_channel() {
+    let old = edited(&[]);
+    let new = edited(&[("    offer: string", "    internal offer: string")]);
+    let report = diff(&old, &new, &Default::default());
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.rule == "compatibility.channel-message"
+                && finding.shape == "example.channels#RunnerEvent$offer"
+                && finding
+                    .message
+                    .contains("server message variant was removed")
+        }),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn a_type_only_reached_by_channels_is_removed_from_the_http_sdk() {
+    let old = edited(&[(
+        "http GET \"/ping\"",
+        "http GET \"/ping\"\n    output { event: RunnerEvent }",
+    )]);
+    let new = edited(&[]);
+    assert!(new.shape(&new.channels[0].server_message).is_some());
+    let report = diff(&old, &new, &Default::default());
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.rule == "compatibility.sdk"
+                && finding.shape == "example.channels#RunnerEvent"
+                && finding
+                    .message
+                    .contains("now reached only through channels")
+        }),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn a_release_projection_keeps_channel_roots_and_channel_only_auth_schemes() {
+    let older = edited(&[]);
+    let newer = edited(&[
+        ("version \"1\"", "version \"2\""),
+        ("RunnerEvent", "JobEvent"),
+    ]);
+    // Exercise the IR's root redirection directly. The DSL restricts
+    // `reshape` to structures, while undo works with shape IDs.
+    let release = ApiVersion {
+        name: older.version.clone(),
+        service: Box::new(older.clone()),
+        steps: vec![VersionStep::Hooked {
+            kind: "reshape".into(),
+            operations: Vec::new(),
+            hook: Hook::Reshape {
+                old: older.channels[0].server_message.clone(),
+                new: newer.channels[0].server_message.clone(),
+                members: Vec::new(),
+                into: String::new(),
+            },
+            is_async: false,
+            docs: None,
+        }],
+        release: Box::new(older),
+        sunset: None,
+        sunset_docs: None,
+        docs: None,
+        retired: Vec::new(),
+        restored: Vec::new(),
+        external: false,
+    };
+    let mut errors = Diagnostics::default();
+    let projected =
+        crucible_ir::versions::undo(&newer, &release, &mut errors, &mut Diagnostics::default());
+    assert!(errors.is_empty(), "{errors}");
+    let external = crucible_ir::project(&projected, Audience::External).unwrap();
+    let [channel] = external.channels.as_slice() else {
+        panic!("expected the public channel in the older release");
+    };
+    assert_eq!(channel.server_message.name(), "RunnerEvent");
+    assert!(external.shape(&channel.server_message).is_some());
+    assert!(external.shape(&newer.channels[0].server_message).is_none());
+    assert!(external.auth.is_empty());
+    assert_eq!(external.auth_schemes[&channel.auth[0]], AuthScheme::Bearer);
 }
