@@ -10,15 +10,17 @@ static class Program
     static void Check(bool value, string message) { if (!value) throw new Exception(message); }
     sealed class Handler : HttpMessageHandler
     {
-        public string Expected = "";
+        public string? Expected;
+        public string ExpectedBody = "PNG";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            var body = Encoding.UTF8.GetString(await request.Content!.ReadAsByteArrayAsync(token));
-            Check(body == "PNG", "payload body: " + body);
+            var body = request.Content is null ? "" : Encoding.UTF8.GetString(await request.Content.ReadAsByteArrayAsync(token));
+            Check(body == ExpectedBody, "payload body: " + body);
             var values = new List<string>();
             if (request.Headers.TryGetValues("Content-Type", out var requestValues)) values.AddRange(requestValues);
-            if (request.Content.Headers.TryGetValues("Content-Type", out var contentValues)) values.AddRange(contentValues);
-            Check(values.Count == 1 && values[0] == Expected, $"Content-Type = [{string.Join(", ", values)}], want {Expected}");
+            if (request.Content is not null && request.Content.Headers.TryGetValues("Content-Type", out var contentValues)) values.AddRange(contentValues);
+            Check(Expected is null ? values.Count == 0 : values.Count == 1 && values[0] == Expected,
+                $"Content-Type = [{string.Join(", ", values)}], want {Expected}");
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
         }
     }
@@ -38,6 +40,11 @@ static class Program
             if (modelled is not null) input.ContentType = modelled;
             await client.UploadAsync(input);
         }
+        using var documentHttp = new HttpClient(new Handler { ExpectedBody = "" });
+        using var documentClient = new PayloadBindingsClient(new() { Endpoint = "https://example.test", HttpClient = documentHttp });
+        var document = new PutDocumentInput { Document = null };
+        Check(document.DocumentPresence.IsNull, "the unmarked payload must be explicitly null in the input");
+        await documentClient.PutDocumentAsync(document);
         Console.WriteLine("C# payload Content-Type precedence passed");
     }
 }

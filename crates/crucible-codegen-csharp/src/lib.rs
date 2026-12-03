@@ -8,7 +8,7 @@ use crucible_codegen_common::documentation as docs;
 use crucible_ir::ir::{DocNotes, Operation, Service, Shape, SimpleKind};
 use crucible_ir::{Diagnostics, ShapeId};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 pub use surface::{guide_document, surface};
 
 pub struct Options {
@@ -401,6 +401,37 @@ fn collection_cycle(service: &Service, id: &ShapeId, stack: &mut BTreeSet<ShapeI
     stack.remove(id);
     cycle
 }
+
+fn clear_methods<'a>(shape: &'a Shape, name: &str) -> BTreeMap<&'a str, String> {
+    let Shape::Structure(s) = shape else {
+        return BTreeMap::new();
+    };
+    if !s.members.iter().any(|member| member.clearable) {
+        return BTreeMap::new();
+    }
+    let mut used = BTreeSet::from([name.to_string()]);
+    for member in &s.members {
+        let name = field(&member.name);
+        if presence(shape, member) {
+            used.insert(format!("{name}Presence"));
+        }
+        used.insert(name);
+    }
+    s.members
+        .iter()
+        .filter(|member| member.clearable)
+        .map(|member| {
+            let base = format!("Clear{}", field(&member.name));
+            let mut method = base.clone();
+            let mut suffix = 2;
+            while !used.insert(method.clone()) {
+                method = format!("{base}{suffix}");
+                suffix += 1;
+            }
+            (member.name.as_str(), method)
+        })
+        .collect()
+}
 pub fn capabilities() -> crucible_ir::Capabilities {
     use crucible_ir::Feature;
     crucible_ir::Capabilities::new([
@@ -410,6 +441,7 @@ pub fn capabilities() -> crucible_ir::Capabilities {
         Feature::BigDecimal,
         Feature::Sparse,
         Feature::NonBlobPayload,
+        Feature::Clearable,
         Feature::MediaTypeHeaders,
         Feature::ErrorPayload,
         Feature::ErrorDocumentation,
@@ -688,6 +720,7 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
                         String::new()
                     }
                 ));
+                let clear_methods = clear_methods(shape, name);
                 for m in &s.members {
                     let t = ty(service, &m.target, ns);
                     let f = field(&m.name);
@@ -731,6 +764,15 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
                             &[],
                         ));
                         model.push_str(&format!("    public global::{ns}.Optional<{t}> @{f}Presence {{ get; set; }}\n{member_doc}    public {t}? @{f} {{ get => @{f}Presence.IsSet && !@{f}Presence.IsNull ? @{f}Presence.Value : ({t}?)null; set => @{f}Presence = value is null ? global::{ns}.Optional<{t}>.Null : global::{ns}.Optional<{t}>.Of(value{unwrap}); }}\n"));
+                        if let Some(method) = clear_methods.get(m.name.as_str()) {
+                            model.push_str(&xmldoc(
+                                "    ",
+                                Some(&format!("Sends explicit null for `{}`.", m.name)),
+                                &[],
+                                &[],
+                            ));
+                            model.push_str(&format!("    public void {method}() => @{f}Presence = global::{ns}.Optional<{t}>.Null;\n"));
+                        }
                     } else {
                         let member_summary = m
                             .docs

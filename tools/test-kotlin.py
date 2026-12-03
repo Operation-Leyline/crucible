@@ -1,11 +1,11 @@
 """Install a Kotlin SDK jar, then compile and exercise a separate coroutine consumer."""
 import os
-from sdk_test_support import version_header_model
 from pathlib import Path
 import shutil
 import tempfile
 import xml.etree.ElementTree as ET
-from sdk_test_support import ROOT, describe_sdk, run, snippets, weather
+from sdk_clearable import endpoint as clearable_endpoint, model as clearable_model
+from sdk_test_support import ROOT, describe_sdk, run, snippets, version_header_model, weather
 from sdk_conformance_model import qualification_model
 from sdk_cru_packages import add_operations, copy_package, rename_shapes, replace_once, write_package
 
@@ -71,8 +71,7 @@ def large_package(output):
         "readonly operation Read {\n    http GET \"/\"\n    output {\n" + members + "    }\n}\n\n" + records)})
 
 
-def error_documentation(output):
-    package = output / "error-docs-sdk"
+def error_documentation_model(output):
     model = version_header_model(output)
     replace_once(model, "BlobPayloadError, DocumentPayloadError]",
                  "BlobPayloadError, DocumentPayloadError, RequestIdPayloadError]")
@@ -85,36 +84,47 @@ error RequestIdPayloadError {
     requestId: document
 }
 """)
+    return model
+
+
+def consume(output, model, artifact, package_name, main_file, *args):
+    package = output / f"{artifact}-sdk"
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "kotlin",
         str(model), "--out", str(package),
-        "--group-id", "example", "--artifact-id", "error-docs", "--package-name", "example.error_docs",
+        "--group-id", "example", "--artifact-id", artifact, "--package-name", package_name,
         "--package-version", "0.0.0-test")
     run(MAVEN, "-q", REPO, "install", cwd=package)
-    consumer = output / "error-docs-consumer"
-    source = consumer / "src/main/kotlin/example/error_docs"
+    consumer = output / f"{artifact}-consumer"
+    source = consumer / "src/main/kotlin" / Path(*package_name.split("."))
     source.mkdir(parents=True)
-    shutil.copyfile(ROOT / "crates/crucible-codegen-kotlin/tests/ErrorDocumentation.kt", source / "ErrorDocumentation.kt")
+    shutil.copyfile(ROOT / "crates/crucible-codegen-kotlin/tests" / f"{main_file}.kt", source / f"{main_file}.kt")
     ns = "{http://maven.apache.org/POM/4.0.0}"
     ET.register_namespace("", ns[1:-1])
     pom = ET.parse(package / "pom.xml")
-    pom.getroot().find(ns + "artifactId").text = "error-docs-consumer"
+    pom.getroot().find(ns + "artifactId").text = consumer.name
     configuration = pom.getroot().find(".//" + ns + "configuration")
     configuration.find(ns + "jvmTarget").text = "17"
-    args = configuration.find(ns + "args")
-    args.remove(args.find(ns + "arg"))
+    compiler_args = configuration.find(ns + "args")
+    compiler_args.remove(compiler_args.find(ns + "arg"))
     pom.getroot().find(ns + "build").find(ns + "sourceDirectory").text = "src/main/kotlin"
     dependency = ET.SubElement(pom.getroot().find(ns + "dependencies"), ns + "dependency")
-    for name, value in [("groupId", "example"), ("artifactId", "error-docs"), ("version", "0.0.0-test")]:
+    for name, value in [("groupId", "example"), ("artifactId", artifact), ("version", "0.0.0-test")]:
         ET.SubElement(dependency, ns + name).text = value
     pom.write(consumer / "pom.xml", encoding="utf-8", xml_declaration=True)
     run(MAVEN, "-q", REPO, "package", "dependency:copy-dependencies", cwd=consumer)
-    jar = next((consumer / "target").glob("error-docs-consumer-*.jar"))
+    jar = next((consumer / "target").glob(f"{consumer.name}-*.jar"))
     classpath = os.pathsep.join([str(jar), str(consumer / "target/dependency/*")])
-    run("java", "-cp", classpath, "example.error_docs.ErrorDocumentationKt")
+    run("java", "-cp", classpath, f"{package_name}.{main_file}Kt", *args)
+
+
+def clearable(output):
+    with clearable_endpoint() as endpoint:
+        consume(output, clearable_model(output), "clearable", "example.clearable", "Clearable", endpoint)
 
 
 def qualify(output):
-    error_documentation(output)
+    consume(output, error_documentation_model(output), "error-docs", "example.error_docs", "ErrorDocumentation")
+    clearable(output)
     package = output / "sdk"
     model_path = qualification_model(output)
     (model_path / "builder-defaults.cru").write_text(BUILDER_DEFAULTS, encoding="utf-8", newline="\n")
@@ -180,34 +190,35 @@ public final class JavaEnumConsumer {
 
 def check_snippets(output, package, model_path):
     """The crucible.sdks/1 snippets (docs/docs.md, "Snippets") compile against
-    the packages they call: weather as installed above (from `model_path`), and
-    samples, generated and installed with the options it is described with.
-    Every snippet declares `main`, so each is compiled in a package of its own,
-    which a pasted snippet does not need."""
-    samples = output / "samples"
-    run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "kotlin",
-        "tests/models/samples", "--out", str(samples), "--group-id", "example",
-        "--artifact-id", "samples-kotlin", "--package-name", "example.samples",
-        "--package-version", "0.0.0-test")
-    run(MAVEN, "-q", REPO, "install", cwd=samples)
-    project = output / "snippets"
-    count = 0
-    for model, path, table in (
+    independent SDK packages. Each snippet declares `main` in its own package."""
+    cases = [
         ("weather", model_path,
          '[sdk.kotlin]\nout = "generated/kotlin"\npackage = "example.weather"\ngroup_id = "example"\n'
          'artifact_id = "weather-kotlin"\n'),
-        ("samples", ROOT / "tests/models/samples",
-         '[sdk.kotlin]\nout = "generated/kotlin"\npackage = "example.samples"\ngroup_id = "example"\n'
-         'artifact_id = "samples-kotlin"\n'),
-    ):
-        for _, operation, variant, text in snippets(describe_sdk(table, path)):
+    ]
+    artifacts = ["weather-kotlin"]
+    for model, name in (("samples", "samples"), ("clearable-snippets", "clearable")):
+        output_sdk = output / model
+        path = ROOT / "tests/models" / model
+        artifact = name + "-kotlin"
+        run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "kotlin",
+            str(path), "--out", str(output_sdk), "--group-id", "example",
+            "--artifact-id", artifact, "--package-name", f"example.{name}", "--package-version", "0.0.0-test")
+        run(MAVEN, "-q", REPO, "install", cwd=output_sdk)
+        table = (f'[sdk.kotlin]\nout = "generated/kotlin"\npackage = "example.{name}"\n'
+                 f'group_id = "example"\nartifact_id = "{artifact}"\n')
+        cases.append((name, path, table))
+        artifacts.append(artifact)
+    project = output / "snippets"
+    for model, path, table in cases:
+        examples = list(snippets(describe_sdk(table, path)))
+        if not examples:
+            raise RuntimeError(f"no Kotlin snippets described for {path.name}")
+        for _, operation, variant, text in examples:
             name = f"{operation}{'Pages' if variant == 'pages' else ''}".lower()
             source = project / "src/main/kotlin/snippets" / model / f"{name}.kt"
             source.parent.mkdir(parents=True, exist_ok=True)
             source.write_text(f"package snippets.{model}.{name}\n\n{text}", encoding="utf-8")
-            count += 1
-    if count == 0:
-        raise RuntimeError("no Kotlin snippets described")
     ns = "{http://maven.apache.org/POM/4.0.0}"
     pom = ET.parse(package / "pom.xml")
     pom.getroot().find(ns + "artifactId").text = "kotlin-snippets"
@@ -215,7 +226,7 @@ def check_snippets(output, package, model_path):
     configuration.find(ns + "jvmTarget").text = "17"
     configuration.find(ns + "args").remove(configuration.find(ns + "args").find(ns + "arg"))
     pom.getroot().find(ns + "build").find(ns + "sourceDirectory").text = "src/main/kotlin"
-    for artifact in ("weather-kotlin", "samples-kotlin"):
+    for artifact in artifacts:
         dependency = ET.SubElement(pom.getroot().find(ns + "dependencies"), ns + "dependency")
         for name, value in [("groupId", "example"), ("artifactId", artifact), ("version", "0.0.0-test")]:
             ET.SubElement(dependency, ns + name).text = value

@@ -7,7 +7,7 @@ use crucible_codegen_common::documentation as docs;
 use crucible_ir::ir::{DocNotes, Operation, Service, Shape, SimpleKind};
 use crucible_ir::{Diagnostics, ShapeId};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use surface::{guide_document, surface};
 
@@ -149,6 +149,34 @@ pub(crate) fn member_field(text: &str, package: &str) -> String {
     } else {
         name
     }
+}
+
+/// Zero-argument clear methods can overload a one-argument member setter.
+fn clear_methods<'a>(
+    s: &'a crucible_ir::ir::Structure,
+    package: &str,
+) -> BTreeMap<&'a str, String> {
+    let mut used = BTreeSet::new();
+    s.members
+        .iter()
+        .filter(|member| member.clearable)
+        .map(|member| {
+            let field = member_field(&member.name, package);
+            let mut chars = field.chars();
+            let base = format!(
+                "clear{}{}",
+                chars.next().expect("member").to_ascii_uppercase(),
+                chars.as_str()
+            );
+            let mut method = base.clone();
+            let mut suffix = 2;
+            while !used.insert(method.clone()) {
+                method = format!("{base}{suffix}");
+                suffix += 1;
+            }
+            (member.name.as_str(), method)
+        })
+        .collect()
 }
 pub(crate) fn accessor(name: &str, error: bool) -> String {
     if error
@@ -549,6 +577,7 @@ pub fn capabilities() -> crucible_ir::Capabilities {
         Feature::BigInteger,
         Feature::BigDecimal,
         Feature::NonBlobPayload,
+        Feature::Clearable,
         Feature::ErrorPayload,
         Feature::MediaTypeHeaders,
         Feature::ErrorDocumentation,
@@ -943,6 +972,7 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
                     &[],
                 ));
                 builder.push_str("            public Builder() {}\n");
+                let clear_methods = clear_methods(s, package);
                 for (index, m) in s.members.iter().enumerate() {
                     let t = ty(service, &m.target, package);
                     let f = member_field(&m.name, package);
@@ -1013,6 +1043,15 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
                         ],
                     ));
                     builder.push_str(&format!("            public Builder {f}({t} item) {{ {clear}{set_default}value.{f} = {assigned}; return this; }}\n"));
+                    if let Some(method) = clear_methods.get(m.name.as_str()) {
+                        builder.push_str(&javadoc(
+                            "            ",
+                            None,
+                            &[format!("Sends explicit null for {}.", code(&m.name))],
+                            &["@return this builder".to_string()],
+                        ));
+                        builder.push_str(&format!("            public Builder {method}() {{ value.{f} = {package}.OptionalValue.of(null); return this; }}\n"));
+                    }
                 }
                 builder.push_str(&javadoc(
                     "            ",

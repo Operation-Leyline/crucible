@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 from sdk_test_support import describe_sdk, generator_command, snippets
+from sdk_clearable import endpoint as clearable_endpoint, model as clearable_model
 
 ROOT = Path(__file__).resolve().parents[1]
 GO = os.environ.get("GO", "go")
@@ -19,7 +20,24 @@ def run(*args, **kwargs):
     subprocess.run(generator_command(args), cwd=kwargs.pop("cwd", ROOT), check=True, **kwargs)
 
 
+def clearable(output):
+    package = output / "clearable-sdk"
+    run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "go",
+        str(clearable_model(output)), "--out", str(package),
+        "--module-path", "example.com/clearable", "--package-name", "clearable")
+    consumer = output / "clearable-consumer"
+    consumer.mkdir()
+    (consumer / "go.mod").write_text(
+        'module example.com/clearable-consumer\n\ngo 1.24.0\n'
+        'require example.com/clearable v0.0.0\n'
+        'replace example.com/clearable => ../clearable-sdk\n', encoding="utf-8")
+    shutil.copyfile(ROOT / "crates/crucible-codegen-go/tests/clearable_test.go", consumer / "clearable_test.go")
+    with clearable_endpoint() as endpoint:
+        run(GO, "test", "-count=1", "-v", "./...", cwd=consumer, env=dict(os.environ, CLEARABLE_URL=endpoint))
+
+
 def qualify(output):
+    clearable(output)
     error_docs = output / "error-docs"
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "go",
         str(version_header_model(output)), "--out", str(error_docs),
@@ -177,34 +195,35 @@ func main() {
 
 def check_snippets(output):
     """The crucible.sdks/1 snippets (docs/docs.md, "Snippets") compile against
-    the modules they call: weather as `sdk` above is generated, and samples
-    with the same options, each `package main` in its own directory."""
-    samples = output / "samples"
-    run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "go",
-        "tests/models/samples", "--out", str(samples),
-        "--module-path", "example.com/samples", "--package-name", "samples")
+    independent SDK modules, each `package main` in its own directory."""
+    for model, package in (("samples", "samples"), ("clearable-snippets", "clearable")):
+        run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "go",
+            f"tests/models/{model}", "--out", str(output / model),
+            "--module-path", f"example.com/{package}", "--package-name", package)
     consumer = output / "snippets"
     consumer.mkdir()
     (consumer / "go.mod").write_text(
         "module example.com/snippets\n\ngo 1.24.0\n"
-        "require (\n\texample.com/weather v0.0.0\n\texample.com/samples v0.0.0\n)\n"
+        "require (\n\texample.com/weather v0.0.0\n\texample.com/samples v0.0.0\n\texample.com/clearable v0.0.0\n)\n"
         "replace example.com/weather => ../sdk\n"
-        "replace example.com/samples => ../samples\n", encoding="utf-8")
-    count = 0
+        "replace example.com/samples => ../samples\n"
+        "replace example.com/clearable => ../clearable-snippets\n", encoding="utf-8")
     for model, table in (
         (ROOT / "tests/models/weather",
          '[sdk.go]\nout = "generated/go"\npackage = "weather"\nmodule_path = "example.com/weather"\n'
          'endpoint = "https://weather.example"\n'),
         (ROOT / "tests/models/samples",
          '[sdk.go]\nout = "generated/go"\npackage = "samples"\nmodule_path = "example.com/samples"\n'),
+        (ROOT / "tests/models/clearable-snippets",
+         '[sdk.go]\nout = "generated/go"\npackage = "clearable"\nmodule_path = "example.com/clearable"\n'),
     ):
-        for _, operation, variant, text in snippets(describe_sdk(table, model)):
+        examples = list(snippets(describe_sdk(table, model)))
+        if not examples:
+            raise RuntimeError(f"no Go snippets described for {model.name}")
+        for _, operation, variant, text in examples:
             directory = consumer / model.name / f"{operation}-{variant}".lower()
             directory.mkdir(parents=True)
             (directory / "main.go").write_text(text, encoding="utf-8")
-            count += 1
-    if count == 0:
-        raise RuntimeError("no Go snippets described")
     run(GO, "vet", "./...", cwd=consumer)
 
 

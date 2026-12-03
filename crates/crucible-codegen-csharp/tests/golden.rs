@@ -99,6 +99,85 @@ fn response_stream_has_native_async_api_and_owned_runtime() {
     );
 }
 #[test]
+fn clearable_inputs_match_goldens() {
+    let service = crucible_lang::load_service(&model_dir("clearable-snippets")).unwrap();
+    let files = emit(&service, &options()).unwrap();
+    for name in ["ClearInput.cs", "CollisionInput.cs"] {
+        let file = files.iter().find(|file| file.path.ends_with(name)).unwrap();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/golden/clearable")
+            .join(name);
+        if std::env::var_os("CRUCIBLE_BLESS").is_some() {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, &file.contents).unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(path).unwrap().replace("\r\n", "\n"),
+            file.contents,
+            "{name}"
+        );
+    }
+    let surface = crucible_codegen_csharp::surface(&service, &options());
+    assert!(
+        surface.operations["example.clearable#Clear"]
+            .snippet
+            .contains("input.ClearDescription();")
+    );
+    assert!(
+        surface.operations["example.clearable#Collision"]
+            .snippet
+            .contains("input.ClearDescription2();")
+    );
+}
+
+fn clearable_with(edit: impl Fn(&str) -> String) -> Service {
+    let mut package = crucible_lang::load_package(&model_dir("clearable-snippets")).unwrap();
+    for source in &mut package.files {
+        source.text = edit(&source.text);
+    }
+    crucible_lang::compile(&package, None).service.unwrap()
+}
+
+#[test]
+fn clearable_method_names_reserve_presence_properties() {
+    let service = clearable_with(|source| {
+        source
+            .replace("description?:", "descriptionPresence?:")
+            .replace("description: null", "descriptionPresence: null")
+    });
+    let files = emit(&service, &options()).unwrap();
+    let model = &files
+        .iter()
+        .find(|file| file.path.ends_with("CollisionInput.cs"))
+        .unwrap()
+        .contents;
+    assert!(model.contains("Optional<string> @ClearDescriptionPresence {"));
+    assert!(model.contains("public void ClearDescriptionPresence2()"));
+}
+
+#[test]
+fn clearable_method_names_reserve_the_enclosing_type() {
+    let service = clearable_with(|source| {
+        source
+            .replace("clearable description?:", "clearable input?:")
+            .replace("description: null", "input: null")
+    });
+    let files = emit(&service, &options()).unwrap();
+    let model = &files
+        .iter()
+        .find(|file| file.path.ends_with("/ClearInput.cs"))
+        .unwrap()
+        .contents;
+    assert!(model.contains("public void ClearInput2()"));
+    let surface = crucible_codegen_csharp::surface(&service, &options());
+    assert!(
+        surface.operations["example.clearable#Clear"]
+            .snippet
+            .contains("input.ClearInput2();")
+    );
+}
+
+#[test]
 fn weather_matches_goldens() {
     let service = weather();
     for file in emit(&service, &options()).unwrap() {

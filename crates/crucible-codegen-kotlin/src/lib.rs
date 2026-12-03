@@ -419,6 +419,7 @@ pub fn capabilities() -> crucible_ir::Capabilities {
         Feature::BigInteger,
         Feature::BigDecimal,
         Feature::NonBlobPayload,
+        Feature::Clearable,
         Feature::ErrorPayload,
         Feature::MediaTypeHeaders,
         Feature::ErrorDocumentation,

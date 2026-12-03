@@ -153,13 +153,13 @@ pub(crate) fn field_type(
 }
 
 /// The accessor methods `models.go` declares per member, in this order.
-const ACCESSORS: [&str; 4] = ["Set", "Get", "Has", "IsNull"];
+const ACCESSORS: [&str; 5] = ["Set", "Get", "Has", "IsNull", "Clear"];
 
 /// Each member's [`ACCESSORS`] as `models.go` names them, in member order:
-/// `Has` and `IsNull` only for a member that may be absent, and a name a
-/// field, a runtime method or an earlier accessor holds takes the next
-/// numeric suffix. Snippets read optional output members through `Get`.
-pub(crate) fn accessors(shape: &Shape, s: &crucible_ir::ir::Structure) -> Vec<[Option<String>; 4]> {
+/// `Has` and `IsNull` only for optional members, and `Clear` only for
+/// clearable members. Names in use take the next numeric suffix.
+/// Snippets read optional output members through `Get`.
+pub(crate) fn accessors(shape: &Shape, s: &crucible_ir::ir::Structure) -> Vec<[Option<String>; 5]> {
     let mut used: BTreeSet<String> = s.members.iter().map(|m| exported(&m.name)).collect();
     used.extend(
         [
@@ -178,7 +178,9 @@ pub(crate) fn accessors(shape: &Shape, s: &crucible_ir::ir::Structure) -> Vec<[O
             let native = exported(&m.name);
             let optional = absent(shape, m);
             ACCESSORS.map(|action| {
-                if !optional && matches!(action, "Has" | "IsNull") {
+                if (!optional && matches!(action, "Has" | "IsNull"))
+                    || (action == "Clear" && !m.clearable)
+                {
                     return None;
                 }
                 let base = format!("{action}{native}");
@@ -203,6 +205,7 @@ pub fn capabilities() -> crucible_ir::Capabilities {
         Feature::BigInteger,
         Feature::BigDecimal,
         Feature::NonBlobPayload,
+        Feature::Clearable,
         Feature::MediaTypeHeaders,
         Feature::ErrorPayload,
         Feature::ErrorDocumentation,
@@ -540,6 +543,7 @@ fn emit_package(
                                 "Has" => {
                                     "Report whether the member is present, including explicit null."
                                 }
+                                "Clear" => "Send explicit null for the member.",
                                 _ => "Report whether the member is explicitly null.",
                             }),
                         );
@@ -558,6 +562,7 @@ fn emit_package(
                                 }
                             }
                             "Has" => models.push_str(&format!("func (m *{name}) {method}() bool {{ return m != nil && m.{native}.Set }}\n")),
+                            "Clear" => models.push_str(&format!("func (m *{name}) {method}() {{ m.{native} = Null[{t}]() }}\n")),
                             _ => models.push_str(&format!("func (m *{name}) {method}() bool {{ return m != nil && m.{native}.Set && m.{native}.Null }}\n")),
                         }
                     }

@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+from sdk_clearable import endpoint as clearable_endpoint, model as clearable_model
 from sdk_cru_packages import copy_package, rename_shapes, replace_once
 from sdk_test_support import ROOT, describe_sdk, run, snippets, weather
 
@@ -71,25 +72,24 @@ def permissions(output):
 
 def check_snippets(output, weather_feed):
     """The crucible.sdks/1 snippets (docs/docs.md, "Snippets") build against the
-    packages they call: weather packed in `weather_feed`, and samples, generated
-    with the options it is described with. Each snippet is a console project's
-    top-level statements, as a caller pastes it, so each has its own project;
-    one solution builds them all. Warnings stay warnings: a snippet calling a
-    deprecated operation is still the call a caller makes."""
-    samples = output / "samples"
-    generate(ROOT / "tests/models/samples", samples, "Example.Samples", "Example.Samples")
-    samples_feed = output / "samples-feed"
-    run("dotnet", "pack", "--nologo", "-v", "quiet", "-warnaserror", "-o", str(samples_feed), cwd=samples)
+    independent SDK packages. Each snippet has a console project of its own.
+    Warnings stay warnings so examples can still call deprecated operations."""
+    extras = (("samples", "Example.Samples"), ("clearable-snippets", "Example.Clearable"))
+    snippets_feed = output / "snippets-feed"
+    for model, namespace in extras:
+        package = output / model
+        generate(ROOT / "tests/models" / model, package, namespace, namespace)
+        run("dotnet", "pack", "--nologo", "-v", "quiet", "-warnaserror", "-o", str(snippets_feed), cwd=package)
     root = output / "snippets"
     root.mkdir()
     projects = []
-    for model, namespace, table in (
-        ("weather", "Example.Weather",
-         '[sdk.csharp]\nout = "generated/csharp"\nnamespace = "Example.Weather"\npackage_id = "Example.Weather"\n'),
-        ("samples", "Example.Samples",
-         '[sdk.csharp]\nout = "generated/csharp"\nnamespace = "Example.Samples"\npackage_id = "Example.Samples"\n'),
-    ):
-        for _, operation, variant, text in snippets(describe_sdk(table, ROOT / "tests/models" / model)):
+    for model, namespace in (("weather", "Example.Weather"), *extras):
+        table = (f'[sdk.csharp]\nout = "generated/csharp"\nnamespace = "{namespace}"\n'
+                 f'package_id = "{namespace}"\n')
+        examples = list(snippets(describe_sdk(table, ROOT / "tests/models" / model)))
+        if not examples:
+            raise RuntimeError(f"no C# snippets described for {model}")
+        for _, operation, variant, text in examples:
             project = root / model / f"{operation}{'Pages' if variant == 'pages' else ''}"
             project.mkdir(parents=True)
             name = f"{model.title()}{project.name}"
@@ -99,17 +99,21 @@ def check_snippets(output, weather_feed):
     </Project>''', encoding="utf-8")
             (project / "Program.cs").write_text(text, encoding="utf-8")
             projects.append(str(project / f"{name}.csproj"))
-    if not projects:
-        raise RuntimeError("no C# snippets described")
     run("dotnet", "new", "sln", "--name", "Snippets", cwd=root)
     solution = next(root.glob("Snippets.sln*"))
     run("dotnet", "sln", str(solution), "add", *projects, cwd=root)
-    run("dotnet", "restore", str(solution), "--source", str(weather_feed), "--source", str(samples_feed),
+    run("dotnet", "restore", str(solution), "--source", str(weather_feed), "--source", str(snippets_feed),
         "--packages", str(output / "snippets-installed"), cwd=root)
     run("dotnet", "build", str(solution), "--no-restore", "--nologo", "-v", "quiet", cwd=root)
 
 
+def clearable(output):
+    with clearable_endpoint() as endpoint:
+        consume(output, clearable_model(output), "clearable", "Example.Clearable", "Clearable.cs", (endpoint,))
+
+
 def qualify(output):
+    clearable(output)
     consume(output, version_header_model(output), "error-docs", "Example.ErrorDocs", "ErrorDocumentation.cs",
             (str(ROOT / "tests/conformance/error-docs.json"),))
     # Doc comments and ToString of the generated models; pack runs with -warnaserror, so a malformed comment fails.

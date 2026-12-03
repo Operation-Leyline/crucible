@@ -4,6 +4,7 @@ import sys
 from sdk_test_support import version_header_model
 from pathlib import Path
 import tempfile
+from sdk_clearable import endpoint as clearable_endpoint, model as clearable_model
 from sdk_cru_packages import copy_package, rename_shapes, write_package
 from sdk_test_support import ROOT, describe_sdk, run, snippets, weather
 
@@ -21,23 +22,29 @@ def large_package(output):
         "readonly operation Read {\n    http GET \"/\"\n    output {\n" + members + "    }\n}\n\n" + records)})
 
 
-def error_documentation(output):
-    package = output / "error-docs-sdk"
+def consume(output, model, artifact, package_name, main_class, *args):
+    package = output / f"{artifact}-sdk"
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "java",
-        str(version_header_model(output)), "--out", str(package),
-        "--group-id", "example", "--artifact-id", "error-docs", "--package-name", "example.error_docs")
+        str(model), "--out", str(package),
+        "--group-id", "example", "--artifact-id", artifact, "--package-name", package_name)
     run(MAVEN, "-q", "-Dmaven.repo.local=" + str(ROOT / "target/maven-repo"),
         "package", "dependency:copy-dependencies", cwd=package)
-    jar = next((package / "target").glob("error-docs-*.jar"))
+    jar = next((package / "target").glob(f"{artifact}-*.jar"))
     classpath = os.pathsep.join([str(jar), str(package / "target/dependency/*")])
-    classes = output / "error-docs-consumer"
+    classes = output / f"{artifact}-consumer"
     run("javac", "--release", "17", "-d", str(classes), "-cp", classpath,
-        str(ROOT / "crates/crucible-codegen-java/tests/ErrorDocumentationTest.java"))
-    run("java", "-cp", os.pathsep.join([str(classes), classpath]), "example.error_docs.ErrorDocumentationTest")
+        str(ROOT / "crates/crucible-codegen-java/tests" / f"{main_class}.java"))
+    run("java", "-cp", os.pathsep.join([str(classes), classpath]), f"{package_name}.{main_class}", *args)
+
+
+def clearable(output):
+    with clearable_endpoint() as endpoint:
+        consume(output, clearable_model(output), "clearable", "example.clearable", "ClearableTest", endpoint)
 
 
 def qualify(output):
-    error_documentation(output)
+    consume(output, version_header_model(output), "error-docs", "example.error_docs", "ErrorDocumentationTest")
+    clearable(output)
     package = output / "sdk"
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "java",
         "tests/models/weather", "--out", str(package),
@@ -124,21 +131,24 @@ def qualify(output):
 
 def check_snippets(output, weather_classpath):
     """The crucible.sdks/1 snippets (docs/docs.md, "Snippets") compile against
-    the packages they call: weather's jar above, and samples generated with
-    the options it is described with. Each snippet is its own class."""
-    samples = output / "samples"
-    run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "java",
-        "tests/models/samples", "--out", str(samples),
-        "--group-id", "example", "--artifact-id", "samples", "--package-name", "example.samples")
-    run(MAVEN, "-q", "-Dmaven.repo.local=" + str(ROOT / "target/maven-repo"),
-        "package", "dependency:copy-dependencies", cwd=samples)
-    samples_classpath = os.pathsep.join([str(samples / "target/classes"), str(samples / "target/dependency/*")])
-    for model, table, classpath in (
+    independent SDK packages. Each snippet is its own class."""
+    cases = [
         ("weather", '[sdk.java]\nout = "generated/java"\npackage = "example.weather"\ngroup_id = "example"\n'
          'artifact_id = "weather-client"\nendpoint = "https://weather.example"\n', weather_classpath),
-        ("samples", '[sdk.java]\nout = "generated/java"\npackage = "example.samples"\ngroup_id = "example"\n'
-         'artifact_id = "samples"\n', samples_classpath),
-    ):
+    ]
+    for model, artifact in (("samples", "samples"), ("clearable-snippets", "clearable")):
+        package = output / model
+        run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "java",
+            f"tests/models/{model}", "--out", str(package),
+            "--group-id", "example", "--artifact-id", artifact, "--package-name", f"example.{artifact}")
+        run(MAVEN, "-q", "-Dmaven.repo.local=" + str(ROOT / "target/maven-repo"),
+            "package", "dependency:copy-dependencies", cwd=package)
+        jar = next((package / "target").glob(f"{artifact}-*.jar"))
+        classpath = os.pathsep.join([str(jar), str(package / "target/dependency/*")])
+        table = (f'[sdk.java]\nout = "generated/java"\npackage = "example.{artifact}"\n'
+                 f'group_id = "example"\nartifact_id = "{artifact}"\n')
+        cases.append((model, table, classpath))
+    for model, table, classpath in cases:
         directory = output / "snippets" / model
         directory.mkdir(parents=True)
         files = []

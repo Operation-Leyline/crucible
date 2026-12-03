@@ -197,6 +197,112 @@ fn accessor_names_do_not_collide_with_fields_or_other_accessors() {
 }
 
 #[test]
+fn clearable_inputs_match_golden() {
+    let service = crucible_lang::load_service(&model_dir("clearable-snippets")).unwrap();
+    let options = Options {
+        metadata: Default::default(),
+        module_path: "example.com/clearable".into(),
+        package_name: "clearable".into(),
+        endpoint: None,
+    };
+    let models = emit(&service, &options)
+        .unwrap()
+        .into_iter()
+        .find(|file| file.path == "models.go")
+        .unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/clearable/models.go");
+    if std::env::var_os("CRUCIBLE_BLESS").is_some() {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, format!("{}\n", models.contents.trim_end())).unwrap();
+    }
+    assert_eq!(
+        fs::read_to_string(path)
+            .unwrap()
+            .replace("\r\n", "\n")
+            .trim_end(),
+        models.contents.trim_end()
+    );
+    let surface = crucible_codegen_go::surface(&service, &options);
+    assert!(
+        surface.operations["example.clearable#Clear"]
+            .snippet
+            .contains("input.ClearDescription()")
+    );
+    assert!(
+        surface.operations["example.clearable#Collision"]
+            .snippet
+            .contains("input.ClearDescription2()")
+    );
+}
+
+#[test]
+fn clearing_one_member_preserves_a_value_for_another_clearable_member() {
+    let mut package = crucible_lang::load_package(&model_dir("clearable-snippets")).unwrap();
+    for source in &mut package.files {
+        source.text = source
+            .text
+            .replace("other?: string", "clearable label?: string")
+            .replace("other: \"keep\"", "label: \"keep\"");
+    }
+    let compiled = crucible_lang::compile(&package, None);
+    let service = compiled
+        .service
+        .as_ref()
+        .unwrap_or_else(|| panic!("{}", compiled.render()));
+    let options = Options {
+        metadata: Default::default(),
+        module_path: "example.com/clearable".into(),
+        package_name: "clearable".into(),
+        endpoint: None,
+    };
+    let surface = crucible_codegen_go::surface(service, &options);
+    let snippet = &surface.operations["example.clearable#Clear"].snippet;
+    assert_eq!(
+        snippet
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("input.Clear"))
+            .collect::<Vec<_>>(),
+        ["input.ClearDescription()"]
+    );
+    assert!(
+        snippet.contains("Label: clearable.Some(\"keep\")"),
+        "{snippet}"
+    );
+}
+
+#[test]
+fn paginated_snippet_clears_the_input_before_opening_the_paginator() {
+    let mut package = crucible_lang::load_package(&model_dir("clearable-snippets")).unwrap();
+    for source in &mut package.files {
+        source.text = source.text
+            .replace("operation Clear {\n    http PATCH \"/notes\"", "readonly operation Clear {\n    http POST \"/notes\"\n    paginated(inputToken: pageToken, outputToken: pageToken, items: items)")
+            .replace("        other?: string\n    }", "        other?: string\n        pageToken?: string\n    }\n    output { items: Items pageToken?: string }");
+        source.text.push_str("\nlist Items: string\n");
+    }
+    let compiled = crucible_lang::compile(&package, None);
+    let service = compiled
+        .service
+        .as_ref()
+        .unwrap_or_else(|| panic!("{}", compiled.render()));
+    let options = Options {
+        metadata: Default::default(),
+        module_path: "example.com/clearable".into(),
+        package_name: "clearable".into(),
+        endpoint: None,
+    };
+    let surface = crucible_codegen_go::surface(service, &options);
+    let snippet = surface.operations["example.clearable#Clear"]
+        .paginated_snippet
+        .as_deref()
+        .unwrap();
+    assert!(
+        snippet.find("input.ClearDescription()").unwrap()
+            < snippet.find("client.ClearPages(input)").unwrap()
+    );
+}
+
+#[test]
 fn weather_matches_goldens() {
     let service = weather();
     let files = emit(

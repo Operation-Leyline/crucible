@@ -1,7 +1,8 @@
 use super::{Links, code, field, kdoc, kdoc_linked, literal, ty};
 use crucible_ir::ShapeId;
-use crucible_ir::ir::{Service, Shape, SimpleKind};
+use crucible_ir::ir::{Service, Shape, SimpleKind, Structure};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub fn variant(name: &str) -> String {
     let mut chars = name.chars();
@@ -10,6 +11,34 @@ pub fn variant(name: &str) -> String {
         chars.next().expect("member").to_ascii_uppercase(),
         chars.as_str()
     )
+}
+
+/// Use the same suffix for a member's presence, unset, and clear methods.
+/// Keep each distinct preferred stem available for the member that naturally uses it.
+pub(crate) fn optional_helper_stems(shape: &Structure) -> BTreeMap<&str, String> {
+    let preferred: Vec<_> = shape
+        .members
+        .iter()
+        .filter(|member| optional_value(member))
+        .map(|member| (member.name.as_str(), variant(&field(&member.name))))
+        .collect();
+    let reserved: BTreeSet<_> = preferred.iter().map(|(_, stem)| stem.as_str()).collect();
+    let mut used = BTreeSet::new();
+    preferred
+        .iter()
+        .map(|(member, preferred)| {
+            let mut stem = preferred.clone();
+            if !used.insert(stem.clone()) {
+                for suffix in 2.. {
+                    stem = format!("{preferred}{suffix}");
+                    if !reserved.contains(stem.as_str()) && used.insert(stem.clone()) {
+                        break;
+                    }
+                }
+            }
+            (*member, stem)
+        })
+        .collect()
 }
 
 pub fn emit(links: &Links<'_>) -> (Vec<(String, String)>, String) {
@@ -176,11 +205,13 @@ pub fn emit(links: &Links<'_>) -> (Vec<(String, String)>, String) {
                 copy.push_str(&format!("{native} = Builder().also {{ builder ->\n"));
                 encode.push_str(&format!("        {target} -> wireObject {{ result ->\n            val model = value as {native}\n"));
                 decode.push_str(&format!("        {target} -> {native}(\n"));
+                let helper_stems = optional_helper_stems(s);
                 for (index, m) in s.members.iter().enumerate() {
                     let t = ty(service, &m.target, package);
                     let f = field(&m.name);
                     let n = literal(&m.name);
                     let (storage, cast) = if optional_value(m) {
+                        let stem = &helper_stems[m.name.as_str()];
                         let storage = format!("__crucibleField{index}");
                         let cast = format!("{package}.OptionalValue<{t}>");
                         models.push_str(&format!("    internal val {storage}: {cast},\n"));
@@ -200,8 +231,7 @@ pub fn emit(links: &Links<'_>) -> (Vec<(String, String)>, String) {
                             &["@return true when the member is present".to_string()],
                         ));
                         properties.push_str(&format!(
-                            "    fun has{}(): kotlin.Boolean = {storage}.present\n",
-                            variant(&f)
+                            "    fun has{stem}(): kotlin.Boolean = {storage}.present\n"
                         ));
                         builder.push_str(&format!("        internal var {storage}: {cast} = {package}.OptionalValue.unset()\n"));
                         builder.push_str(&member_doc("        "));
@@ -215,7 +245,16 @@ pub fn emit(links: &Links<'_>) -> (Vec<(String, String)>, String) {
                             )],
                             &[],
                         ));
-                        builder.push_str(&format!("        fun unset{}() {{ {storage} = {package}.OptionalValue.unset() }}\n", variant(&f)));
+                        builder.push_str(&format!("        fun unset{stem}() {{ {storage} = {package}.OptionalValue.unset() }}\n"));
+                        if m.clearable {
+                            builder.push_str(&kdoc(
+                                "        ",
+                                None,
+                                &[format!("Sends explicit null for {}.", code(&m.name))],
+                                &[],
+                            ));
+                            builder.push_str(&format!("        fun clear{stem}() {{ {storage} = {package}.OptionalValue.of(null) }}\n"));
+                        }
                         build.push_str(&format!("            {storage} = {storage},\n"));
                         copy.push_str(&format!("        builder.{storage} = {storage}\n"));
                         (storage, cast)
