@@ -73,6 +73,11 @@ module CrucibleGenerated
         raise ::ArgumentError, 'Expected object' unless value.is_a?(::Hash) && value.keys.all? { |key| key.is_a?(::String) }
         value
       end
+      # JSON parsing already produced String keys; skip the key scan that `object` repeats in `document`.
+      def self.parsed_object(value)
+        raise ::ArgumentError, 'Expected object' unless value.is_a?(::Hash)
+        value
+      end
       def self.string(value)
         raise ::ArgumentError, 'Expected UTF-8 string' unless value.is_a?(::String) && value.dup.force_encoding(::Encoding::UTF_8).valid_encoding?
         value.dup.force_encoding(::Encoding::UTF_8)

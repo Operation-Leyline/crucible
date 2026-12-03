@@ -244,7 +244,7 @@ module CrucibleGenerated
           {payload[0] => payload_value(op.fetch('output'), bindings, response.body)}
         elsif bindings.fetch('body').empty? || response.body.empty?
           {}
-        else WireCodec.object(ExactJson.decode(response.body))
+        else WireCodec.parsed_object(ExactJson.decode(response.body))
         end
         op['output'] ? apply_headers!(op['output'], bindings, response, body) : body
       end

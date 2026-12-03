@@ -53,6 +53,8 @@ version's section when it is prepared.
   while continuing to reject undeclared enum value changes. (#415)
 - Read header-bound SDK response and error members only from their HTTP headers.
   A JSON body field with the same name cannot supply a missing header. (#414)
+- Reduce Ruby and PHP response decoding work: Ruby skips a redundant key scan of parsed JSON objects, and PHP
+  projects only modeled structure fields before binding headers. (#543)
 
 ## [0.10.1] - 2026-12-02
 
