@@ -285,15 +285,17 @@ clock = Runtime::CallScope.method(:now)
 offset = 0
 Runtime::CallScope.define_singleton_method(:now) { clock.call + offset }
 begin
-  sdk = client('deadline-buffered')
-  raises(Runtime::DeadlineError) { sdk.watch { |events| events.each { offset = 31 } } }
-  raise 'Deadline expired before the first item' unless offset == 31
-  sdk.close
+  %w[deadline-buffered deadline].each do |name|
+    offset = 0
+    sdk = client(name)
+    begin
+      raises(Runtime::DeadlineError) { sdk.watch { |events| events.each { offset = 31 } } }
+      raise 'Deadline expired before the first item' unless offset == 31
+    ensure
+      sdk.close
+    end
+  end
 ensure
   Runtime::CallScope.define_singleton_method(:now, clock)
 end
-
-sdk = client('deadline', timeout: 0.5)
-raises(Runtime::DeadlineError) { sdk.watch { |events| events.to_a } }
-sdk.close
 puts 'Ruby native response streaming passed'

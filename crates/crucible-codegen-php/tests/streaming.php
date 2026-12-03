@@ -287,6 +287,13 @@ $token->onCancel(static fn() => throw $sentinel);
 check(throws(CancelledException::class, fn() => $token->check())->getPrevious() === $sentinel,
     'Polling cancellation lost the listener failure');
 
+$calls = 0;
+$unsubscribe = $token->onCancel(static function () use (&$calls): void { $calls++; });
+check($calls === 1, 'Registering after cancellation did not run the listener immediately');
+$unsubscribe();
+$token->cancel();
+check($calls === 1, 'The late cancellation listener ran again');
+
 $started = null;
 $token = new CancellationToken(static function () use (&$started): bool {
     return $started !== null && hrtime(true) - $started > 50_000_000;
@@ -303,19 +310,17 @@ throws(CancelledException::class, function () use ($sdk, $token): void {
     foreach ($sdk->watch($token) as $item) $token->cancel();
 });
 $sdk->close();
-$sdk = client('deadline-buffered');
-try {
-    throws(TimeoutException::class, function () use ($sdk): void {
-        foreach ($sdk->watch() as $item) $GLOBALS['streamClockOffset'] = 31_000_000_000;
-    });
-    check(isset($GLOBALS['streamClockOffset']), 'Deadline expired before the first item');
-} finally {
-    unset($GLOBALS['streamClockOffset']);
-    $sdk->close();
+foreach (['deadline-buffered', 'deadline'] as $name) {
+    $sdk = client($name);
+    try {
+        throws(TimeoutException::class, function () use ($sdk): void {
+            foreach ($sdk->watch() as $item) $GLOBALS['streamClockOffset'] = 31_000_000_000;
+        });
+        check(isset($GLOBALS['streamClockOffset']), 'Deadline expired before the first item');
+    } finally {
+        unset($GLOBALS['streamClockOffset']);
+        $sdk->close();
+    }
 }
-
-$sdk = client('deadline', timeout: 0.5);
-throws(TimeoutException::class, fn() => iterator_to_array($sdk->watch()));
-$sdk->close();
 echo "PHP native response streaming passed\n";
 }
