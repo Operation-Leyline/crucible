@@ -2,6 +2,7 @@
 import os
 import sys
 from sdk_test_support import version_header_model
+from jvm_streaming import qualify_streaming
 from pathlib import Path
 import tempfile
 from sdk_clearable import endpoint as clearable_endpoint, model as clearable_model
@@ -43,6 +44,7 @@ def clearable(output):
 
 
 def qualify(output):
+    qualify_streaming("java", output)
     consume(output, version_header_model(output), "error-docs", "example.error_docs", "ErrorDocumentationTest")
     clearable(output)
     package = output / "sdk"

@@ -94,6 +94,13 @@ fresh mutable defaults. Builder properties remain null until assigned. Required
 members without defaults must be assigned. Client-optional members remain omitted
 until assigned, even when the model declares a default.
 
+## Response streams
+
+An operation declared with `output stream` suspends until it opens a typed
+`ResponseStream<T>`. Read its single-consumer `items` flow and use `use` to
+release even an unused stream. The opening coroutine and the total call
+timeout remain active through collection. See [Response streams](../streaming.md#java-and-kotlin-clients).
+
 ## Transport and cancellation
 
 Operations are suspending functions; paginators return a cold `Flow`. Each

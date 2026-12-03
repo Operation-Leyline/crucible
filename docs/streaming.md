@@ -299,6 +299,58 @@ Malformed frames, invalid values, or incomplete termination raise
 Ruby and PHP request identity encoding for streams. Their generators reject
 streaming operations that bind an input member to `Accept-Encoding`.
 
+## Java and Kotlin clients
+
+Java's blocking method opens an `AutoCloseable` iterator. Its `Async`
+counterpart returns a `CompletableFuture<ResponseStream<Progress>>` that
+completes when the stream opens. Use try-with-resources to release the
+response even when you stop reading early or skip iteration.
+
+```java
+try (var events = client.watch()) {
+    System.out.println(events.metadata().status());
+    while (events.hasNext()) {
+        System.out.println(events.next());
+    }
+}
+```
+
+Kotlin's suspending method opens an `AutoCloseable` with one `Flow` consumer.
+Keep the opening coroutine's scope alive until you finish reading. Use
+`use` to release a response even when you skip collection. A short-circuiting
+collector such as `take(1)` or coroutine cancellation also releases the
+response.
+
+```kotlin
+client.watch().use { events ->
+    println(events.metadata.status)
+    events.items.collect { println(it) }
+}
+```
+
+The total `ClientConfig.timeout` stays active through opening, iteration and
+idle time. Cancel Java's opening future before the response arrives or call
+`close()` on an opened stream to interrupt it. Keep Java request inputs unchanged
+until their opening futures complete. Both clients keep opening HTTP
+metadata, reuse eligible retries before successful headers, and require one
+terminal event followed by EOF. Before request middleware runs, the clients set
+`Accept: text/event-stream` and `Accept-Encoding: identity` unless the operation
+supplies those headers through bound request members. Middleware can sign or
+change the resulting headers.
+`maxStreamEventBytes` bounds each frame and
+the opening error body (default 1 MiB, minimum 256 bytes). When a frame ends
+with CR exactly at the byte limit, the reader waits for the next byte or EOF
+so it can count a following LF before delivering the item. Opening errors
+may use gzip or deflate. Malformed framing, invalid values and missing terminals
+throw `StreamProtocolError`. Modeled opening and terminal failures keep their
+generated exception types.
+
+Kotlin bounds the bytes exposed by its HTTP engine. Engines that expand an
+HTTP response before exposing it deliver the expanded bytes to the SDK.
+Wire-byte limits apply when the engine exposes the encoded body.
+Ktor's JavaScript Fetch engine supplies expanded opening error bodies, including
+for OPTIONS responses that still carry the original `Content-Encoding` header.
+
 ## Wire contract
 
 Successful responses use `Content-Type: text/event-stream; charset=utf-8;
@@ -440,7 +492,7 @@ clients cancel promptly.
 ## Current support
 
 Rust servers, Rust clients, TypeScript web/Node clients, Python sync/async clients,
-and Go, C#, Ruby, and PHP clients implement profile 1. Other clients diagnose `server-streaming`
+and Go, C#, Ruby, PHP, Java, and Kotlin clients implement profile 1. Other clients diagnose `server-streaming`
 instead of emitting a unary API. OpenAPI includes
 SSE and `x-crucible-stream` item and control metadata. Static API references
 and the local Explorer support profile 1. MCP and direct invocation still
@@ -464,6 +516,11 @@ without error documentation and runs the same native TCP and Rust HTTP checks
 from independent .NET 8 consumers, then compiles the generated README snippets
 against the installed packages. `python tools/test-csharp.py` runs it as part of
 the normal C# gate.
+
+`python tools/test-java.py` and `python tools/test-kotlin.py` qualify separately
+installed SDKs over loopback HTTP. They exercise the shared profile vectors,
+typed GET/POST streams, bounded compressed opening errors, opening retries,
+modeled terminal errors, deadlines, cancellation and connection release.
 
 `bash tools/test-ts.sh` covers parser behavior and generated TypeScript-to-Rust
 HTTP calls. `python tools/test-consumers.py` covers stable service consumers.

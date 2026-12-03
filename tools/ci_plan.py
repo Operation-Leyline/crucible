@@ -81,11 +81,12 @@ TOOLS = {
     "tools/test-rust-streaming.py": {"consumers"},
     "tools/test-csharp-streaming.py": {"csharp"},
     "tools/ruby_php_streaming.py": {"ruby", "php"},
-    # Every native gate imports it; keep the representative SDKs plus C#,
-    # whose stream qualification (tools/test-csharp-streaming.py) runs through it.
-    "tools/sdk_test_support.py": MODEL_GROUPS | {"csharp"},
+    "tools/jvm_streaming.py": {"java", "kotlin"},
+    # Every native gate imports it; keep the representative SDKs plus the
+    # native stream SDKs, whose stream qualification runs through it.
+    "tools/sdk_test_support.py": MODEL_GROUPS | {"csharp", "java", "kotlin"},
     # The shared profile vectors drive the native stream consumers.
-    "tests/conformance/response-stream.json": MODEL_GROUPS | {"consumers", "csharp", "ruby", "php"},
+    "tests/conformance/response-stream.json": MODEL_GROUPS | {"consumers", "csharp", "ruby", "php", "java", "kotlin"},
 }
 
 # The Rust HTTP fixture, the streaming fixture library it wraps (modes and the
@@ -93,6 +94,7 @@ TOOLS = {
 # (`tools/test-rust-streaming.py`) and every native stream client gate.
 NATIVE_STREAM_PATHS = ("tests/consumers/native-stream-http/", "tests/consumers/rust-stream-client/")
 NATIVE_STREAM_GROUPS = frozenset({"consumers", "python", "go", "csharp"})
+JVM_STREAM_MODEL = "tests/consumers/rust-stream-client/model/"
 
 
 # Starter provisioning differs per host, so changes to it qualify Windows and
@@ -182,6 +184,8 @@ def affected_groups(paths):
             selected.update(NATIVE_STREAM_GROUPS)
             if path.startswith("tests/consumers/rust-stream-client/model/"):
                 selected.update({"ruby", "php"})
+            if path.startswith(JVM_STREAM_MODEL):
+                selected.update({"java", "kotlin"})
         elif path.startswith("tests/consumers/"):
             selected.add("consumers")
         elif path.startswith("e2e/"):

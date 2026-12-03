@@ -106,6 +106,8 @@ final class ClientRuntime {
       throw new IllegalArgumentException("invalid attempt limit, timeout, or retry delay");
     config.maxAttempts = input.maxAttempts;
     config.timeout = input.timeout;
+    if (input.maxStreamEventBytes < 256) throw new IllegalArgumentException("maxStreamEventBytes must be at least 256");
+    config.maxStreamEventBytes = input.maxStreamEventBytes;
     config.baseDelay = input.baseDelay;
     config.maxDelay = input.maxDelay;
     config.timeout.toNanos();
@@ -566,7 +568,8 @@ final class ClientRuntime {
   }
 
   private record Prepared(
-      String name, JsonObject operation, URI uri, Map<String, String> headers, byte[] body) {}
+      String name, JsonObject operation, URI uri, Map<String, String> headers, byte[] body,
+      boolean boundAccept, boolean boundAcceptEncoding) {}
 
   private Prepared prepare(String name, JsonObject originalValues) {
     JsonObject values=originalValues.deepCopy();
@@ -608,6 +611,7 @@ final class ClientRuntime {
     // A Content-Type bound to an input member outranks the payload's media
     // type, which outranks client header defaults.
     boolean modelledContentType = false;
+    boolean boundAccept = false, boundAcceptEncoding = false;
     for (JsonElement item : request.getAsJsonArray("headers")) {
       var binding = item.getAsJsonArray();
       JsonElement value = values.get(binding.get(0).getAsString());
@@ -616,6 +620,8 @@ final class ClientRuntime {
       // Replaces a default of the same name in any case, so only one is sent.
       headers.keySet().removeIf(key -> key.equalsIgnoreCase(wire));
       if (wire.equalsIgnoreCase("content-type")) modelledContentType = true;
+      if (wire.equalsIgnoreCase("accept")) boundAccept = true;
+      if (wire.equalsIgnoreCase("accept-encoding")) boundAcceptEncoding = true;
       headers.put(wire, headerText(shape(text(op,"input")).getAsJsonObject("members").getAsJsonObject(binding.get(0).getAsString()),headerEncoding(request, binding.get(0).getAsString(), value, true),text(formats,binding.get(0).getAsString())));
     }
     byte[] body = null;
@@ -650,7 +656,7 @@ final class ClientRuntime {
     // The release this client was generated for (docs/api-versions-clients.md).
     String apiVersion = text(schema, "apiVersion");
     if (apiVersion != null) headers.put(apiVersionHeader, apiVersion);
-    return new Prepared(name, op, URI.create(config.endpoint + uri), headers, body);
+    return new Prepared(name, op, URI.create(config.endpoint + uri), headers, body, boundAccept, boundAcceptEncoding);
   }
 
   <T> CompletableFuture<T> call(String name, Object input, Class<T> output) {
@@ -663,24 +669,69 @@ final class ClientRuntime {
   }
 
   private static final class Call<T> extends CompletableFuture<T> {
+    private static final ThreadLocal<Call<?>> OPENING_WORKER = new ThreadLocal<>();
+    private final AtomicBoolean stopping;
     final AtomicReference<Future<?>> active = new AtomicReference<>();
+    final AtomicReference<InputStream> body = new AtomicReference<>();
     Future<?> retry;
     volatile Future<?> deadline;
 
+    Call(boolean streaming) { stopping = streaming ? new AtomicBoolean() : null; }
+
+    boolean stopped() { return (stopping != null && stopping.get()) || isDone(); }
+
+    private boolean stoppingForCompletion() {
+      if (stopping == null) return true;
+      if (!stopping.compareAndSet(false, true)) return false;
+      // Dependent user callbacks can block as soon as the future completes.
+      // Release the opening exchange before publishing the outcome.
+      if (deadline != null) deadline.cancel(false);
+      stop();
+      return true;
+    }
+
+    @Override public boolean complete(T value) {
+      return stoppingForCompletion() && super.complete(value);
+    }
+
+    @Override public boolean completeExceptionally(Throwable error) {
+      java.util.Objects.requireNonNull(error);
+      return stoppingForCompletion() && super.completeExceptionally(error);
+    }
+
+    @Override public boolean cancel(boolean interrupt) {
+      return stoppingForCompletion() ? super.cancel(interrupt) : isCancelled();
+    }
+
     void track(Future<?> task) {
       active.set(task);
-      if (isDone()) task.cancel(true);
+      if (stopped()) task.cancel(true);
+    }
+
+    void start(Runnable action) {
+      if (stopping == null) {
+        WORKERS.execute(action);
+        return;
+      }
+      var task = new java.util.concurrent.FutureTask<Void>(() -> {
+        OPENING_WORKER.set(this);
+        try { action.run(); }
+        catch (Throwable failure) { completeExceptionally(failure); }
+        finally { OPENING_WORKER.remove(); }
+      }, null);
+      track(task);
+      WORKERS.execute(task);
     }
 
     synchronized void schedule(Runnable action, long delay) {
-      if (isDone()) return;
+      if (stopped()) return;
       retry =
           TIMER.schedule(
               () -> {
                 synchronized (this) {
-                  if (isDone()) return;
+                  if (stopped()) return;
                 }
-                WORKERS.execute(action);
+                start(action);
               },
               delay,
               TimeUnit.NANOSECONDS);
@@ -689,29 +740,37 @@ final class ClientRuntime {
     synchronized void stop() {
       if (retry != null) retry.cancel(false);
       Future<?> task = active.get();
-      if (task != null) task.cancel(true);
+      if (task != null) task.cancel(OPENING_WORKER.get() != this);
+      ResponseStream.closeBody(body.getAndSet(null));
     }
   }
 
   private <T> CompletableFuture<T> callValues(String name, JsonObject values, Class<T> output) {
     Prepared prepared = prepare(name, values);
-    var result = new Call<T>();
     long start = System.nanoTime();
+    var result = this.<T>newCall(start, false);
+    WORKERS.execute(() -> attempt(prepared, output, result, 1, start));
+    return result;
+  }
+
+  static Future<?> streamDeadline(Runnable action, long remaining) {
+    return TIMER.schedule(() -> WORKERS.execute(action), remaining, TimeUnit.NANOSECONDS);
+  }
+
+  private <T> Call<T> newCall(long start, boolean streaming) {
+    var result = new Call<T>(streaming);
     result.deadline =
-        TIMER.schedule(
-            () ->
-                WORKERS.execute(
-                    () ->
-                        result.completeExceptionally(
-                            new HttpTimeoutException("request deadline exceeded"))),
-            config.timeout.toNanos(),
-            TimeUnit.NANOSECONDS);
-    result.whenComplete(
+        streamDeadline(
+            () -> {
+              var timeout = new HttpTimeoutException("request deadline exceeded");
+              result.completeExceptionally(streaming ? new NetworkError(timeout) : timeout);
+            },
+            remaining(start));
+    if (!streaming) result.whenComplete(
         (value, error) -> {
           result.deadline.cancel(false);
           result.stop();
         });
-    WORKERS.execute(() -> attempt(prepared, output, result, 1, start));
     return result;
   }
 
@@ -719,38 +778,14 @@ final class ClientRuntime {
       Prepared prepared, Class<T> output, Call<T> result, int attempt, long start) {
     if (result.isDone()) return;
     try {
-      long remaining = config.timeout.toNanos() - (System.nanoTime() - start);
-      if (remaining <= 0) throw new HttpTimeoutException("request deadline exceeded");
-      Map<String, String> headers = new LinkedHashMap<>(prepared.headers());
-      var request =
-          new ClientConfig.Request(
-              prepared.uri(),
-              text(prepared.operation(), "method"),
-              headers,
-              prepared.body() == null ? null : prepared.body().clone());
-      for (var middleware : config.middleware) middleware.apply(request);
-      boolean credentials = Auth.apply(config, prepared.operation(), request)
-          || headers.keySet().stream().anyMatch(k -> k.equalsIgnoreCase("authorization"));
-      String host = request.uri.getHost();
-      if (credentials
-          && !"https".equals(request.uri.getScheme())
-          && !Set.of("localhost", "127.0.0.1", "[::1]", "::1").contains(host))
-        throw new IllegalArgumentException(
-            "refusing credentials over plaintext HTTP outside loopback");
-      var builder = HttpRequest.newBuilder(request.uri).timeout(Duration.ofNanos(remaining));
-      headers.forEach(builder::setHeader);
-      builder.method(
-          request.method,
-          request.body == null
-              ? HttpRequest.BodyPublishers.noBody()
-              : HttpRequest.BodyPublishers.ofByteArray(request.body));
+      HttpRequest request = request(prepared, start, false);
       JsonObject bindings = prepared.operation().getAsJsonObject("response");
       boolean hasBody =
           !bindings.getAsJsonArray("body").isEmpty() || payloadMember(bindings) != null;
       if (result.isDone()) return;
       CompletableFuture<HttpResponse<byte[]>> sent =
           http.sendAsync(
-              builder.build(),
+              request,
               info -> {
                 boolean ok = info.statusCode() >= 200 && info.statusCode() < 300;
                 return ok && !hasBody ? emptyBody() : HttpResponse.BodySubscribers.ofByteArray();
@@ -787,6 +822,130 @@ final class ClientRuntime {
           });
     } catch (Exception e) {
       result.completeExceptionally(e);
+    }
+  }
+
+  private long remaining(long start) {
+    return config.timeout.toNanos() - (System.nanoTime() - start);
+  }
+
+  private static void streamHeader(Map<String, String> headers, String name, String fallback, boolean bound) {
+    if (bound && headers.keySet().stream().anyMatch(key -> key.equalsIgnoreCase(name))) return;
+    headers.keySet().removeIf(key -> key.equalsIgnoreCase(name));
+    headers.put(name, fallback);
+  }
+
+  private HttpRequest request(Prepared prepared, long start, boolean streaming) throws HttpTimeoutException {
+    long remaining = remaining(start);
+    if (remaining <= 0) throw new HttpTimeoutException("request deadline exceeded");
+    Map<String, String> headers = new LinkedHashMap<>(prepared.headers());
+    if (streaming) {
+      streamHeader(headers, "accept", "text/event-stream", prepared.boundAccept());
+      streamHeader(headers, "accept-encoding", "identity", prepared.boundAcceptEncoding());
+    }
+    var request =
+        new ClientConfig.Request(
+            prepared.uri(),
+            text(prepared.operation(), "method"),
+            headers,
+            prepared.body() == null ? null : prepared.body().clone());
+    for (var middleware : config.middleware) middleware.apply(request);
+    boolean credentials = Auth.apply(config, prepared.operation(), request)
+        || headers.keySet().stream().anyMatch(k -> k.equalsIgnoreCase("authorization"));
+    String host = request.uri.getHost();
+    if (credentials
+        && !"https".equals(request.uri.getScheme())
+        && !Set.of("localhost", "127.0.0.1", "[::1]", "::1").contains(host))
+      throw new IllegalArgumentException(
+          "refusing credentials over plaintext HTTP outside loopback");
+    if (streaming) {
+      remaining = remaining(start);
+      if (remaining <= 0) throw new HttpTimeoutException("request deadline exceeded");
+    }
+    var builder = HttpRequest.newBuilder(request.uri).timeout(Duration.ofNanos(remaining));
+    headers.forEach(builder::setHeader);
+    builder.method(
+        request.method,
+        request.body == null
+            ? HttpRequest.BodyPublishers.noBody()
+            : HttpRequest.BodyPublishers.ofByteArray(request.body));
+    return builder.build();
+  }
+
+  <T> CompletableFuture<ResponseStream<T>> openStream(String name, Object input, Class<T> item) {
+    long start = System.nanoTime();
+    var result = this.<ResponseStream<T>>newCall(start, true);
+    try {
+      result.start(() -> {
+        if (result.stopped()) return;
+        JsonObject op = schema.getAsJsonObject("operations").getAsJsonObject(name);
+        streamAttempt(prepare(name, inputValues(op, input)), item, result, 1, start);
+      });
+    } catch (RuntimeException error) {
+      result.completeExceptionally(error);
+    }
+    return result;
+  }
+
+  private <T> void streamAttempt(
+      Prepared prepared, Class<T> item, Call<ResponseStream<T>> result, int attempt, long start) {
+    if (result.stopped()) return;
+    try {
+      HttpRequest request = request(prepared, start, true);
+      if (result.stopped()) return;
+      var sent = http.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
+      result.track(sent);
+      sent.handleAsync((response, error) -> {
+        Throwable failure = unwrap(error);
+        boolean opened = false;
+        if (response != null) {
+          InputStream body = response.body();
+          result.body.set(body);
+          try {
+            if (result.stopped()) return null;
+            opened = response.statusCode() >= 200 && response.statusCode() < 300;
+            if (opened) {
+              long budget = remaining(start);
+              if (budget <= 0) throw new HttpTimeoutException("request deadline exceeded");
+              ResponseStream.requireProfile(response.headers());
+              var stream = new ResponseStream<T>(response.statusCode(), response.headers(), body,
+                  config.maxStreamEventBytes, budget,
+                  value -> item.cast(decode(text(prepared.operation(), "output"), value, null)),
+                  (name, status, fields, data) -> decodeError(prepared.operation(), response, data, name, status, fields));
+              if (result.body.compareAndSet(body, null)) {
+                if (remaining(start) <= 0) {
+                  stream.close();
+                  throw new HttpTimeoutException("request deadline exceeded");
+                }
+                if (result.complete(stream)) return null;
+              }
+              stream.close();
+              return null;
+            }
+            byte[] bytes = ResponseStream.openingBody(body, response.headers(), config.maxStreamEventBytes);
+            failure = decodeError(prepared.operation(), response, bytes, null, response.statusCode(), null);
+          } catch (IOException | RuntimeException invalid) {
+            failure = invalid;
+          } finally {
+            if (result.body.compareAndSet(body, null)) ResponseStream.closeBody(body);
+          }
+        }
+        if (result.stopped()) return null;
+        boolean safe = flag(prepared.operation(), "safe");
+        boolean retry = !opened && (failure instanceof ServiceError modeled
+            ? canRetry(safe, modeled) : failure instanceof IOException && safe);
+        if (retry && attempt < config.maxAttempts) {
+          result.schedule(() -> streamAttempt(prepared, item, result, attempt + 1, start), delay(attempt, response));
+        } else {
+          result.completeExceptionally(failure instanceof IOException ? new NetworkError(failure) : failure);
+        }
+        return null;
+      }, WORKERS).exceptionally(error -> {
+        result.completeExceptionally(unwrap(error));
+        return null;
+      });
+    } catch (Exception error) {
+      result.completeExceptionally(error instanceof IOException ? new NetworkError(error) : error);
     }
   }
 
@@ -827,8 +986,8 @@ final class ClientRuntime {
       try {
         BigDecimal seconds = new BigDecimal(text);
         if (seconds.signum() >= 0)
-          return seconds.movePointRight(9).min(BigDecimal.valueOf(Long.MAX_VALUE)).longValue();
-      } catch (NumberFormatException ignored) {
+          return seconds.scaleByPowerOfTen(9).min(BigDecimal.valueOf(Long.MAX_VALUE)).longValue();
+      } catch (NumberFormatException | ArithmeticException ignored) {
       }
       try {
         long nanos =
@@ -865,11 +1024,21 @@ final class ClientRuntime {
           response);
       return values;
     }
+    throw decodeError(op, response, bytes, null, status, null);
+  }
+
+  private ServiceError decodeError(JsonObject op, HttpResponse<?> response, byte[] bytes,
+      String lateName, int status, JsonObject lateFields) {
+    boolean discarded = bytes == null;
+    boolean late = lateFields != null;
+    if (discarded) bytes = new byte[0];
+    String body = new String(bytes, StandardCharsets.UTF_8);
+    JsonObject values = late ? lateFields : new JsonObject();
     // BEGIN ERROR DOCUMENTATION
     boolean documentationBodyAbsent = body.chars().allMatch(c -> c == ' ' || c == '\t' || c == '\r' || c == '\n');
     boolean documentationBodyValid = documentationBodyAbsent;
     // END ERROR DOCUMENTATION
-    try {
+    if (!late) try {
       JsonElement parsed = JSON.fromJson(body, JsonElement.class);
       // BEGIN ERROR DOCUMENTATION
       documentationBodyValid = documentationBodyAbsent || (parsed != null && parsed.isJsonObject());
@@ -877,7 +1046,7 @@ final class ClientRuntime {
       if (parsed != null && parsed.isJsonObject()) values = parsed.getAsJsonObject();
     } catch (RuntimeException ignored) {
     }
-    String name = response.headers().firstValue("x-crucible-error").orElse(null);
+    String name = late ? lateName : response.headers().firstValue("x-crucible-error").orElse(null);
     if (name == null) {
       JsonElement named = values.get("__type");
       if (named != null && named.isJsonPrimitive() && named.getAsJsonPrimitive().isString()) {
@@ -905,19 +1074,19 @@ final class ClientRuntime {
     String documentationUrl = documentation == null ? null : text(documentation, "url");
     // END ERROR DOCUMENTATION
     ServiceError error = new ServiceException();
-    if (target != null) {
+    if (target != null && !discarded) {
       try {
         JsonObject typedValues = values.deepCopy();
         String payload = payloadMember(traits);
         // BEGIN ERROR DOCUMENTATION
-        if (payload == null && !documentationBodyValid) throw new IllegalArgumentException("modeled error body requires object");
+        if (!late && payload == null && !documentationBodyValid) throw new IllegalArgumentException("modeled error body requires object");
         // END ERROR DOCUMENTATION
-        if (payload != null
+        if (!late && payload != null
             // BEGIN ERROR DOCUMENTATION
             && !("document".equals(text(traits, "payloadKind")) && documentationBodyAbsent)
             // END ERROR DOCUMENTATION
         ) typedValues.add(payload, payloadValue(traits, bytes));
-        applyHeaders(typedValues, target, traits, response);
+        if (!late) applyHeaders(typedValues, target, traits, response);
         error = (ServiceError) decode(target, typedValues, null);
         // BEGIN ERROR DOCUMENTATION
         if (documentation != null) {
@@ -932,6 +1101,7 @@ final class ClientRuntime {
         }
         // END ERROR DOCUMENTATION
       } catch (RuntimeException ignored) {
+        if (late) throw new StreamProtocolError("invalid modeled terminal error");
         // Malformed modeled members must not hide HTTP metadata or the retry policy.
       }
     }
@@ -957,7 +1127,7 @@ final class ClientRuntime {
     // BEGIN ERROR DOCUMENTATION
     error.initializeDocumentation(documentationUrl);
     // END ERROR DOCUMENTATION
-    throw error;
+    return error;
   }
 
   private void applyHeaders(
@@ -1022,6 +1192,16 @@ final class ClientRuntime {
       Throwable cause = unwrap(e);
       if (cause instanceof RuntimeException runtime) throw runtime;
       throw new NetworkError(cause);
+    }
+  }
+
+  static <T> ResponseStream<T> awaitStream(CompletableFuture<ResponseStream<T>> future) {
+    try {
+      return await(future);
+    } catch (CancellationException cancelled) {
+      // If completion won the cancellation race, this caller never received the stream.
+      future.thenAccept(ResponseStream::close);
+      throw cancelled;
     }
   }
 

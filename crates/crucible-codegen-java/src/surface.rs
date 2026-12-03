@@ -12,8 +12,9 @@ use crate::{
 
 /// What the generated package shows its callers: the Maven coordinate and
 /// Java package, the client class, and per operation its blocking and
-/// asynchronous methods, paginators, and the models it takes (through
-/// `Model.builder()`) and returns (through accessors).
+/// asynchronous methods and paginators. Callers build inputs with
+/// `Model.builder()`, read buffered models through accessors, and consume
+/// streaming output through a closeable iterator.
 ///
 /// A snippet imports the client and `ClientConfig`. Models keep their
 /// `<package>.model.` qualifier, so a model named like a `java.lang` class
@@ -65,6 +66,13 @@ pub fn surface(service: &Service, options: &Options) -> surface::Surface {
             .output
             .as_ref()
             .map(|id| structure(service, id, package, false));
+        if operation.response_mode == crucible_ir::ir::ResponseMode::ServerStream
+            && let Some(output) = &mut entry.output
+        {
+            output.type_name = format!("{package}.ResponseStream<{}>", output.type_name);
+            output.style = "iterator".into();
+            output.members.clear();
+        }
         let call = crucible_codegen_common::snippet::call(service, operation);
         (entry.snippet, entry.paginated_snippet) =
             crate::snippet::snippets(service, options, &out.middleware, &call);

@@ -1,0 +1,6 @@
+public java.util.concurrent.CompletableFuture<example.streams.ResponseStream<example.streams.model.Progress>> publishAsync(example.streams.model.PublishInput input) {
+public example.streams.ResponseStream<example.streams.model.Progress> publish(example.streams.model.PublishInput input) {
+public example.streams.ResponseStream<example.streams.model.Progress> publish(java.util.function.Consumer<example.streams.model.PublishInput.Builder> configure) {
+public java.util.concurrent.CompletableFuture<example.streams.ResponseStream<example.streams.model.Progress>> publishAsync(java.util.function.Consumer<example.streams.model.PublishInput.Builder> configure) {
+public java.util.concurrent.CompletableFuture<example.streams.ResponseStream<example.streams.model.Progress>> watchAsync() {
+public example.streams.ResponseStream<example.streams.model.Progress> watch() {

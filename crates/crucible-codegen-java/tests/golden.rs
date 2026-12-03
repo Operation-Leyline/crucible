@@ -156,6 +156,77 @@ fn weather_matches_goldens() {
         );
     }
 }
+
+#[test]
+fn response_stream_surface_matches_golden() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let service =
+        crucible_lang::load_service(&root.join("../../tests/consumers/rust-stream-client/model"))
+            .unwrap();
+    let config = Options {
+        package_name: "example.streams".into(),
+        ..options()
+    };
+    let files = emit(&service, &config).unwrap();
+    let client = files
+        .iter()
+        .find(|file| file.path.ends_with("/StreamsClient.java"))
+        .unwrap();
+    let signatures: Vec<_> = client
+        .contents
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("public ") && line.contains(".ResponseStream<"))
+        .collect();
+    let signatures = signatures.join("\n") + "\n";
+    let path = root.join("tests/golden/streaming/methods.txt");
+    if std::env::var_os("CRUCIBLE_BLESS").is_some() {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, &signatures).unwrap();
+    }
+    assert_eq!(
+        fs::read_to_string(&path).unwrap().replace("\r\n", "\n"),
+        signatures
+    );
+    assert!(
+        client
+            .contents
+            .contains("@throws example.streams.StreamProtocolError")
+    );
+    assert!(
+        client
+            .contents
+            .contains("runtime.openStream(\"Watch\", null, example.streams.model.Progress.class)")
+    );
+    assert!(
+        client
+            .contents
+            .contains("runtime.call(\"Read\", null, example.streams.model.ReadOutput.class)")
+    );
+    assert!(
+        files
+            .iter()
+            .any(|file| file.path.ends_with("/ResponseStream.java"))
+    );
+    let surface = crucible_codegen_java::surface(&service, &config);
+    let watch = &surface.operations["example.streams#Watch"];
+    let output = watch.output.as_ref().unwrap();
+    assert_eq!(
+        output.type_name,
+        "example.streams.ResponseStream<example.streams.model.Progress>"
+    );
+    assert_eq!(output.style, "iterator");
+    assert!(watch.snippet.contains("try (var events = client.watch())"));
+    let readme = files.iter().find(|file| file.path == "README.md").unwrap();
+    assert!(readme.contents.contains("maxStreamEventBytes"));
+    let agents = files.iter().find(|file| file.path == "AGENTS.md").unwrap();
+    assert!(
+        agents
+            .contents
+            .contains("`hasNext()` and `next()` inside try-with-resources")
+    );
+    assert!(!agents.contents.contains("event iterable"));
+}
 #[test]
 fn configuration_diagnostics_are_collected() {
     let service = weather();

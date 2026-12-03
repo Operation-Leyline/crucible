@@ -420,7 +420,11 @@ pub(crate) fn snippets(
         INDENT.to_owned()
     };
     let mut statements = String::new();
-    if reads.is_empty() {
+    if operation.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
+        statements.push_str(&format!(
+            "{inner}{invoke}.use {{ events ->\n{inner}{INDENT}events.items.collect {{ println(it) }}\n{inner}}}\n"
+        ));
+    } else if reads.is_empty() {
         statements.push_str(&format!("{inner}{invoke}\n"));
     } else {
         statements.push_str(&format!("{inner}val output = {invoke}\n"));
@@ -521,6 +525,13 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         budget and backoff, and `retryMode` to `RetryMode.STANDARD` or `RetryMode.ADAPTIVE` for a \
         shared retry quota or client-side rate limiting."
         .to_owned();
+    if service
+        .operations
+        .iter()
+        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
+    {
+        guide.retries.push_str(" Server streams can retry until successful headers open a single-consumer `ResponseStream<T>`. Collect `items` within `use` to release even an unconsumed stream. Coroutine cancellation and `ClientConfig.timeout` cover opening and body consumption. `maxStreamEventBytes` bounds frames and opening errors. Modeled terminal failures keep their generated types. Invalid framing or unexpected EOF throws `StreamProtocolError`.");
+    }
     guide.add_client_guide("kotlin");
     guide
 }

@@ -151,6 +151,62 @@ fn weather_matches_goldens() {
 }
 
 #[test]
+fn response_stream_surface_matches_golden() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let service =
+        crucible_lang::load_service(&root.join("../../tests/consumers/rust-stream-client/model"))
+            .unwrap();
+    let config = Options {
+        package_name: "example.streams".into(),
+        ..options()
+    };
+    let files = emit(&service, &config).unwrap();
+    let client = files
+        .iter()
+        .find(|file| file.path.ends_with("/StreamsClient.kt"))
+        .unwrap();
+    let signatures: Vec<_> = client
+        .contents
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("suspend fun ") && line.contains(".ResponseStream<"))
+        .collect();
+    let signatures = signatures.join("\n") + "\n";
+    let path = root.join("tests/golden/streaming/methods.txt");
+    if std::env::var_os("CRUCIBLE_BLESS").is_some() {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, &signatures).unwrap();
+    }
+    assert_eq!(
+        fs::read_to_string(&path).unwrap().replace("\r\n", "\n"),
+        signatures
+    );
+    assert!(
+        client
+            .contents
+            .contains("@throws example.streams.StreamProtocolError")
+    );
+    assert!(
+        client
+            .contents
+            .contains("runtime.call(\"Read\", null) as example.streams.model.`ReadOutput`")
+    );
+    assert!(
+        files
+            .iter()
+            .any(|file| file.path.ends_with("/ResponseStream.kt"))
+    );
+    let surface = crucible_codegen_kotlin::surface(&service, &config);
+    let watch = &surface.operations["example.streams#Watch"];
+    let output = watch.output.as_ref().unwrap();
+    assert_eq!(output.type_name, "example.streams.ResponseStream<Progress>");
+    assert_eq!(output.style, "flow");
+    assert!(watch.snippet.contains("events.items.collect"));
+    let readme = files.iter().find(|file| file.path == "README.md").unwrap();
+    assert!(readme.contents.contains("maxStreamEventBytes"));
+}
+
+#[test]
 fn rejects_jvm_accessor_and_union_collisions() {
     let edit = |text: String| {
         text.replace(

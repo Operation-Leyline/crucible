@@ -10,8 +10,9 @@ use crucible_ir::ir::{Service, Shape};
 use crate::{Options, client_name, field, identifier, keyword, method_name, pages_method_name, ty};
 
 /// What the generated package shows its callers: the Maven coordinate, the
-/// client class, and per operation its `suspend` method, the page flow,
-/// and the models it takes (a builder DSL block) and returns (properties).
+/// client class, and each operation's `suspend` method and builder DSL.
+/// Callers read buffered model properties and collect page flows or the
+/// `items` flow of an owned response stream.
 pub fn surface(service: &Service, options: &Options) -> surface::Surface {
     let package = &options.package_name;
     let client = client_name(service);
@@ -46,6 +47,13 @@ pub fn surface(service: &Service, options: &Options) -> surface::Surface {
             .output
             .as_ref()
             .map(|id| structure(service, id, package, &models, "properties"));
+        if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream
+            && let Some(output) = &mut entry.output
+        {
+            output.type_name = format!("{package}.ResponseStream<{}>", output.type_name);
+            output.style = "flow".into();
+            output.members.clear();
+        }
         let call = crucible_codegen_common::snippet::call(service, op);
         (entry.snippet, entry.paginated_snippet) =
             crate::snippet::snippets(service, options, &out.middleware, &call);

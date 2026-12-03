@@ -33,6 +33,8 @@ public final class ClientConfig {
   public int maxAttempts = 3;
   /** Deadline for a whole call including retries. Default 30 seconds. */
   public Duration timeout = Duration.ofSeconds(30);
+  /** Maximum physical bytes per stream event or opening error (wire and expanded). Default 1 MiB, minimum 256. */
+  public int maxStreamEventBytes = 1024 * 1024;
   /** Base of the exponential, fully jittered retry backoff. Default 100 ms. */
   public Duration baseDelay = Duration.ofMillis(100);
   /** Upper bound of a single retry delay. Default 20 seconds. */
