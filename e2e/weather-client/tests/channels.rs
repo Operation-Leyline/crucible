@@ -231,6 +231,33 @@ async fn a_failing_handler_or_invalid_reply_closes_the_connection() {
 }
 
 #[tokio::test]
+async fn a_handler_that_closes_its_own_connection_runs_to_the_end() {
+    let server = serve().await;
+    let mut socket = server.raw("runner-token").await;
+    socket
+        .send(Message::text(r#"{"keepalive":"close-me"}"#))
+        .await
+        .unwrap();
+    assert_eq!(closed_with(&mut socket).await, 1000);
+    // The step after `close()` still ran, and `on_disconnect` ran once.
+    eventually(|| server.hub.log().iter().any(|line| line == "after close")).await;
+    eventually(|| server.hub.open_ids().is_empty()).await;
+    let log = server.hub.log();
+    assert_eq!(log.iter().filter(|line| *line == "disconnect").count(), 1);
+}
+
+#[tokio::test]
+async fn a_push_from_on_connect_reaches_the_client() {
+    let server = serve().await;
+    let mut runner = server.connect("welcome-token").await;
+    match runner.recv_message().await {
+        Some(RunnerEvent::Notice(notice)) => assert_eq!(notice.text, "welcome"),
+        other => panic!("{other:?}"),
+    }
+    assert!(server.hub.log().iter().any(|line| line == "welcome sent"));
+}
+
+#[tokio::test]
 async fn disconnecting_cleans_up_the_connection() {
     let server = serve().await;
     let runner = server.connect("runner-token").await;

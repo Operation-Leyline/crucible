@@ -55,7 +55,18 @@ impl RunnerChannelHandler for Hub {
         self.open
             .lock()
             .expect("open")
-            .insert(connection.id().to_owned(), subject);
+            .insert(connection.id().to_owned(), subject.clone());
+        // A push from `on_connect` runs before the socket opens: it queues
+        // for it rather than reading the connection as gone.
+        if subject == "runner-welcome" {
+            let welcome = RunnerEvent::Notice(Notice {
+                text: "welcome".to_owned(),
+            });
+            match connection.send(&welcome).await {
+                Ok(()) => self.note("welcome sent".to_owned()),
+                Err(error) => self.note(format!("welcome failed {error}")),
+            }
+        }
         Ok(())
     }
 
@@ -70,6 +81,17 @@ impl RunnerChannelHandler for Hub {
             }),
             RunnerRequest::Keepalive(text) if text == "boom" => {
                 return Err(Error::internal("the handler failed"));
+            }
+            // The service closes the connection itself, then finishes its own
+            // bookkeeping: the host must not cut the handler off meanwhile.
+            RunnerRequest::Keepalive(text) if text == "close-me" => {
+                connection
+                    .close()
+                    .await
+                    .map_err(|error| Error::internal(error.to_string()))?;
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                self.note("after close".to_owned());
+                return Ok(());
             }
             // An outgoing message that breaks the model is refused before it is sent.
             RunnerRequest::Keepalive(text) if text == "invalid-reply" => {

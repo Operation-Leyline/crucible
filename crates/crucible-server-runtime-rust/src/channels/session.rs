@@ -81,6 +81,25 @@ impl Session {
                             }
                         };
                         if let Some(reason) = ending {
+                            // The close wins, but a handler that failed or ran
+                            // out of grace on the way must still be visible.
+                            match result {
+                                None => tracing::error!(
+                                    connection = connection.id(),
+                                    "a channel message handler was cut off after the connection began closing"
+                                ),
+                                Some(Err(Fault::Handler(error))) => tracing::error!(
+                                    connection = connection.id(),
+                                    %error,
+                                    "a channel message handler failed while the connection was closing"
+                                ),
+                                Some(Err(Fault::Message(error))) => tracing::debug!(
+                                    connection = connection.id(),
+                                    %error,
+                                    "refused a channel message while the connection was closing"
+                                ),
+                                Some(Ok(())) => {}
+                            }
                             break reason;
                         }
                         let Some(result) = result else { break None };
