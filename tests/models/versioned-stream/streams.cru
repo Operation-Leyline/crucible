@@ -36,7 +36,7 @@ migration "v2" from "v1" {
     rename Watch.input.mode -> choice
     rename Event.notice -> update
     add Watch.errors MidFailure downgrade OldFailure { message <- summary }
-    remove operation Legacy
+    add Legacy.errors LegacyBusy downgrade OldFailure { message <- summary }
 }
 
 error NewFailure {
@@ -57,4 +57,5 @@ migration "v3" from "v2" {
     retype Detail.message -> integer by async hook
     add Event.extended downgrade ready
     add Watch.errors NewFailure downgrade MidFailure { summary <- detail }
+    remove operation Legacy
 }

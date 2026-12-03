@@ -68,10 +68,11 @@
           "greedy_labels": []
         },
         "status": 200,
-        "input": null,
+        "input": "example.versionedStreams#LegacyInput",
         "output": "example.versionedStreams#LegacyItem",
         "response_mode": "ServerStream",
         "errors": [
+          "example.versionedStreams#OldFailure",
           "crucible.errors#ValidationException",
           "crucible.errors#InternalServerException"
         ],
@@ -84,7 +85,12 @@
           "timestamp_formats": {},
           "header_encodings": {},
           "labels": [],
-          "query": [],
+          "query": [
+            {
+              "member": "failure",
+              "name": "failure"
+            }
+          ],
           "headers": [],
           "body": [],
           "payload": null
@@ -700,6 +706,52 @@
               "internal": false,
               "sensitive": false,
               "name": "ready",
+              "target": "crucible.api#String",
+              "required": false,
+              "default": null,
+              "wire_default": null,
+              "idempotency_token": false,
+              "mutability": null,
+              "constraints": {
+                "length": null,
+                "range": null,
+                "pattern": null,
+                "unique_items": false
+              },
+              "timestamp_format": null,
+              "wire_timestamp_format": "date-time",
+              "docs": null,
+              "notes": {
+                "deprecated": null,
+                "since": null,
+                "unstable": false,
+                "external_docs": {}
+              },
+              "traits": {}
+            }
+          ],
+          "error": null,
+          "docs": null,
+          "notes": {
+            "deprecated": null,
+            "since": null,
+            "unstable": false,
+            "external_docs": {}
+          },
+          "traits": {}
+        }
+      },
+      "example.versionedStreams#LegacyInput": {
+        "Structure": {
+          "internal": false,
+          "sensitive": false,
+          "strict": false,
+          "input": true,
+          "members": [
+            {
+              "internal": false,
+              "sensitive": false,
+              "name": "failure",
               "target": "crucible.api#String",
               "required": false,
               "default": null,

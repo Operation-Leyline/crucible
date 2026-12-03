@@ -9,6 +9,7 @@ use futures_util::{StreamExt, poll, stream};
 use serde_json::{Value, json};
 
 include!(concat!(env!("OUT_DIR"), "/versioned_stream.rs"));
+use streams::versions::v2::{LegacyBusy, LegacyInput, LegacyItem};
 use streams::{Detail, Event, NewFailure, ProbeItem, ProbeOperation, WatchInput, WatchOperation};
 
 #[derive(Default)]
@@ -70,17 +71,26 @@ impl ProbeOperation for Handler {
     }
 }
 
-impl streams::versions::v1::Migration for Handler {
-    async fn legacy(&self) -> Result<EventStream<streams::versions::v1::LegacyItem>> {
-        Ok(EventStream::from_try_stream(stream::iter([Ok(
-            streams::versions::v1::LegacyItem {
-                value: "kept".into(),
-            },
-        )])))
-    }
-}
-
 impl streams::versions::v2::Migration for Handler {
+    async fn legacy(&self, input: LegacyInput) -> Result<EventStream<LegacyItem>> {
+        let error = || {
+            LegacyBusy {
+                summary: "legacy busy".into(),
+            }
+            .into()
+        };
+        if input.failure.as_deref() == Some("opening") {
+            return Err(error());
+        }
+        let item = Ok(LegacyItem {
+            value: "kept".into(),
+        });
+        let late = (input.failure.as_deref() == Some("late")).then(|| Err(error()));
+        Ok(EventStream::from_try_stream(stream::iter(
+            std::iter::once(item).chain(late),
+        )))
+    }
+
     async fn downgrade_detail_message(&self, message: i32) -> Result<String> {
         assert_ne!(
             Context::current().api_version(),
@@ -179,8 +189,34 @@ async fn requests_use_the_release_wire_shapes_and_pull_one_item_at_a_time() {
     let mut body = response.into_body().into_data_stream();
     assert_eq!(next(&mut body, "message").await, json!({"value":"kept"}));
     assert_eq!(next(&mut body, "crucible.complete").await, json!({}));
-    let removed = open(&service, "v2", "/legacy", None).await;
+    let removed = open(&service, "v3", "/legacy", None).await;
     assert!(removed.status().is_client_error());
+}
+
+#[tokio::test]
+async fn a_legacy_stream_downgrades_its_own_release_errors() {
+    let service = builder(Arc::new(Handler::default())).build().unwrap();
+    for (release, status, code, field) in [
+        ("v1", 409, "OldFailure", "message"),
+        ("v2", 429, "LegacyBusy", "summary"),
+    ] {
+        let response = open(&service, release, "/legacy?failure=opening", None).await;
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers()["x-crucible-error"], code);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body[field], "legacy busy");
+
+        let response = open(&service, release, "/legacy?failure=late", None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut body = response.into_body().into_data_stream();
+        assert_eq!(next(&mut body, "message").await, json!({"value":"kept"}));
+        assert_eq!(
+            next(&mut body, "crucible.error").await,
+            json!({"type":code, "status":status, "error":{field:"legacy busy"}}),
+        );
+        assert!(body.next().await.is_none());
+    }
 }
 
 #[tokio::test]
