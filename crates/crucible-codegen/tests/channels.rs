@@ -34,7 +34,7 @@ fn rust_server_and_client_generate_channel_bindings() {
 
 #[cfg(feature = "ts")]
 #[test]
-fn unfinished_generators_report_channel_requirements() {
+fn typescript_channel_generation_projects_the_client_audience() {
     let service = common::load("channels");
     let client = Client::Ts(crucible_codegen::TsOptions {
         package_name: "channels".into(),
@@ -45,12 +45,25 @@ fn unfinished_generators_report_channel_requirements() {
         package_json: None,
         metadata: Default::default(),
     });
-    let external = client.emit(&service).unwrap_err().to_string();
+    let external = client.emit(&service).unwrap();
+    let channels = external
+        .iter()
+        .find(|file| file.path == "src/channels.ts")
+        .unwrap();
+    assert!(channels.contents.contains("connectRunnerChannel"));
     assert!(
-        external.contains("RunnerChannel")
-            && external.contains("unsupported target capability channels")
+        channels
+            .contents
+            .contains("ChannelConnection<m.RunnerRequest, m.RunnerEvent>")
     );
-    assert!(!external.contains("SupervisorChannel"));
+    assert!(!channels.contents.contains("SupervisorChannel"));
+    let internal = Generator::Client(client)
+        .emit_for_audience(&service, crucible_codegen::Audience::Internal)
+        .unwrap();
+    assert!(
+        internal.iter().any(|file| file.path == "src/channels.ts"
+            && file.contents.contains("connectSupervisorChannel"))
+    );
 }
 
 #[cfg(feature = "docs")]
@@ -58,6 +71,13 @@ fn unfinished_generators_report_channel_requirements() {
 fn generated_describe_json_lists_channel_contracts() {
     let service = common::load("channels");
     let docs = Generator::Docs.emit(&service).unwrap();
+    let reference = docs
+        .iter()
+        .find(|file| file.path == "src/index.md")
+        .unwrap();
+    assert!(reference.contents.contains("### RunnerChannel"));
+    assert!(reference.contents.contains("/runner/socket"));
+    assert!(!reference.contents.contains("SupervisorChannel"));
     let describe = docs
         .iter()
         .find(|file| file.path == "describe.json")
@@ -76,28 +96,20 @@ fn generated_describe_json_lists_channel_contracts() {
     assert_eq!(document["channels"].as_object().unwrap().len(), 1);
 }
 
-#[cfg(feature = "cdk")]
+#[cfg(feature = "openapi")]
 #[test]
-fn unfinished_infrastructure_reports_channels() {
+fn openapi_lists_channel_contracts() {
     let service = common::load("channels");
-    let error = crucible_codegen_cdk::emit(
-        &service,
-        &crucible_codegen_infra::Plan {
-            resources: Vec::new(),
-        },
-        &crucible_codegen::CdkOptions {
-            package_name: "test-channels".into(),
-            package_version: "1.0.0".into(),
-            author: "Test".into(),
-            repository_url: "https://example.com/test".into(),
-            license: "MIT".into(),
-            targets: Default::default(),
-        },
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("RunnerChannel"));
-    assert!(error.contains("channels are not supported by infrastructure generators"));
+    let files = Generator::OpenApi(Default::default())
+        .emit(&service)
+        .unwrap();
+    let document: serde_json::Value = serde_json::from_str(&files[0].contents).unwrap();
+    let channels = document["x-crucible-channels"].as_object().unwrap();
+    assert_eq!(channels.len(), 1);
+    assert_eq!(
+        channels["example.channels#RunnerChannel"]["path"],
+        "/runner/socket"
+    );
 }
 
 #[test]

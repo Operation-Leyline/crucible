@@ -175,6 +175,7 @@ export type TimestampFormat = "date-time" | "http-date" | "epoch-seconds";
 
 /** Static wire conversion and validation metadata emitted from the lowered IR. */
 export type Schema =
+  | { readonly kind: "checked"; readonly schema: Schema; readonly check: (native: unknown, wire: unknown) => void }
   | { readonly kind: "string" | "boolean" | "document" | "blob" | "bigInteger" | "bigDecimal" }
   | { readonly kind: "number" }
   | { readonly kind: "integer"; readonly bits: 8 | 16 | 32 | 64 }
@@ -187,6 +188,7 @@ export type Schema =
       readonly defaults?: Readonly<Record<string, unknown>>;
       /** Nonoptional client members, settled by the IR (not inferred here). */
       readonly required?: readonly string[];
+      readonly channel?: boolean;
     };
 
 /** Static schema for a string value. */
@@ -222,9 +224,9 @@ export function structure(members: () => Record<string, Schema>, defaults?: Reco
   return { kind: "structure", get members() { return (resolved ??= members()); }, defaults, required };
 }
 /** Create a lazy union schema enforcing exactly one member; unknown wire members are preserved. */
-export function union(members: () => Record<string, Schema>): Schema {
+export function union(members: () => Record<string, Schema>, channel?: boolean): Schema {
   let resolved: Record<string, Schema> | undefined;
-  return { kind: "union", get members() { return (resolved ??= members()); } };
+  return { kind: "union", channel, get members() { return (resolved ??= members()); } };
 }
 
 /** An internal numeric token. It never escapes decoding into a public model. */
@@ -294,6 +296,11 @@ function object(value: unknown): Record<string, unknown> {
 export function toWire(schema: Schema | undefined, value: unknown): unknown {
   if (schema === undefined || value === undefined || value === null) return value;
   switch (schema.kind) {
+    case "checked": {
+      const wire = toWire(schema.schema, value);
+      schema.check(value, wire);
+      return wire;
+    }
     case "bigInteger": return exactInteger(value, undefined, true);
     case "bigDecimal":
       if (!(value instanceof Decimal)) throw new TypeError("a bigDecimal is a Decimal");
@@ -324,6 +331,11 @@ export function toWire(schema: Schema | undefined, value: unknown): unknown {
 export function fromWire(schema: Schema | undefined, value: unknown): unknown {
   if (schema === undefined || schema.kind === "document" || value === undefined || value === null) return jsonValue(value, schema?.kind === "document");
   switch (schema.kind) {
+    case "checked": {
+      const native = fromWire(schema.schema, value);
+      schema.check(native, value);
+      return native;
+    }
     case "bigInteger": return exactInteger(value, undefined, false);
     case "bigDecimal":
       if (!(value instanceof JsonNumber) && typeof value !== "number" && typeof value !== "bigint") throw new TypeError("expected decimal number");
@@ -394,7 +406,7 @@ function convertMembers(
   if (schema.kind === "union") {
     if (names.length !== 1) throw new TypeError("a union must have exactly one member");
     const name = names[0];
-    if (convert === toWire && name === "$unknown") {
+    if (convert === toWire && name === "$unknown" && !schema.channel) {
       const arm = object(value.$unknown);
       if (typeof arm.name !== "string" || typeof arm.json !== "string" || Object.hasOwn(schema.members, arm.name)) {
         throw new TypeError("unknown union arm must name an undeclared member and carry JSON text");
@@ -404,6 +416,9 @@ function convertMembers(
     if (!Object.hasOwn(schema.members, name)) {
       if (convert === toWire) throw new TypeError("undeclared union arm requires $unknown");
       return { $unknown: { name, json: stringifyJson(value[name]) } };
+    }
+    if (schema.channel && value[name] === null && schema.members[name].kind !== "document") {
+      throw new TypeError("null channel union payload");
     }
     return Object.fromEntries([[name, convert(schema.members[name], value[name])]]);
   }
@@ -429,7 +444,7 @@ function mapValues(value: Record<string, unknown>, convert: (value: unknown) => 
 }
 
 /** Parse JSON retaining numeric source tokens until a schema chooses their type. */
-export function parseJson(text: string): unknown {
+export function parseJson(text: string, rejectDuplicateKeys = false): unknown {
   // The platform parser owns JSON grammar and string escape validation. A second
   // token pass preserves numbers without depending on ES2024 reviver contexts.
   JSON.parse(text);
@@ -440,8 +455,11 @@ export function parseJson(text: string): unknown {
     const token = tokens[at++];
     if (token === "{") {
       const entries: [string, unknown][] = [];
+      const keys = rejectDuplicateKeys ? new Set<string>() : undefined;
       if (tokens[at] !== "}") do {
         const key = JSON.parse(tokens[at++]) as string;
+        if (keys?.has(key)) throw new TypeError("duplicate JSON object key");
+        keys?.add(key);
         at++; // colon, already validated
         entries.push([key, read(depth + 1)]);
         if (tokens[at] !== ",") break;
@@ -541,6 +559,7 @@ export function toBase64(bytes: Uint8Array): string {
 
 /** Decode standard base64 into bytes; invalid base64 throws. */
 export function fromBase64(text: string): Uint8Array {
+  if (typeof text !== "string") throw new TypeError("expected base64 text");
   const binary = atob(text);
   const bytes = new Uint8Array(binary.length);
   for (let at = 0; at < binary.length; at++) bytes[at] = binary.charCodeAt(at);

@@ -4,6 +4,7 @@ use crucible_ir::ir::{Service, Shape, SimpleKind};
 use crucible_ir::{Diagnostics, ShapeId};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Options {
@@ -408,20 +409,65 @@ impl RequiredInputCheck<'_> {
     }
 }
 
-pub fn emit(service: &Service, plan: &Plan, options: &Options) -> Result<Vec<File>, Diagnostics> {
-    let mut errors = crucible_codegen_infra::unsupported_channels(service);
-    for id in service.shapes.keys().filter(|id| !id.is_prelude()) {
-        if service
-            .name_of(id)
-            .trim_start_matches('_')
-            .eq_ignore_ascii_case("new")
-        {
-            errors.push(
-                id,
-                "Go declaration conflicts with the Terraform provider constructor New",
-            );
-        }
+/// Remove the channel contract from the HTTP client embedded in a provider.
+fn provider_service(service: &Service) -> Cow<'_, Service> {
+    if service.channels.is_empty() {
+        return Cow::Borrowed(service);
     }
+    let reachable = |mut pending: Vec<ShapeId>| {
+        let mut reached = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if let Some(shape) = service.shape(&id)
+                && reached.insert(id)
+            {
+                pending.extend(
+                    shape
+                        .members()
+                        .into_iter()
+                        .map(|member| member.target.clone()),
+                );
+            }
+        }
+        reached
+    };
+    let channel = reachable(
+        service
+            .channels
+            .iter()
+            .flat_map(|channel| channel.message_roots())
+            .cloned()
+            .collect(),
+    );
+    let http = reachable(
+        service
+            .operations
+            .iter()
+            .flat_map(|op| op.input.iter().chain(&op.output).chain(&op.errors))
+            .chain(&service.errors)
+            .chain(&service.export_roots)
+            .chain(service.resources.values().flat_map(|resource| {
+                resource
+                    .identifiers
+                    .values()
+                    .chain(resource.properties.values())
+            }))
+            .cloned()
+            .collect(),
+    );
+    let mut provider = service.clone();
+    provider.channels.clear();
+    provider
+        .shapes
+        .retain(|id, _| !channel.contains(id) || http.contains(id));
+    provider.requirements.retain(|usage| {
+        let root = usage.shape.root();
+        !channel.contains(&root) || http.contains(&root)
+    });
+    Cow::Owned(provider)
+}
+
+pub fn emit(service: &Service, plan: &Plan, options: &Options) -> Result<Vec<File>, Diagnostics> {
+    let mut errors = Diagnostics::default();
     if !valid_name(&options.provider_name) {
         errors.push(
             &service.id,
@@ -452,19 +498,50 @@ pub fn emit(service: &Service, plan: &Plan, options: &Options) -> Result<Vec<Fil
             descriptors.push(desc);
         }
     }
-    if descriptors.is_empty() {
+    if descriptors.is_empty() && service.channels.is_empty() {
         errors.push(
             &service.id,
             "no resources opted in with a Terraform binding",
         );
     }
+    let mut files = Vec::new();
+    if !service.channels.is_empty() {
+        let names: Vec<_> = service
+            .channels
+            .iter()
+            .map(|channel| channel.id.to_string())
+            .collect();
+        files.push(File {
+            path: "websocket/main.tf".into(),
+            contents: include_str!("../runtime/channels.tf")
+                .replace("\r\n", "\n")
+                .replace("__CHANNELS__", &serde_json::to_string(&names).unwrap()),
+        });
+    }
+    let service = provider_service(service);
+    if !descriptors.is_empty() {
+        for id in service.shapes.keys().filter(|id| !id.is_prelude()) {
+            if service
+                .name_of(id)
+                .trim_start_matches('_')
+                .eq_ignore_ascii_case("new")
+            {
+                errors.push(
+                    id,
+                    "Go declaration conflicts with the Terraform provider constructor New",
+                );
+            }
+        }
+    }
     if !errors.is_empty() {
         return Err(errors);
     }
-    // The permission registry is for consoles built on the Go SDK; a
-    // provider never names a permission.
+    if descriptors.is_empty() {
+        return Ok(files);
+    }
+    // The provider calls HTTP lifecycle operations without naming permissions.
     let sdk = crucible_codegen_go::emit_without_permissions(
-        service,
+        &service,
         &crucible_codegen_go::Options {
             metadata: Default::default(),
             module_path: options.module_path.clone(),
@@ -472,14 +549,14 @@ pub fn emit(service: &Service, plan: &Plan, options: &Options) -> Result<Vec<Fil
             endpoint: None,
         },
     )?;
-    let mut files: Vec<_> = sdk
-        .into_iter()
-        .filter(|f| f.path != "go.mod")
-        .map(|f| File {
-            path: format!("internal/provider/{}", f.path),
-            contents: f.contents,
-        })
-        .collect();
+    files.extend(
+        sdk.into_iter()
+            .filter(|f| f.path != "go.mod")
+            .map(|f| File {
+                path: format!("internal/provider/{}", f.path),
+                contents: f.contents,
+            }),
+    );
     files.push(File{path:"go.mod".into(),contents:format!("module {}\n\ngo 1.24.0\n\nrequire github.com/hashicorp/terraform-plugin-framework v1.16.1\n",options.module_path)});
     let encoded = serde_json::to_string(&descriptors).expect("descriptors serialize");
     files.push(File {

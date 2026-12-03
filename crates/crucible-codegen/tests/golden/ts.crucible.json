@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "generator": "crucible",
   "generatorVersion": "0.10.1",
-  "generatorChanges": 42,
+  "generatorChanges": 43,
   "language": "ts",
   "package": "@example/weather",
   "packageVersion": "0.0.0-dev",
@@ -10,5 +10,5 @@
   "service": "example.weather#Weather",
   "serviceVersion": "2026-10-01",
   "schemaSha256": "6d506a25de4e9c3af9b17009affa51c3276c279f661dab02af48cd85ed34f4fb",
-  "contentDigest": "crucible-content-1:sha256:f1beef3de2a3e07956df88dae87f39a084fbb2cbea4c932f46f7a9767c778cd2"
+  "contentDigest": "crucible-content-1:sha256:2b661c0c2654eaa39723c493c62663ab7cd37f0c3ccfeff4d70e140553863e26"
 }

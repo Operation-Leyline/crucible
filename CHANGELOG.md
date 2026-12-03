@@ -17,6 +17,8 @@ version's section when it is prepared.
 
 ### Added
 
+- Generate typed TypeScript WebSocket clients for browsers and Node.js, plus
+  optional CDK and Terraform deployments for API Gateway WebSocket channels. (#499)
 - Model WebSocket channels with typed client and server messages, connect
   requirements, compatibility checks, and OpenAPI and reference metadata. (#499)
 - Rust HTTP servers serve historical response streams with per-item

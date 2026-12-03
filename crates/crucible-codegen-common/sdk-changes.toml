@@ -268,3 +268,9 @@ id = 42
 languages = ["ruby"]
 kind = "patch"
 summary = "Ruby stream clients reject duplicate JSON keys with the strict parser in json 2.19.2 or later in the 2.x series."
+
+[[change]]
+id = 43
+languages = ["ts"]
+kind = "additive"
+summary = "TypeScript SDKs expose typed WebSocket channels with bearer authentication, validated messages, reconnects, and optional application keepalive."

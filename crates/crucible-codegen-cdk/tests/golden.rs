@@ -231,3 +231,32 @@ fn runtime_rejects_unknown_keys_aliasing_a_member_wire_name() {
         runtime.contents
     );
 }
+
+#[test]
+fn channel_constructs_are_optional_and_share_the_deployment_recipe() {
+    let (_, _, options) = inputs();
+    let service = crucible_lang::load_service(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models/channels"),
+    )
+    .unwrap();
+    let plan = resolve(
+        &service,
+        &serde_json::from_str(r#"{"resources": {}}"#).unwrap(),
+    )
+    .unwrap();
+    let files = emit(&service, &plan, &options).unwrap();
+    assert_eq!(files, emit(&service, &plan, &options).unwrap());
+    let source = &files
+        .iter()
+        .find(|f| f.path == "src/channels.ts")
+        .unwrap()
+        .contents;
+    assert_eq!(source.matches("new CfnApi(").count(), 1);
+    assert!(source.contains("export class RunnerChannelWebSocket"));
+    assert!(source.contains("export class SupervisorChannelWebSocket"));
+    assert!(source.contains("example.channels#RunnerChannel"));
+    assert!(source.contains("example.channels#SupervisorChannel"));
+    for route in ["$connect", "$disconnect", "$default"] {
+        assert!(source.contains(route), "{route}");
+    }
+}

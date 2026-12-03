@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::body::Body;
+use axum::http::header::SEC_WEBSOCKET_PROTOCOL;
 use axum::http::{HeaderName, HeaderValue, Request};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -121,6 +122,29 @@ async fn connect(service: &Crucible, route: &Route, event: Event, meta: RequestM
             request.headers_mut().append(name, value);
         }
     }
+    // API Gateway can supply both header maps. The single-value map may
+    // contain just one of the client's subprotocol offers.
+    if let Some(multi) = &event.multi_value_headers {
+        let offers: Vec<_> = multi
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(SEC_WEBSOCKET_PROTOCOL.as_str()))
+            .flat_map(|(_, values)| values)
+            .collect();
+        if !offers.is_empty() {
+            request.headers_mut().remove(SEC_WEBSOCKET_PROTOCOL);
+            for offer in offers {
+                let Ok(value) = HeaderValue::from_str(offer) else {
+                    return answer(400, "invalid channel subprotocol");
+                };
+                request.headers_mut().append(SEC_WEBSOCKET_PROTOCOL, value);
+            }
+        }
+    }
+    #[cfg(feature = "lambda")]
+    let protocol = match super::subprotocol::negotiate(request.headers_mut()) {
+        Ok(protocol) => protocol,
+        Err(()) => return answer(400, "invalid channel subprotocol"),
+    };
     let mut meta = meta;
     if meta.request_id.is_none() {
         meta.request_id = event
@@ -138,6 +162,13 @@ async fn connect(service: &Crucible, route: &Route, event: Event, meta: RequestM
     let response = service.handle_pipeline(request).await;
     let status = response.status();
     if seed.accepted() && status.is_success() {
+        #[cfg(feature = "lambda")]
+        if protocol {
+            return json!({
+                "statusCode": 200, "body": "",
+                "headers": { "Sec-WebSocket-Protocol": super::subprotocol::PROTOCOL }
+            });
+        }
         return answer(200, "");
     }
     if seed.accepted() {

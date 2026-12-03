@@ -29,6 +29,7 @@ fn emits_provider_using_go_wire_runtime() {
             .iter()
             .any(|f| f.path == "main.go" && f.contents.contains("ProtocolVersion: 6"))
     );
+    assert!(!files.iter().any(|file| file.path.starts_with("websocket/")));
     for file in files.iter().filter(|f| {
         ["main.go", "go.mod", "internal/provider/terraform.go"].contains(&f.path.as_str())
     }) {
@@ -166,4 +167,55 @@ fn an_identifier_type_no_operation_reaches_is_its_own_diagnostic() {
         !errors.contains("Terraform identifier must be a string"),
         "{errors}"
     );
+}
+
+#[test]
+fn channel_module_has_one_opt_in_deployment_per_modeled_channel() {
+    let service = crucible_lang::load_service(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models/channels"),
+    )
+    .unwrap();
+    let plan = resolve(
+        &service,
+        &serde_json::from_str(r#"{"resources": {}}"#).unwrap(),
+    )
+    .unwrap();
+    let files = emit(&service, &plan, &options()).unwrap();
+    assert_eq!(files, emit(&service, &plan, &options()).unwrap());
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "websocket/main.tf");
+    for value in [
+        "example.channels#RunnerChannel",
+        "example.channels#SupervisorChannel",
+        "aws_apigatewayv2_api",
+        "aws_apigatewayv2_integration",
+        "aws_apigatewayv2_route",
+        "aws_apigatewayv2_stage",
+        "aws_lambda_permission",
+        "execute-api:ManageConnections",
+        "aws_iam_role_policy",
+    ] {
+        assert!(files[0].contents.contains(value), "{value}");
+    }
+
+    let (mut mixed, bindings) = fixture();
+    mixed.channels = service.channels;
+    mixed.shapes.extend(service.shapes);
+    let plan = resolve(&mixed, &bindings).unwrap();
+    let files = emit(&mixed, &plan, &options()).unwrap();
+    assert!(files.iter().any(|file| file.path == "main.go"));
+    assert!(
+        !files
+            .iter()
+            .any(|file| file.path.ends_with(".go") && file.contents.contains("RunnerRequest"))
+    );
+    let module = files
+        .iter()
+        .find(|f| f.path == "websocket/main.tf")
+        .unwrap();
+    if let Ok(out) = std::env::var("CRUCIBLE_TERRAFORM_OUT") {
+        let path = std::path::Path::new(&out).join(&module.path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, &module.contents).unwrap();
+    }
 }
