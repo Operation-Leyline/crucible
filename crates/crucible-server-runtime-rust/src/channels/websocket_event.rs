@@ -202,7 +202,15 @@ async fn message(service: &Crucible, route: &Route, event: Event, meta: RequestM
         let reason = reason.to_owned();
         async move {
             // Refused messages end the connection, as on the HTTP host.
-            let _ = connection.close().await;
+            if let Err(error) = connection.close().await {
+                // The caller sees the refusal either way; the open socket is
+                // the failure an operator has to be able to find.
+                tracing::error!(
+                    connection = connection.id(),
+                    %error,
+                    "could not close a channel connection after refusing its message"
+                );
+            }
             answer(status, reason)
         }
     };

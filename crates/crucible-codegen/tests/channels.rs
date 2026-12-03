@@ -24,6 +24,10 @@ fn rust_server_and_client_generate_channel_bindings() {
     let client = Client::Rust(Default::default()).emit(&service).unwrap();
     let client: String = client.iter().map(|file| file.contents.as_str()).collect();
     assert!(client.contains("RunnerChannelClient"));
+    assert!(
+        client.contains("\"/runner/socket\", false, \"\""),
+        "a public channel is public in the client's ChannelInfo"
+    );
     // The internal channel is not in the external client.
     assert!(!client.contains("SupervisorChannel"));
 }
@@ -94,4 +98,19 @@ fn unfinished_infrastructure_reports_channels() {
     .to_string();
     assert!(error.contains("RunnerChannel"));
     assert!(error.contains("channels are not supported by infrastructure generators"));
+}
+
+#[test]
+fn the_client_channel_info_carries_the_models_internal_flag() {
+    let mut service = common::load("channels");
+    for channel in &mut service.channels {
+        channel.internal = true;
+    }
+    // Generate directly: the audience filter would otherwise leave no
+    // internal channel in the external client.
+    let client = crucible_codegen_rust::generate_client(&service).unwrap();
+    assert!(
+        client.contains("\"/runner/socket\", true, \"\""),
+        "an internal channel says so in the client's ChannelInfo"
+    );
 }

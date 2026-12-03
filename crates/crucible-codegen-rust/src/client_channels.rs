@@ -35,10 +35,11 @@ pub(crate) fn emit(service: &Service, _diagnostics: &mut Diagnostics) -> String 
             &channel.notes,
         );
         out.push_str(&format!(
-            "#[allow(dead_code)]\npub static {constant}: {RT}::channel::ChannelInfo = {RT}::channel::ChannelInfo::new({}, {}, {}, false, \"\", {}, {});\n\n",
+            "#[allow(dead_code)]\npub static {constant}: {RT}::channel::ChannelInfo = {RT}::channel::ChannelInfo::new({}, {}, {}, {}, \"\", {}, {});\n\n",
             literal(&id.to_string()),
             literal(name),
             literal(&channel.path),
+            channel.internal,
             literal(&channel.client_message.to_string()),
             literal(&channel.server_message.to_string()),
         ));

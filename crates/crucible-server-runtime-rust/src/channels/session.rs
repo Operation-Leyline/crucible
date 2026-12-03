@@ -58,32 +58,42 @@ impl Session {
                         // for a slot only this task frees.
                         let work = handle(&self.route, &connection, text.as_str().to_owned());
                         tokio::pin!(work);
+                        // A close or a failed write seen while the handler runs
+                        // ends the session only after the handler finishes (or
+                        // a grace period passes): dropping it midway would cut
+                        // off a step such as its own bookkeeping after
+                        // `connection.close()`, with no signal to the service.
+                        let mut ending: Option<Option<(u16, &str)>> = None;
                         let result = loop {
                             tokio::select! {
-                                result = &mut work => break Ok(result),
-                                outgoing = outbox.receiver.recv() => match outgoing {
+                                result = &mut work => break Some(result),
+                                outgoing = outbox.receiver.recv(), if ending.is_none() => match outgoing {
                                     Some(Outbound::Text(text)) => {
                                         if !write(&mut sink, text).await {
-                                            break Err(None);
+                                            ending = Some(None);
                                         }
                                     }
                                     Some(Outbound::Close) | None => {
-                                        break Err(Some((1000, "closed by the service")));
+                                        ending = Some(Some((1000, "closed by the service")));
                                     }
                                 },
+                                () = tokio::time::sleep(HANDLER_GRACE), if ending.is_some() => break None,
                             }
                         };
+                        if let Some(reason) = ending {
+                            break reason;
+                        }
+                        let Some(result) = result else { break None };
                         match result {
-                            Err(reason) => break reason,
-                            Ok(Ok(())) => {}
-                            Ok(Err(Fault::Message(error))) => {
+                            Ok(()) => {}
+                            Err(Fault::Message(error)) => {
                                 tracing::debug!(connection = connection.id(), %error, "refused a channel message");
                                 break Some(match error {
                                     crucible_wire::channel::MessageError::TooLarge { .. } => (TOO_BIG, "message too big"),
                                     _ => (INVALID_PAYLOAD, "invalid message"),
                                 });
                             }
-                            Ok(Err(Fault::Handler(error))) => {
+                            Err(Fault::Handler(error)) => {
                                 tracing::error!(connection = connection.id(), %error, "a channel message handler failed");
                                 break Some((INTERNAL_ERROR, "internal error"));
                             }
@@ -117,6 +127,9 @@ impl Session {
         disconnect(&self.route, &connection).await;
     }
 }
+
+/// How long a handler may keep running once its connection is closing.
+const HANDLER_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long one write to a client may take: a client that stops reading is
 /// dropped instead of holding its session and its pushers forever.

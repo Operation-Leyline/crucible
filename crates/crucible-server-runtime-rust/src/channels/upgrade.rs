@@ -25,6 +25,11 @@ pub(crate) async fn serve(service: &Crucible, route: &Route, request: Request<Bo
     let connections = service.connections().clone();
     let seed = ConnectSeed::new(id.as_str(), connections.clone());
     parts.extensions.insert(seed.clone());
+    // Registered before the pipeline runs, so a push to the id (a welcome
+    // from `on_connect`, or another task that learned the id there) queues
+    // for the socket instead of reading `Gone` and dropping a live connection.
+    // Dropping the outbox on a refusal forgets the id again.
+    let outbox = connections.register(seed.id.clone());
     let response = service
         .handle_pipeline(Request::from_parts(parts, body))
         .await;
@@ -40,11 +45,7 @@ pub(crate) async fn serve(service: &Crucible, route: &Route, request: Request<Bo
         }
         return response;
     };
-    let session = Session::new(
-        route.clone(),
-        connection,
-        connections.register(seed.id.clone()),
-    );
+    let session = Session::new(route.clone(), connection, outbox);
     let mut upgraded = upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
         .max_frame_size(MAX_MESSAGE_BYTES)
