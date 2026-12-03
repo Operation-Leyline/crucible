@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json.Nodes;
 using Example.PayloadBindings;
 using Example.PayloadBindings.Models;
 
@@ -40,11 +41,22 @@ static class Program
             if (modelled is not null) input.ContentType = modelled;
             await client.UploadAsync(input);
         }
-        using var documentHttp = new HttpClient(new Handler { ExpectedBody = "" });
-        using var documentClient = new PayloadBindingsClient(new() { Endpoint = "https://example.test", HttpClient = documentHttp });
-        var document = new PutDocumentInput { Document = null };
-        Check(document.DocumentPresence.IsNull, "the unmarked payload must be explicitly null in the input");
-        await documentClient.PutDocumentAsync(document);
+        // Unmarked document payloads: omitted sends nothing, a value sends it, and an
+        // explicit null sends the JSON literal `null` with the payload media type.
+        var cases = new (string Label, PutDocumentInput Input, string Body, string? Type)[]
+        {
+            ("omitted", new PutDocumentInput(), "", null),
+            ("value", new PutDocumentInput { Document = new JsonObject { ["name"] = "set" } }, "{\"name\":\"set\"}", "application/json"),
+            ("null", new PutDocumentInput { Document = null }, "null", "application/json"),
+        };
+        foreach (var (label, input, body, type) in cases)
+        {
+            using var documentHttp = new HttpClient(new Handler { ExpectedBody = body, Expected = type });
+            using var documentClient = new PayloadBindingsClient(new() { Endpoint = "https://example.test", HttpClient = documentHttp });
+            if (label == "null") Check(input.DocumentPresence.IsNull, "the unmarked payload must be explicitly null in the input");
+            if (label == "omitted") Check(!input.DocumentPresence.IsSet, "the unmarked payload must be omitted");
+            await documentClient.PutDocumentAsync(input);
+        }
         Console.WriteLine("C# payload Content-Type precedence passed");
     }
 }

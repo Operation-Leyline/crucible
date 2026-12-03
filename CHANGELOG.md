@@ -28,6 +28,7 @@ version's section when it is prepared.
 
 ### Fixed
 
+- Send JSON `null` with the payload `Content-Type` from C# SDKs when an unmarked document payload is explicitly null. (#537)
 - Prefer the `X-Crucible-Error` header when Java and Kotlin SDKs identify service errors. (#418)
 - Preserve Python task cancellation during response stream opening and cleanup. (#438)
 - Generate TypeScript types for error fields embedded in models and collections. (#435)
