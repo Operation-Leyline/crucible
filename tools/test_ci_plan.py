@@ -26,7 +26,14 @@ class PlanTests(unittest.TestCase):
 
     def test_stream_profile_only_changes_keep_native_and_existing_wire_gates(self):
         self.assertEqual(affected_groups(["tests/conformance/response-stream.json"]),
-                         MODEL_GROUPS | CONSUMERS | {"c", "cpp", "csharp", "ruby", "php", "java", "kotlin"})
+                         MODEL_GROUPS | CONSUMERS | {"c", "cpp", "csharp", "ruby", "php", "java", "kotlin", "r"})
+
+    def test_r_stream_sources_select_the_r_gate(self):
+        for path in ("tools/r_streaming.py", "tools/test-r.py"):
+            with self.subTest(path=path):
+                self.assertEqual(affected_groups([path]), {"rust", "r"})
+        source = (ROOT / "tools/test-r.py").read_text(encoding="utf-8")
+        self.assertIn('qualify_streaming(output / "streaming", generate, R, RSCRIPT)', source)
 
     def test_csharp_stream_sources_select_the_csharp_gate(self):
         # The C# gate (tools/test-csharp.py) runs the installed-package stream consumer.
@@ -47,7 +54,7 @@ class PlanTests(unittest.TestCase):
     def test_streaming_fixture_library_selects_every_native_stream_gate(self):
         # native-stream-http wraps it: fixture modes and the producer drop counter.
         self.assertEqual(affected_groups(["tests/consumers/streaming/src/lib.rs"]),
-                         {"rust", "typescript", "e2e", "consumers", "python", "go", "c", "cpp", "csharp"})
+                         {"rust", "typescript", "e2e", "consumers", "python", "go", "c", "cpp", "csharp", "r"})
 
     def test_sdk_test_support_keeps_representative_sdks_and_native_streams(self):
         self.assertEqual(affected_groups(["tools/sdk_test_support.py"]),
@@ -57,7 +64,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(affected_groups(["tools/jvm_streaming.py"]), {"rust", "java", "kotlin"})
 
     def test_shared_native_stream_fixture_and_model_select_every_native_stream_gate(self):
-        fixture = {"rust", "consumers", "python", "go", "c", "cpp", "csharp"}
+        fixture = {"rust", "consumers", "python", "go", "c", "cpp", "csharp", "r"}
         self.assertEqual(affected_groups(["tests/consumers/native-stream-http/src/main.rs"]), fixture)
         self.assertEqual(affected_groups(["tests/consumers/rust-stream-client/model/model.cru"]),
                          fixture | {"ruby", "php", "java", "kotlin"})
@@ -68,7 +75,7 @@ class PlanTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(affected_groups([path]), {"rust", "typescript", "e2e"})
         self.assertEqual(affected_groups(["tests/consumers/streaming/src/browser_fixture.rs"]),
-                         {"rust", "typescript", "e2e", "consumers", "python", "go", "c", "cpp", "csharp"})
+                         {"rust", "typescript", "e2e", "consumers", "python", "go", "c", "cpp", "csharp", "r"})
 
     def test_shared_c_stream_runtime_and_harness_select_both_native_gates(self):
         for path in ("crates/crucible-codegen-common/runtime/response_sse.h",

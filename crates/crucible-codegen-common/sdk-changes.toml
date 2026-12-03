@@ -268,3 +268,9 @@ id = 42
 languages = ["ruby"]
 kind = "patch"
 summary = "Ruby stream clients reject duplicate JSON keys with the strict parser in json 2.19.2 or later in the 2.x series."
+
+[[change]]
+id = 43
+languages = ["r"]
+kind = "additive"
+summary = "R clients expose typed response streams with bounded reads, opening metadata, cancellation, total deadlines, and modeled late errors. Streaming requires libcurl 7.54.0 or later with asynchronous DNS. Source installation also requires the libcurl development files and GNU make."

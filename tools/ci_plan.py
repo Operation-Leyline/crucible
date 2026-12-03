@@ -79,6 +79,8 @@ TOOLS = {
     "tools/test_crucible_release.py": {"e2e"},
     "tools/test-consumers.py": {"consumers"},
     "tools/test-rust-streaming.py": {"consumers"},
+    "tools/test-r.py": {"r"},
+    "tools/r_streaming.py": {"r"},
     "tools/test-csharp-streaming.py": {"csharp"},
     "tools/ruby_php_streaming.py": {"ruby", "php"},
     "tools/jvm_streaming.py": {"java", "kotlin"},
@@ -87,14 +89,14 @@ TOOLS = {
     # native stream SDKs, whose stream qualification runs through it.
     "tools/sdk_test_support.py": MODEL_GROUPS | {"c", "cpp", "csharp", "java", "kotlin"},
     # The shared profile vectors drive the native stream consumers.
-    "tests/conformance/response-stream.json": MODEL_GROUPS | {"consumers", "c", "cpp", "csharp", "ruby", "php", "java", "kotlin"},
+    "tests/conformance/response-stream.json": MODEL_GROUPS | {"consumers", "c", "cpp", "csharp", "ruby", "php", "java", "kotlin", "r"},
 }
 
 # The Rust HTTP fixture, the streaming fixture library it wraps (modes and the
 # producer drop counter) and the stream model are shared by the Rust consumer
 # (`tools/test-rust-streaming.py`) and every native stream client gate.
 NATIVE_STREAM_PATHS = ("tests/consumers/native-stream-http/", "tests/consumers/rust-stream-client/")
-NATIVE_STREAM_GROUPS = frozenset({"consumers", "python", "go", "c", "cpp", "csharp"})
+NATIVE_STREAM_GROUPS = frozenset({"consumers", "python", "go", "c", "cpp", "csharp", "r"})
 JVM_STREAM_MODEL = "tests/consumers/rust-stream-client/model/"
 
 
