@@ -56,6 +56,11 @@ pub(crate) fn exports(service: &Service, diagnostics: &mut Diagnostics) -> Strin
         );
         register(format!("__crucible_metadata_{}", op.name()), &op.id);
     }
+    for channel in &service.channels {
+        for name in crate::client_channels::names(channel) {
+            register(name, &channel.id);
+        }
+    }
     let mut exports: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (module, id) in shape_names(service) {
         let name = service.name_of(id).to_owned();

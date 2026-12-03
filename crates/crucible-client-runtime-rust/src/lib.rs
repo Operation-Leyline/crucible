@@ -23,6 +23,7 @@ include!(concat!(env!("OUT_DIR"), "/check_abi.rs"));
 mod auth;
 mod build_error;
 mod cancellation;
+pub mod channel;
 mod config;
 pub mod error;
 mod paginate;
@@ -76,6 +77,7 @@ macro_rules! include_client {
 /// For generated code only.
 #[doc(hidden)]
 pub mod __generated {
+    pub use crate::channel as client_channel;
     pub use crate::transport::decode_documented_modelled;
     pub use crate::{
         BuildError, CallOptions, Config, Error, Field, ModelledError, Operation, OperationErrors,
@@ -87,7 +89,8 @@ pub mod __generated {
     pub use crucible_wire::blob::Blob;
     pub use crucible_wire::number::{BigDecimal, BigInteger};
     pub use crucible_wire::{
-        codec, error, field, number, object, open, operation, permissions, roles, time, validate,
+        channel, codec, error, field, number, object, open, operation, permissions, roles, time,
+        validate,
     };
 
     pub const fn build_error(shape: &'static str, member: &'static str) -> crate::BuildError {

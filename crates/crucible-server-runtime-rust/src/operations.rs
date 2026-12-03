@@ -92,6 +92,8 @@ pub struct Operations {
     pub(crate) routes: Vec<Vec<&'static OperationInfo>>,
     pub(crate) greedy_routes: Vec<&'static OperationInfo>,
     pub(crate) versions: Versions,
+    /// The channels the service serves, by registration order.
+    pub(crate) channels: Vec<crate::channels::Route>,
 }
 
 impl Operations {
@@ -104,6 +106,7 @@ impl Operations {
                 routes: Vec::new(),
                 greedy_routes: Vec::new(),
                 versions: Versions::default(),
+                channels: Vec::new(),
             },
             older: Vec::new(),
             versioned: Vec::new(),

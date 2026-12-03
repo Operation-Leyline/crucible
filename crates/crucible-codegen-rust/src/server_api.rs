@@ -47,6 +47,11 @@ pub(crate) fn exports(service: &Service, diagnostics: &mut Diagnostics) -> Strin
             &operation.id,
         );
     }
+    for channel in &service.channels {
+        for name in crate::channels::names(channel) {
+            register(name, &channel.id);
+        }
+    }
     let mut out = String::new();
     for (module, ids) in [
         (

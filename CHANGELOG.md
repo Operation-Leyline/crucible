@@ -24,6 +24,12 @@ version's section when it is prepared.
 - API references document response streams, including their item types, SSE
   examples, and typed late errors. The local Explorer displays items as they
   arrive, reports the outcome, and can cancel the request. (#389)
+- Serve channels from Rust: a generated handler trait (`on_connect`,
+  `on_message`, `on_disconnect`) and typed sender, an `http` host that upgrades
+  a handshake to a WebSocket only after authentication, permissions and
+  middleware accepted it, a `lambda` host for API Gateway WebSocket events
+  (`CONNECT`, `MESSAGE`, `DISCONNECT`) with a `PostToConnection` pusher, and a
+  typed Rust channel client with validation, reconnection and keepalive. (#499)
 - Ruby, PHP, Dart, Swift, C, C++, and R SDKs support `clearable` input members,
   including JSON payloads marked `clearable`. Omission keeps the value,
   explicit null clears it, and a supplied value replaces it. (#493)

@@ -155,6 +155,27 @@ impl OperationsBuilder {
         self
     }
 
+    /// Registers a channel's handlers. Generated: its connect operation is
+    /// registered with [`OperationsBuilder::add`].
+    #[doc(hidden)]
+    pub fn channel<M, MF, D, DF>(
+        mut self,
+        info: &'static crucible_wire::channel::ChannelInfo,
+        message: M,
+        disconnect: D,
+    ) -> Self
+    where
+        M: Fn(crate::channels::Connection, String) -> MF + Send + Sync + 'static,
+        MF: Future<Output = std::result::Result<(), crate::channels::Fault>> + Send + 'static,
+        D: Fn(crate::channels::Connection) -> DF + Send + Sync + 'static,
+        DF: Future<Output = ()> + Send + 'static,
+    {
+        self.operations
+            .channels
+            .push(crate::channels::Route::new(info, message, disconnect));
+        self
+    }
+
     /// Names the current API version and the older ones still served,
     /// oldest first, with their sunsets and their releases' service
     /// descriptions, which their routes are read against. Generated for a

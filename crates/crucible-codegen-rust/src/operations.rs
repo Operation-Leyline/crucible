@@ -366,6 +366,9 @@ fn registration(service: &Service) -> String {
             },
         ));
     }
+    for channel in &service.channels {
+        out.push_str(&crate::channels::registration(channel, service));
+    }
     out.push_str(
         "    pub fn build(self) -> ::std::result::Result<::crucible_server_runtime_rust::__generated::Operations, ::crucible_server_runtime_rust::__generated::MissingOperations> {\n        self.0.build()\n    }\n}\n\n",
     );
@@ -391,12 +394,22 @@ fn registration(service: &Service) -> String {
         .iter()
         .map(|op| format!("\n        .{}(implementation.clone())", function(op.name())))
         .collect();
+    for channel in &service.channels {
+        bounds.push(format!("{}Handler", channel.id.name()));
+        calls.push_str(&format!(
+            "\n        .{}(implementation.clone())",
+            function(channel.id.name())
+        ));
+    }
     // Older versions' hooks, for a model with migrations that need them.
     if !service.versions.is_empty() {
         bounds.push("versions::Migrations".to_owned());
         calls.push_str("\n        .migrations(implementation.clone())");
     }
-    let implementation = if service.operations.is_empty() && service.versions.is_empty() {
+    let implementation = if service.operations.is_empty()
+        && service.channels.is_empty()
+        && service.versions.is_empty()
+    {
         "_implementation"
     } else {
         "implementation"

@@ -420,8 +420,8 @@ mod lambda_event {
         operation: Option<&'a RawValue>,
         #[serde(borrow, default)]
         input: Option<&'a RawValue>,
-        #[serde(rename = "requestContext", default)]
-        request_context: Option<IgnoredAny>,
+        #[serde(borrow, rename = "requestContext", default)]
+        request_context: Option<&'a RawValue>,
         #[serde(rename = "httpMethod", default)]
         http_method: Option<IgnoredAny>,
         /// `"1.0"` on an HTTP API's payload format 1.0 event, which REST
@@ -476,6 +476,22 @@ mod lambda_event {
                 RawValue::from_string(crate::service::INVOKE_FAILURE.to_owned())
                     .expect("the failure envelope is JSON")
             }));
+        }
+        // An API Gateway WebSocket event has a connection and no HTTP method.
+        if envelope.http_method.is_none()
+            && envelope.request_context.is_some_and(|raw| {
+                crate::channels::websocket_event::is_websocket_context(raw.get())
+            })
+        {
+            let channel = std::env::var("CRUCIBLE_CHANNEL").ok();
+            let answer = crate::channels::websocket_event::handle(
+                service,
+                channel.as_deref(),
+                payload,
+                meta,
+            )
+            .await;
+            return Ok(to_raw_value(&answer)?);
         }
         let version = envelope
             .version

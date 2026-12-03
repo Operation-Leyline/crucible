@@ -108,6 +108,10 @@ struct Inner {
     /// 81), settled at build: only then can a request without a release be
     /// one, served at the current release.
     signed: bool,
+    /// The sockets the HTTP host holds open.
+    connections: Arc<crate::channels::Connections>,
+    /// What a Lambda service pushes through; unset, a push fails.
+    pusher: Option<Arc<dyn crate::channels::Pusher>>,
 }
 
 impl Crucible {
@@ -127,6 +131,7 @@ impl Crucible {
             stream_options: crate::StreamOptions::default(),
             request_id: None,
             unversioned: None,
+            pusher: None,
         }
     }
 
@@ -177,8 +182,69 @@ impl Crucible {
         })
     }
 
-    /// Answers one request: through the layers, then the phased pipeline.
+    /// The sockets this process holds open: the HTTP host's pusher.
+    pub fn connections(&self) -> &Arc<crate::channels::Connections> {
+        &self.inner.connections
+    }
+
+    /// What delivers a push to a connection id: the builder's
+    /// [`Builder::channel_pusher`] if it has one, else this process's own
+    /// sockets (the HTTP host's).
+    pub fn pusher(&self) -> Arc<dyn crate::channels::Pusher> {
+        match &self.inner.pusher {
+            Some(pusher) => pusher.clone(),
+            None => self.inner.connections.clone(),
+        }
+    }
+
+    /// The pusher of an API Gateway event: the builder's, or one that says
+    /// plainly this host holds no sockets.
+    pub(crate) fn lambda_pusher(&self) -> Arc<dyn crate::channels::Pusher> {
+        match &self.inner.pusher {
+            Some(pusher) => pusher.clone(),
+            None => Arc::new(crate::channels::UnavailablePusher),
+        }
+    }
+
+    /// The channel `name` picks, or the only channel when the service has one.
+    pub(crate) fn channel_named(&self, name: Option<&str>) -> Option<&crate::channels::Route> {
+        let channels = &self.inner.operations.channels;
+        match name {
+            Some(name) => channels
+                .iter()
+                .find(|route| route.info().name == name || route.info().id == name),
+            None if channels.len() == 1 => channels.first(),
+            None => None,
+        }
+    }
+
+    /// The channel whose path a WebSocket handshake requests.
+    #[cfg(feature = "http")]
+    fn channel_for(&self, request: &Request<Body>) -> Option<&crate::channels::Route> {
+        if request.method() != axum::http::Method::GET {
+            return None;
+        }
+        self.inner
+            .operations
+            .channels
+            .iter()
+            .find(|route| route.info().path == request.uri().path())
+    }
+
+    /// Answers one request: a channel's handshake becomes a WebSocket once
+    /// the pipeline accepts it; anything else goes through the layers and the
+    /// phased pipeline.
     pub async fn handle(&self, request: Request<Body>) -> Response {
+        #[cfg(feature = "http")]
+        if let Some(route) = self.channel_for(&request) {
+            return crate::channels::upgrade::serve(self, route, request).await;
+        }
+        self.handle_pipeline(request).await
+    }
+
+    /// [`Crucible::handle`] without the channel hosts: through the layers,
+    /// then the phased pipeline.
+    pub(crate) async fn handle_pipeline(&self, request: Request<Body>) -> Response {
         match &self.endpoint {
             Some(endpoint) => match endpoint.clone().oneshot(request).await {
                 Ok(response) => response,
@@ -546,6 +612,11 @@ impl Crucible {
         let Some(current) = versions.current else {
             return Ok(operations);
         };
+        // A WebSocket handshake names no release: it is the current one's.
+        if crate::channels::is_handshake(&job.request().extensions) {
+            job.context.select_api_version(current);
+            return Ok(operations);
+        }
         if self
             .inner
             .protocols
@@ -840,6 +911,7 @@ pub struct Builder {
     request_timeout: Option<Duration>,
     request_id: Option<RequestIdSource>,
     unversioned: Option<Unversioned>,
+    pusher: Option<Arc<dyn crate::channels::Pusher>>,
 }
 
 type BodyLimit = Box<dyn Fn(&OperationInfo) -> Option<usize> + Send + Sync>;
@@ -1030,6 +1102,14 @@ impl Builder {
         self
     }
 
+    /// What delivers pushes to connections on the Lambda host, where the
+    /// process holds no sockets: usually
+    /// `ManagementApiPusher(your_management_api)`.
+    pub fn channel_pusher(mut self, pusher: Arc<dyn crate::channels::Pusher>) -> Self {
+        self.pusher = Some(pusher);
+        self
+    }
+
     pub fn build(mut self) -> Result<Crucible, BuildError> {
         let service = self.operations.service;
         let version_header = HeaderName::from_bytes(service.version_header.as_bytes())
@@ -1160,6 +1240,8 @@ impl Builder {
                 version_header,
                 version_vary,
                 signed,
+                connections: Arc::new(crate::channels::Connections::new()),
+                pusher: self.pusher,
             }),
             endpoint: None,
         };

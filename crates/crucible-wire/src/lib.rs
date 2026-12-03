@@ -6,6 +6,7 @@
 
 pub mod blob;
 pub mod bound;
+pub mod channel;
 pub mod codec;
 pub mod error;
 pub mod field;

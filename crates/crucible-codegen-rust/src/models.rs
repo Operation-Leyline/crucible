@@ -62,6 +62,20 @@ pub(crate) fn emit(
             .filter_map(|op| op.output.clone())
             .collect(),
     ));
+    // A channel's messages are validated in both directions.
+    validated.extend(reachable(
+        service,
+        service
+            .channels
+            .iter()
+            .flat_map(|channel| {
+                [
+                    channel.client_message.clone(),
+                    channel.server_message.clone(),
+                ]
+            })
+            .collect(),
+    ));
     let mut patterns = Patterns::default();
     let mut out = String::new();
     let mut defaults = String::new();

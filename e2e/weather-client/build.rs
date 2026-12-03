@@ -22,6 +22,11 @@ fn main() {
         Side::Client,
     );
     render(
+        "../../tests/models/runner-channel",
+        "runner_channel_client.rs",
+        Side::Client,
+    );
+    render(
         "../../tests/models/review-hardening",
         "hardening_client.rs",
         Side::Client,
