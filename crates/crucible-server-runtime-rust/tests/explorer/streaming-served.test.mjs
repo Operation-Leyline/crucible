@@ -154,6 +154,36 @@ test("an opening response held at the exact preview cap releases its reader", as
   assert.equal(stream.response.body.locked, false);
 });
 
+test("an unknown stream profile falls back to curl without a form", async () => {
+  const { app } = await local("Watch", () => assert.fail("the fallback sent a request"), (model) => {
+    model.operations["example.streams#Watch"].stream.profile = "crucible-json-sse/2";
+  });
+  assert.match(app.querySelector(".cx-panel pre").textContent, /curl -i --no-buffer -X GET/);
+  assert.equal(app.querySelector("form"), null);
+});
+
+test("an opening error without an error header is not named from its status alone", async () => {
+  const stream = streamingBody({ status: 503 });
+  const { app } = await local("Watch", async () => stream.response);
+  const done = send(app);
+  stream.write("upstream down");
+  stream.close();
+  await done;
+  const preview = app.querySelector(".cx-try-response").textContent;
+  assert.match(preview, /upstream down/);
+  assert.doesNotMatch(preview, /Modeled error/);
+});
+
+test("an unmodeled late error is labelled as such", async () => {
+  const stream = streamingBody();
+  const { app } = await local("Watch", async () => stream.response);
+  const done = send(app);
+  stream.write('event: crucible.error\ndata: {"type":"InternalFailure","status":500,"error":{}}\n\n');
+  stream.close();
+  await done;
+  assert.equal(state(app), "Late stream error: InternalFailure (status 500)");
+});
+
 test("an optional LF at the byte limit cannot publish an oversized item", async () => {
   const stream = streamingBody();
   const { app } = await local("Watch", async () => stream.response);

@@ -163,7 +163,7 @@ pub fn generate_with_explorer_model(
         .then(|| crucible_ir::project(service, crucible_ir::Audience::External))
         .and_then(Result::ok);
     let mut unsupported = Diagnostics::default();
-    for model in &mcp {
+    if let Some(model) = &mcp {
         for op in &model.operations {
             if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
                 unsupported.push(&op.id, "server-response streaming is not yet supported by MCP; generate an HTTP server without it");
