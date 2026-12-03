@@ -389,7 +389,9 @@ internal sealed partial class ClientRuntime : IDisposable
         }
         if (request["payload"] is JsonArray payload
             && values.TryGetPropertyValue(Text(payload[0])!, out var encoded)
-            && (encoded is not null || Flag(request["clearablePayload"])))
+            // An unset optional member never reaches `values`, so a present null is an explicit
+            // null: document, structure and union payloads send the JSON literal (framework.md).
+            && (encoded is not null || Flag(request["clearablePayload"]) || Text(request["payloadKind"]) == "document"))
         {
             body = Text(request["payloadKind"]) switch
             {

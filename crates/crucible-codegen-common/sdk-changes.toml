@@ -238,3 +238,9 @@ id = 37
 languages = ["go", "java", "kotlin", "csharp"]
 kind = "additive"
 summary = "Go, Java, Kotlin, and C# SDKs expose explicit clear methods for clearable operation input members."
+
+[[change]]
+id = 38
+languages = ["csharp"]
+kind = "patch"
+summary = "C# SDKs send JSON null with the payload Content-Type for explicitly null unmarked document payloads."
