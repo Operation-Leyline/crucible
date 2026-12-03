@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+use WireSdk\Runtime\{ExactJson, WireCodec};
 spl_autoload_register(static function(string $class): void {
     if (str_starts_with($class, 'WireSdk\\')) require getenv('PHP_WIRE_PACKAGE') . '/src/' . str_replace('\\', '/', substr($class, 8)) . '.php';
 });
@@ -26,4 +27,17 @@ check($client->document(new WireSdk\DocumentInput(document:new WireSdk\Record(na
 $client = new WireSdk\WireClient(new WireSdk\Runtime\ClientConfig(endpoint:'http://127.0.0.1',transport:new Fake(true)));
 try { $client->text($input); throw new RuntimeException('Expected TextError'); }
 catch (WireSdk\TextError $error) { check($error->details === 'invalid text' && $error->metadata->status === 422); }
+
+$schema = ExactJson::decode(<<<'JSON'
+{"shapes":{"Documents":{"kind":"list","set":true,"member":{"target":"Document"}},"Document":{"kind":"document"}}}
+JSON);
+$codec = new WireCodec($schema, static fn() => throw new LogicException('Unexpected model lookup'));
+foreach (['[{"a":1,"b":2},{"b":2,"a":1}]', '[1,1.0]'] as $duplicates) {
+    try {
+        $codec->decode(ExactJson::decode($duplicates), $codec->context('Documents'));
+        throw new RuntimeException('Accepted duplicate document set members');
+    } catch (UnexpectedValueException $error) {
+        check($error->getMessage() === 'Duplicate set member');
+    }
+}
 echo "PHP payloads and media headers passed\n";

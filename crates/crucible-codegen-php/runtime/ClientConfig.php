@@ -22,7 +22,7 @@ final readonly class ClientConfig
      * @param array<string, string> $headers headers added to every request
      * @param list<\Closure(HttpRequest): HttpRequest> $middleware request rewriters, run in order on every attempt
      * @param int $maxStreamEventBytes maximum physical frame or opening error body bytes for a response stream
-     * @throws \InvalidArgumentException when a timeout, delay or attempt limit is invalid
+     * @throws \InvalidArgumentException when a timeout, delay, attempt limit or stream byte limit is invalid
      */
     public function __construct(
         public ?string $endpoint = null, public ?\Closure $token = null,

@@ -127,6 +127,12 @@ fn weather_models_generate() {
     };
     let files = emit(&service, &options).unwrap();
     let again = emit(&service, &options).unwrap();
+    let transport = files
+        .iter()
+        .find(|file| file.path == "src/Runtime/CurlTransport.php")
+        .unwrap();
+    assert!(transport.contents.contains("implements HttpTransport"));
+    assert!(!transport.contents.contains("openStream"));
     let snapshot = files
         .iter()
         .filter(|f| !f.path.starts_with("src/Runtime/"))
