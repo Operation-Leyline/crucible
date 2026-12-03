@@ -4,7 +4,8 @@
 
 `crucible generate php` emits a Composer package with typed models,
 synchronous operations, and lazy `Generator` pagination. It requires 64-bit
-PHP 8.3 or later within PHP 8.x, with the cURL and JSON extensions. Generated
+PHP 8.3 or later within PHP 8.x, with the cURL and JSON extensions. Packages
+with [response streams](../streaming.md#ruby-and-php-clients) also require zlib. Generated
 packages have no third-party PHP dependencies.
 
 ## Generating and installing
@@ -144,6 +145,15 @@ Calls on one transport are synchronous and cannot be reentrant. Modeled errors
 extend `ServiceError`, which retains status, name, request ID, headers, and
 retry traits even if modeled members are malformed. Retries follow the
 [shared contract](../clients.md).
+
+For streaming operations, a custom transport implements
+`Runtime\StreamingHttpTransport`, which extends `Runtime\HttpTransport`.
+Its `openStream($request, $scope)` returns a `Runtime\StreamingResponseBody`
+after the final HTTP headers. The body exposes response metadata, raw body
+chunks, and an idempotent `close()`. The transport and body honor the call
+scope and throw `Runtime\NetworkException` on transport failure.
+The runtime checks deadlines while opening or advancing the iterator. Call
+`close()` on an idle stream to release its connection if iteration will stop.
 
 With a service `errorDocs` base, `$error->docUrl()` and
 `$error->metadata->docUrl` expose the static code page or the page for a known

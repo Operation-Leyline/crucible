@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from ruby_php_streaming import qualify as qualify_streaming
 from sdk_test_support import ROOT, describe_sdk, run, snippets, weather
 from sdk_conformance_model import add_clearable_inputs, qualification_model
 from sdk_cru_packages import copy_package, rename_shapes, replace_once, write_package
@@ -170,6 +171,7 @@ $client->close();
     run(PHP, str(ROOT / "crates/crucible-codegen-php/tests/permissions.php"),
         env=dict(os.environ, PHP_PERMISSIONS_PACKAGE=str(permissions)))
 
+    qualify_streaming("php", output)
     print("PHP generated models, shared retry, native HTTP, Composer archive, empty and renamed packages passed")
 
 if __name__ == "__main__":

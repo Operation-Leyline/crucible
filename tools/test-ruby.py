@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from ruby_php_streaming import qualify as qualify_streaming
 from sdk_test_support import ROOT, describe_sdk, run, snippets, weather
 from sdk_conformance_model import add_clearable_inputs, qualification_model
 from sdk_cru_packages import copy_package, rename_shapes, replace_once, write_package
@@ -111,6 +112,7 @@ def qualify(output):
     run(RUBY, "-I", str(output / "permissions/lib"), str(ROOT / "crates/crucible-codegen-ruby/tests/permissions.rb"))
     print("Ruby empty, void, renamed and extended-type packages passed")
     check_snippets(output)
+    qualify_streaming("ruby", output)
 
 
 def check_snippets(output):

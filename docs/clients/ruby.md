@@ -3,7 +3,8 @@
 [All clients](../clients.md) · [Repository overview](../../README.md)
 
 `crucible generate ruby` emits native Ruby models, synchronous operations,
-lazy `Enumerator` pagination, and a gemspec. Generated gems require Ruby 3.3
+lazy `Enumerator` pagination, [response streams](../streaming.md#ruby-and-php-clients),
+and a gemspec. Generated gems require Ruby 3.3
 or later, below Ruby 5. They declare the Ruby standard-library gems they use,
 including JSON and Net::HTTP.
 
@@ -140,6 +141,13 @@ transport remains caller-owned and implements
 scope's deadline/cancellation and the body-read decision. Modeled errors
 inherit `ServiceError`; metadata retains wire status, error name, request ID,
 headers, and retry traits even when modeled members cannot be decoded.
+
+For streaming operations, a custom transport also implements
+`open_stream(request, scope:)`. It returns a body after receiving the final
+HTTP headers. The body exposes `metadata` as a `Runtime::HttpResponse`,
+`next_chunk` for raw bytes (or `nil` at EOF), and an idempotent `close`.
+The transport and body honor the call scope and raise `Runtime::NetworkError`
+on transport failure.
 
 With a service `errorDocs` base, `error.doc_url` and `error.metadata.doc_url`
 expose the static code page or the page for a known reason, including a modeled

@@ -1,0 +1,10 @@
+# @yieldparam events [Runtime::ResponseStream<Progress>] the opened stream
+# @return [Runtime::ResponseStream<Progress>] when called without a block
+# @return [Object] the block's result when called with a block
+def publish(input, cancellation: nil, &block)
+@runtime.stream('Publish', input, cancellation: cancellation, &block)
+# @yieldparam events [Runtime::ResponseStream<Progress>] the opened stream
+# @return [Runtime::ResponseStream<Progress>] when called without a block
+# @return [Object] the block's result when called with a block
+def watch(cancellation: nil, &block)
+@runtime.stream('Watch', Runtime::Unit.new, cancellation: cancellation, &block)

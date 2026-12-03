@@ -18,11 +18,12 @@ module CrucibleGenerated
       end
       # Cancels every call that uses this token.
       def cancel = @mutex.synchronize { @cancelled = true }
+      # The owned network worker observes cancellation without calling the user's predicate.
+      def cancelled? = @mutex.synchronize { @cancelled }
       # @raise [CancelledError] when cancelled
       def check
-        cancelled = @mutex.synchronize { @cancelled }
-        cancel if !cancelled && @predicate&.call
-        raise CancelledError, 'Request cancelled' if @mutex.synchronize { @cancelled }
+        cancel if !cancelled? && @predicate&.call
+        raise CancelledError, 'Request cancelled' if cancelled?
       end
     end
   end

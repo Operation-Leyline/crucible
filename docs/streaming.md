@@ -257,6 +257,48 @@ middleware and eligible opening retries, never replays after successful
 headers, and requires one terminal followed by EOF. See the
 [C# client guide](clients/csharp.md#response-streams).
 
+## Ruby and PHP clients
+
+Ruby streaming calls open a single-use `Runtime::ResponseStream` that includes
+`Enumerable`. The block form closes the connection when the block exits.
+
+```ruby
+client.watch do |events|
+  events.each { |event| render(event) }
+end
+```
+
+PHP streaming calls return `Runtime\ResponseStream`, an `IteratorAggregate`
+of generated item types. Close it in `finally`, including when abandoning an
+opened stream before iteration.
+
+```php
+$events = $client->watch();
+try {
+    foreach ($events as $event) render($event);
+} finally {
+    $events->close();
+}
+```
+
+Both streams own their response and expose its opening HTTP metadata. The
+client timeout covers opening and iteration, and the operation's cancellation
+token remains active throughout the stream. PHP observes deadline expiry when
+opening or advancing the iterator. An idle PHP stream can stay connected past
+its deadline. Close it explicitly if you stop reading. Set
+`max_stream_event_bytes:` in Ruby or `maxStreamEventBytes` in PHP to change
+the 1 MiB ceiling for physical frames and opening error bodies. The minimum is
+256 bytes.
+
+Normal authentication, middleware, and eligible opening retries apply. Calls
+never replay after successful headers. Modeled failures retain their generated
+types, including late errors whose members arrive as document fields.
+Malformed frames, invalid values, or incomplete termination raise
+`StreamProtocolError`.
+
+Ruby and PHP request identity encoding for streams. Their generators reject
+streaming operations that bind an input member to `Accept-Encoding`.
+
 ## Wire contract
 
 Successful responses use `Content-Type: text/event-stream; charset=utf-8;
@@ -398,7 +440,7 @@ clients cancel promptly.
 ## Current support
 
 Rust servers, Rust clients, TypeScript web/Node clients, Python sync/async clients,
-Go clients and C# clients implement profile 1. Other clients diagnose `server-streaming`
+and Go, C#, Ruby, and PHP clients implement profile 1. Other clients diagnose `server-streaming`
 instead of emitting a unary API. OpenAPI includes
 SSE and `x-crucible-stream` item/control metadata. Static references, explorer,
 MCP, and direct invocation still refuse streams.

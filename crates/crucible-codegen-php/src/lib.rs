@@ -48,6 +48,7 @@ pub struct File {
 
 fn diagnose(service: &Service, options: &Options) -> Diagnostics {
     let mut result = Diagnostics::default();
+    crucible_codegen_common::check_streaming_encoding_bindings(service, &mut result);
     let package: Vec<_> = options.package_name.split('/').collect();
     if package.len() != 2
         || package.iter().any(|part| {
@@ -178,7 +179,15 @@ pub fn capabilities() -> crucible_ir::Capabilities {
         Feature::BigDecimal,
         Feature::Sparse,
         Feature::Clearable,
+        Feature::ServerStreaming,
     ])
+}
+
+fn has_streams(service: &Service) -> bool {
+    service
+        .operations
+        .iter()
+        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
 }
 
 pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnostics> {
@@ -190,8 +199,11 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
     }
     let schema =
         serde_json::to_string(&crucible_codegen_common::schema(service, field)).expect("schema");
-    let require =
+    let mut require =
         serde_json::json!({"php":">=8.3 <9", "php-64bit":"*", "ext-curl":"*", "ext-json":"*"});
+    if has_streams(service) {
+        require["ext-zlib"] = serde_json::json!("*");
+    }
     let mut autoload = serde_json::json!({"psr-4":{format!("{}\\",options.namespace):"src/"}});
     // The registries declare namespace constants, which Composer loads as
     // files; a model without roles lists only what it listed before.
@@ -297,6 +309,35 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
             contents: runtime(service, source).replace("CrucibleGenerated", namespace),
         });
     }
+    if has_streams(service) {
+        for (name, source) in [
+            (
+                "CurlResponseBody",
+                include_str!("../runtime/CurlResponseBody.php"),
+            ),
+            (
+                "ResponseStream",
+                include_str!("../runtime/ResponseStream.php"),
+            ),
+            (
+                "StreamProtocolError",
+                include_str!("../runtime/StreamProtocolError.php"),
+            ),
+            (
+                "StreamingHttpTransport",
+                include_str!("../runtime/StreamingHttpTransport.php"),
+            ),
+            (
+                "StreamingResponseBody",
+                include_str!("../runtime/StreamingResponseBody.php"),
+            ),
+        ] {
+            files.push(File {
+                path: format!("src/Runtime/{name}.php"),
+                contents: source.replace("CrucibleGenerated", namespace),
+            });
+        }
+    }
     // Their own namespace, so a model named `GraphPermission` cannot
     // collide with a permission class; the registry's record types, only
     // for a client that has a registry.
@@ -360,6 +401,12 @@ fn package_docs(service: &Service, options: &Options) -> Vec<File> {
 
 fn runtime(service: &Service, source: &str) -> String {
     let mut source = crucible_codegen_common::service_exception_runtime(service, source);
+    if has_streams(service) {
+        source = source.replace(
+            "implements HttpTransport",
+            "implements StreamingHttpTransport",
+        );
+    }
     if service.error_docs_base.is_some() {
         source = source.replace(
             "$validErrorObject = strspn($response->body, \" \\t\\r\\n\") === strlen($response->body);",
@@ -384,6 +431,8 @@ fn runtime(service: &Service, source: &str) -> String {
         match line.trim() {
             "// BEGIN ERROR DOCUMENTATION" => include = service.error_docs_base.is_some(),
             "// END ERROR DOCUMENTATION" => include = true,
+            "// BEGIN SERVER STREAMING" => include = has_streams(service),
+            "// END SERVER STREAMING" => include = true,
             _ if include => {
                 result.push_str(line);
                 result.push('\n');

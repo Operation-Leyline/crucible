@@ -3,7 +3,7 @@
 
 use crucible_codegen_common::surface::{self, ClientType, Member, Operation, Package, Structure};
 use crucible_ir::ShapeId;
-use crucible_ir::ir::{Service, Shape};
+use crucible_ir::ir::{ResponseMode, Service, Shape};
 
 use crate::models::qualified_yard_type;
 use crate::names::field;
@@ -41,10 +41,17 @@ pub fn surface(service: &Service, options: &Options) -> surface::Surface {
             .input
             .as_ref()
             .map(|id| structure(service, &qualifier, id, "keywords"));
-        entry.output = op
-            .output
-            .as_ref()
-            .map(|id| structure(service, &qualifier, id, "properties"));
+        entry.output = op.output.as_ref().map(|id| {
+            if op.response_mode == ResponseMode::ServerStream {
+                let item = qualified_yard_type(service, id, &qualifier);
+                Structure::new(
+                    format!("{qualifier}Runtime::ResponseStream<{item}>"),
+                    "iterator",
+                )
+            } else {
+                structure(service, &qualifier, id, "properties")
+            }
+        });
         let call = crucible_codegen_common::snippet::call(service, op);
         (entry.snippet, entry.paginated_snippet) = crate::snippet::snippets(
             service,

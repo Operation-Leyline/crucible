@@ -5,11 +5,11 @@ namespace CrucibleGenerated\Runtime;
 final class ExactJson
 {
     private int $position = 0;
-    private function __construct(private readonly string $source) {}
+    private function __construct(private readonly string $source, private readonly bool $rejectDuplicates) {}
 
-    public static function decode(string $source): mixed
+    public static function decode(string $source, bool $rejectDuplicates = false): mixed
     {
-        $parser = new self($source);
+        $parser = new self($source, $rejectDuplicates);
         $value = $parser->read(0);
         $parser->space();
         if ($parser->position !== strlen($source)) throw new \UnexpectedValueException('Trailing JSON input');
@@ -59,6 +59,7 @@ final class ExactJson
             while (true) {
                 if ($object) {
                     $key = $this->string();
+                    if ($this->rejectDuplicates && array_key_exists($key, $result)) throw new \UnexpectedValueException('Duplicate JSON member');
                     $this->space();
                     if (($this->source[$this->position++] ?? '') !== ':') throw new \UnexpectedValueException('Expected JSON colon');
                     $result[$key] = $this->read($depth + 1);

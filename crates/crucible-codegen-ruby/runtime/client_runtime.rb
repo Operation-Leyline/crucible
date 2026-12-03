@@ -25,6 +25,24 @@ module CrucibleGenerated
         scope.check
         output
       end
+      def stream(name, input, cancellation: nil)
+        unless @transport.respond_to?(:open_stream)
+          raise ::ArgumentError, 'Streaming operations require a transport with open_stream(request, scope:)'
+        end
+        scope = CallScope.new(@config.timeout, cancellation)
+        scope.check
+        op = operation(name)
+        values = op['input'] ? @codec.encode(input, @codec.context(op['input'])) : {}
+        request = prepare(op, values)
+        request = request.with(headers: {'accept' => 'text/event-stream'}.merge(request.headers, 'accept-encoding' => 'identity'))
+        stream = send_request(op, request, scope, streaming: true)
+        return stream unless block_given?
+        begin
+          yield stream
+        ensure
+          stream.close
+        end
+      end
       def pages(name, input, cancellation: nil)
         op = operation(name)
         initial = @codec.encode(input, @codec.context(op.fetch('input')))
@@ -140,7 +158,7 @@ module CrucibleGenerated
         headers[@api_version_header] = api_version if api_version.is_a?(String)
         HttpRequest.new(url: @endpoint + path, method: op.fetch('method'), headers: headers, body: body)
       end
-      def send_request(op, prepared, scope)
+      def send_request(op, prepared, scope, streaming: false)
         raise ::IOError, 'Client is closed' if @closed
         safe = op.fetch('safe')
         bindings = op.fetch('response')
@@ -159,23 +177,65 @@ module CrucibleGenerated
           if request.headers.key?('authorization') && uri.scheme != 'https' && !%w[localhost 127.0.0.1 ::1].include?(uri.hostname.downcase)
             raise ::ArgumentError, 'Credentials require HTTPS or loopback HTTP'
           end
+          request = request.with(headers: request.headers.merge('accept-encoding' => 'identity')) if streaming
           request = Authentication.apply(request, op, @config, scope)
+          discarded = false
+          retry_after = nil
+          successful = false
           begin
-            response = @transport.send_request(request, read_body: read_body, scope: scope)
+            if streaming
+              body = @transport.open_stream(request, scope: scope)
+              begin
+                metadata = body.metadata
+                successful = (200...300).cover?(metadata.status)
+                unless successful
+                  scope.check
+                  retry_after = metadata.headers['retry-after']
+                  response = ResponseStream.opening_error(body, @config.max_stream_event_bytes)
+                  discarded = response.nil?
+                  response ||= HttpResponse.new(metadata.status, headers: metadata.headers)
+                end
+              ensure
+                body.close unless successful
+              end
+            else
+              response = @transport.send_request(request, read_body: read_body, scope: scope)
+            end
           rescue NetworkError
             scope.check
             raise unless safe && attempt < attempts
-            scope.wait(retry_delay(attempt, nil))
+            scope.wait(retry_delay(attempt, retry_after))
             next
           end
-          scope.check
-          return success(op, response) if (200...300).cover?(response.status)
-          error = failure(op, response)
+          return opened_stream(op, body, scope) if successful
+          unless streaming
+            scope.check
+            return success(op, response) if (200...300).cover?(response.status)
+          end
+          error = failure(op, response, body_available: !discarded)
+          scope.check if streaming
           eligible = error.metadata.throttling || (safe && (error.metadata.retryable || [500,502,503,504].include?(response.status)))
           raise error unless eligible && attempt < attempts
           scope.wait(retry_delay(attempt, response.headers['retry-after']))
         end
         raise 'No request attempt'
+      end
+      def opened_stream(op, body, scope)
+        scope.check
+        target = op.fetch('output')
+        ResponseStream.new(body, scope, limit: @config.max_stream_event_bytes,
+          item: ->(raw) { @codec.decode(@codec.document(target, raw, encode: false), @codec.context(target)) },
+          failure: ->(name, status, fields, opening) {
+            metadata = HttpResponse.new(status, headers: opening.headers.merge('x-crucible-error' => name))
+            failure(op, metadata, late: fields)
+          })
+      rescue ::Exception
+        begin
+          body.close
+        rescue ::StandardError
+          # Preserve the validation or scope failure.
+        end
+        raise
       end
       def success(op, response)
         bindings = op.fetch('response')
@@ -215,12 +275,12 @@ module CrucibleGenerated
         end
         bindings['payload'] ? body : @codec.document(target, body, encode: false)
       end
-      def failure(op, response)
+      def failure(op, response, late: nil, body_available: true)
         # BEGIN ERROR DOCUMENTATION
         valid_error_object = response.body.each_byte.all? { |byte| byte == 32 || byte == 9 || byte == 13 || byte == 10 }
         # END ERROR DOCUMENTATION
         begin
-          body = WireCodec.object(ExactJson.decode(response.body))
+          body = late || WireCodec.object(ExactJson.decode(response.body))
           # BEGIN ERROR DOCUMENTATION
           valid_error_object = true
           # END ERROR DOCUMENTATION
@@ -233,7 +293,7 @@ module CrucibleGenerated
         message = text.(body['message'])
         matches = op.fetch('errors').select do |target|
           shape = @codec.shape(target)
-          name ? (shape.fetch('error')['wireCode'] || shape.fetch('name')) == name : shape.fetch('error').fetch('status') == response.status
+          name ? (shape.fetch('error')['wireCode'] || shape.fetch('name')) == name : body_available && shape.fetch('error').fetch('status') == response.status
         end
         target = matches.size == 1 ? matches.first : nil
         shape = target && @codec.shape(target)
@@ -245,18 +305,23 @@ module CrucibleGenerated
           message: message || 'HTTP ' + response.status.to_s,
           status: response.status, request_id: request_id,
           headers: response.headers, retryable: traits&.fetch('retryable', false) == true, throttling: traits&.fetch('throttling', false) == true)
-        if target
+        if target && body_available
           begin
             payload = traits['payload']
             # BEGIN ERROR DOCUMENTATION
             raise ::ArgumentError, 'Invalid error object' unless payload || valid_error_object
             # END ERROR DOCUMENTATION
-            body = if payload then {payload[0] => payload_value(target, traits, response.body)}
-            else body
+            if late
+              object = @codec.document(target, body, encode: false)
+            else
+              body = if payload then {payload[0] => payload_value(target, traits, response.body)}
+              else body
+              end
+              object = apply_headers!(target, traits, response, body)
             end
-            object = apply_headers!(target, traits, response, body)
             return @codec.error(target, object, metadata)
           rescue ::ArgumentError, ::TypeError
+            raise if late
             # Keep wire metadata when modeled members cannot be decoded.
           end
         end

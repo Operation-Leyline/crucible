@@ -244,3 +244,9 @@ id = 38
 languages = ["csharp"]
 kind = "patch"
 summary = "C# SDKs send JSON null with the payload Content-Type for explicitly null unmarked document payloads."
+
+[[change]]
+id = 39
+languages = ["php", "ruby"]
+kind = "additive"
+summary = "PHP and Ruby SDKs expose typed response streams with native iteration, modeled errors, cancellation, and explicit cleanup."

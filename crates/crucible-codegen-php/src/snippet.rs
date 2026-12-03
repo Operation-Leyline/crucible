@@ -6,7 +6,7 @@
 use crucible_codegen_common::guide::Guide;
 use crucible_codegen_common::snippet::{self, Call, Kind, Node, added_headers_sentence, env_var};
 use crucible_codegen_common::surface::Middleware;
-use crucible_ir::ir::{Member, Service, Shape, SimpleKind};
+use crucible_ir::ir::{Member, ResponseMode, Service, Shape, SimpleKind};
 use serde_json::Value;
 
 use crate::Options;
@@ -354,16 +354,25 @@ pub(crate) fn snippets(
     let mut snippet = head.clone();
     let argument = input(&mut snippet, call.input.as_ref());
     let invoke = format!("$client->{method}({argument})");
-    let (call_line, reads) = match call.output {
-        Some(output) if !output.members.is_empty() => (
-            format!("$output = {invoke};\n"),
-            output
-                .members
-                .iter()
-                .map(|member| format!("var_dump($output->{});\n", field(&member.name)))
-                .collect::<String>(),
-        ),
-        _ => (format!("{invoke};\n"), String::new()),
+    let (call_line, reads) = if call.operation.response_mode == ResponseMode::ServerStream {
+        (
+            format!(
+                "$events = {invoke};\ntry {{\n{INDENT}foreach ($events as $event) var_dump($event);\n}} finally {{\n{INDENT}$events->close();\n}}\n"
+            ),
+            String::new(),
+        )
+    } else {
+        match call.output {
+            Some(output) if !output.members.is_empty() => (
+                format!("$output = {invoke};\n"),
+                output
+                    .members
+                    .iter()
+                    .map(|member| format!("var_dump($output->{});\n", field(&member.name)))
+                    .collect::<String>(),
+            ),
+            _ => (format!("{invoke};\n"), String::new()),
+        }
     };
     match call.error {
         Some(case) => {
@@ -458,6 +467,17 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         namespace = options.namespace,
         exception = crucible_codegen_common::service_exception_name(service),
     );
+    if crate::has_streams(service) {
+        let namespace = &options.namespace;
+        guide.streaming = format!(
+            "A streaming call opens a single-use `{namespace}\\Runtime\\ResponseStream`. \
+             Use `foreach` and call `close()` in `finally`. The total timeout and cancellation apply \
+             throughout iteration. Malformed or truncated streams throw \
+             `{namespace}\\Runtime\\StreamProtocolError`. Late modeled failures throw their generated \
+             error class. A custom transport must implement `{namespace}\\Runtime\\StreamingHttpTransport` \
+             to open streams. The client never replays an opened stream."
+        );
+    }
     guide.retries = format!(
         "Pass `maxAttempts` to {config} to change the attempt limit (3, the first included); \
          1 turns retries off."

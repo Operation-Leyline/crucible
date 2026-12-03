@@ -6,15 +6,25 @@ module CrucibleGenerated
     # The default transport, built on `Net::HTTP`: keeps one connection open
     # between calls, never follows redirects, and honors the call deadline and
     # cancellation. Implement `send_request(request, read_body:, scope:)`
-    # and `close` to plug in a different HTTP stack.
+    # and `close` to plug in a different HTTP stack. For streaming also
+    # implement `open_stream(request, scope:)`, returning a body with
+    # `metadata` (an HttpResponse), `next_chunk` (raw bytes or nil at EOF),
+    # and idempotent `close`.
     class NetHttpTransport
       def initialize
         @mutex, @http, @origin, @closed = ::Mutex.new, nil, nil, false
+        # BEGIN SERVER STREAMING
+        @opening = []
+        # END SERVER STREAMING
       end
       # Closes the connection; later calls fail.
       def close
         @mutex.synchronize do
           @closed = true
+          # BEGIN SERVER STREAMING
+          @opening.each(&:close)
+          @opening.clear
+          # END SERVER STREAMING
           disconnect
         end
       end
@@ -49,6 +59,30 @@ module CrucibleGenerated
           @mutex.unlock
         end
       end
+      # BEGIN SERVER STREAMING
+      def open_stream(request, scope:)
+        scope.check
+        scope.wait(0.01) until @mutex.try_lock
+        begin
+          raise ::IOError, 'Transport is closed' if @closed
+          body = NetHttpStream.new(request, scope)
+          @opening << body
+        ensure
+          @mutex.unlock
+        end
+        # Opening calls the cancellation predicate, which can close the client.
+        begin
+          body.open
+        ensure
+          closed = @mutex.synchronize do
+            @opening.delete(body)
+            @closed
+          end
+        end
+        raise ::IOError, 'Transport is closed' if closed
+        body
+      end
+      # END SERVER STREAMING
       private
       def disconnect
         @http.finish if @http&.started?

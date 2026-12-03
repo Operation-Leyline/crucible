@@ -80,11 +80,12 @@ TOOLS = {
     "tools/test-consumers.py": {"consumers"},
     "tools/test-rust-streaming.py": {"consumers"},
     "tools/test-csharp-streaming.py": {"csharp"},
+    "tools/ruby_php_streaming.py": {"ruby", "php"},
     # Every native gate imports it; keep the representative SDKs plus C#,
     # whose stream qualification (tools/test-csharp-streaming.py) runs through it.
     "tools/sdk_test_support.py": MODEL_GROUPS | {"csharp"},
-    # The shared profile vectors; the C# stream consumer reads them too.
-    "tests/conformance/response-stream.json": MODEL_GROUPS | {"consumers", "csharp"},
+    # The shared profile vectors drive the native stream consumers.
+    "tests/conformance/response-stream.json": MODEL_GROUPS | {"consumers", "csharp", "ruby", "php"},
 }
 
 # The Rust HTTP fixture, the streaming fixture library it wraps (modes and the
@@ -179,6 +180,8 @@ def affected_groups(paths):
             selected.update({"consumers", "typescript", "e2e"} | NATIVE_STREAM_GROUPS)
         elif path.startswith(NATIVE_STREAM_PATHS):
             selected.update(NATIVE_STREAM_GROUPS)
+            if path.startswith("tests/consumers/rust-stream-client/model/"):
+                selected.update({"ruby", "php"})
         elif path.startswith("tests/consumers/"):
             selected.add("consumers")
         elif path.startswith("e2e/"):

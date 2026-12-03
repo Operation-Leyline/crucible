@@ -29,6 +29,12 @@ fn client_docs(service: &Service, client_name: &str) -> String {
     text.push_str(&format!(
         "Create one `{client_name}` and share it: it is safe to call from many threads at once, and it keeps its HTTP connection open between calls. Call {{#close}} when finished. Every operation blocks until it completes and reports failure as a `ServiceException` for a service response, a {{Runtime::NetworkError}} when no response arrives, a {{Runtime::DeadlineError}} when the call outlasts {{Runtime::ClientConfig#timeout}}, or a {{Runtime::CancelledError}}."
     ));
+    if has_streams(service) {
+        text = text.replace(
+            "Every operation blocks until it completes and reports failure",
+            "Unary calls block until completion. Streaming calls return after opening. A call reports failure",
+        );
+    }
     docs::line_comment(
         "  ",
         "#",
@@ -61,6 +67,10 @@ fn operation_docs(
         text.push_str("\n\n");
         text.push_str(&note);
     }
+    let streaming = op.response_mode == crucible_ir::ir::ResponseMode::ServerStream;
+    if streaming {
+        text.push_str("\n\nPass a block to close the stream on exit, or explicitly close the returned stream.");
+    }
     if pages {
         text.push_str(
             "\n\nThis operation is paginated: use the `_pages` variant to read every page.",
@@ -79,7 +89,13 @@ fn operation_docs(
     text.push_str(
         "\n@param cancellation [Runtime::CancellationToken, nil] cancels the call when cancelled",
     );
-    text.push_str(&format!("\n@return [{output}] the service's response"));
+    if streaming {
+        text.push_str(&format!(
+            "\n@yieldparam events [{output}] the opened stream\n@return [{output}] when called without a block\n@return [Object] the block's result when called with a block"
+        ));
+    } else {
+        text.push_str(&format!("\n@return [{output}] the service's response"));
+    }
     for name in docs::operation_errors(service, op) {
         text.push_str(&format!("\n@raise [{name}]"));
     }
@@ -128,6 +144,7 @@ pub struct File {
 
 fn diagnose(service: &Service, options: &Options) -> Diagnostics {
     let mut diagnostics = Diagnostics::default();
+    crucible_codegen_common::check_streaming_encoding_bindings(service, &mut diagnostics);
     if !options
         .package_name
         .starts_with(|c: char| c.is_ascii_lowercase())
@@ -244,7 +261,15 @@ pub fn capabilities() -> crucible_ir::Capabilities {
         Feature::BigDecimal,
         Feature::Sparse,
         Feature::Clearable,
+        Feature::ServerStreaming,
     ])
+}
+
+fn has_streams(service: &Service) -> bool {
+    service
+        .operations
+        .iter()
+        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
 }
 
 pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnostics> {
@@ -273,7 +298,12 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         }))
         .expect("provenance"),
     });
-    files.push(File {path:format!("{package}.gemspec"), contents:format!("# frozen_string_literal: true\nGem::Specification.new do |spec|\n  spec.name = {}\n  spec.version = {}\n  spec.summary = {}\n  spec.authors = ['Package maintainers']\n  spec.required_ruby_version = '>= 3.3', '< 5'\n  spec.files = Dir['lib/**/*', 'sig/**/*', 'crucible.json', '.yardopts', 'README.md', 'AGENTS.md']\n  spec.require_paths = ['lib']\n  spec.add_dependency 'json', '>= 2.7', '< 3'\n  spec.add_dependency 'net-http', '>= 0.4', '< 1'\n  spec.add_dependency 'base64', '>= 0.2', '< 1'\n  spec.add_dependency 'date', '>= 3.3', '< 4'\n  spec.add_dependency 'time', '>= 0.3', '< 1'\n  spec.add_dependency 'securerandom', '>= 0.3', '< 1'\n  spec.add_dependency 'openssl', '>= 3.0', '< 5'\n  spec.add_dependency 'bigdecimal', '>= 3.1', '< 5'\nend\n",literal(package),literal(&options.package_version),literal(&format!("Generated {} client",service.name_of(&service.id))))});
+    let zlib = if has_streams(service) {
+        "  spec.add_dependency 'zlib', '>= 2.1', '< 4'\n"
+    } else {
+        ""
+    };
+    files.push(File {path:format!("{package}.gemspec"), contents:format!("# frozen_string_literal: true\nGem::Specification.new do |spec|\n  spec.name = {}\n  spec.version = {}\n  spec.summary = {}\n  spec.authors = ['Package maintainers']\n  spec.required_ruby_version = '>= 3.3', '< 5'\n  spec.files = Dir['lib/**/*', 'sig/**/*', 'crucible.json', '.yardopts', 'README.md', 'AGENTS.md']\n  spec.require_paths = ['lib']\n  spec.add_dependency 'json', '>= 2.7', '< 3'\n  spec.add_dependency 'net-http', '>= 0.4', '< 1'\n  spec.add_dependency 'base64', '>= 0.2', '< 1'\n  spec.add_dependency 'date', '>= 3.3', '< 4'\n  spec.add_dependency 'time', '>= 0.3', '< 1'\n  spec.add_dependency 'securerandom', '>= 0.3', '< 1'\n  spec.add_dependency 'openssl', '>= 3.0', '< 5'\n  spec.add_dependency 'bigdecimal', '>= 3.1', '< 5'\n{zlib}end\n",literal(package),literal(&options.package_version),literal(&format!("Generated {} client",service.name_of(&service.id))))});
     // The doc comments are Markdown (model documentation is CommonMark);
     // the generated README is the reference's front page.
     files.push(File {
@@ -321,6 +351,28 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
             path: format!("lib/{package}/runtime/{name}.rb"),
             contents: runtime(service, source).replace("CrucibleGenerated", module),
         });
+    }
+    if has_streams(service) {
+        for (name, source) in [
+            (
+                "stream_protocol_error",
+                include_str!("../runtime/stream_protocol_error.rb"),
+            ),
+            (
+                "net_http_stream",
+                include_str!("../runtime/net_http_stream.rb"),
+            ),
+            (
+                "response_stream",
+                include_str!("../runtime/response_stream.rb"),
+            ),
+        ] {
+            entry.push_str(&format!("require_relative '{package}/runtime/{name}'\n"));
+            files.push(File {
+                path: format!("lib/{package}/runtime/{name}.rb"),
+                contents: source.replace("CrucibleGenerated", module),
+            });
+        }
     }
     // The registry's record types, only for a client that has a registry.
     if permissions::present(service) {
@@ -396,14 +448,25 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
             || "Runtime::Unit".to_string(),
             |id| service.name_of(id).to_string(),
         );
+        let streaming = op.response_mode == crucible_ir::ir::ResponseMode::ServerStream;
+        let documented_output = if streaming {
+            format!("Runtime::ResponseStream<{output_type}>")
+        } else {
+            output_type.clone()
+        };
         client.push_str(&operation_docs(
             service,
             op,
             input_type.as_deref(),
-            &output_type,
+            &documented_output,
             op.paginated.is_some(),
         ));
-        client.push_str(&format!("    def {name}({input}cancellation: nil)\n      @runtime.call({}, {value}, cancellation: cancellation)\n    end\n",literal(op.name())));
+        let op_name = literal(op.name());
+        if streaming {
+            client.push_str(&format!("    def {name}({input}cancellation: nil, &block)\n      @runtime.stream({op_name}, {value}, cancellation: cancellation, &block)\n    end\n"));
+        } else {
+            client.push_str(&format!("    def {name}({input}cancellation: nil)\n      @runtime.call({op_name}, {value}, cancellation: cancellation)\n    end\n"));
+        }
         if op.paginated.is_some() {
             client.push_str(&docs::line_comment("    ", "#", &format!("Every page of {{#{name}}}, following the pagination token until the service stops returning one. Returns an `Enumerator`; the call for each page is made as it is consumed, so each can fail.\n\n@param input [{}] the request for the first page\n@param cancellation [Runtime::CancellationToken, nil]\n@return [Enumerator<{output_type}>]", input_type.as_deref().unwrap_or("Runtime::Unit"))));
             client.push_str(&format!("    def {}(input, cancellation: nil)\n      @runtime.pages({}, input, cancellation: cancellation)\n    end\n",pages_method(&name), literal(op.name())));
@@ -466,7 +529,8 @@ fn runtime(service: &Service, source: &str) -> String {
     for line in source.lines() {
         match line.trim() {
             "# BEGIN ERROR DOCUMENTATION" => include = service.error_docs_base.is_some(),
-            "# END ERROR DOCUMENTATION" => include = true,
+            "# BEGIN SERVER STREAMING" => include = has_streams(service),
+            "# END ERROR DOCUMENTATION" | "# END SERVER STREAMING" => include = true,
             _ if include => {
                 result.push_str(line);
                 result.push('\n');

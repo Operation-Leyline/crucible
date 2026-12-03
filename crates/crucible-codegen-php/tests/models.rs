@@ -34,6 +34,88 @@ fn weather() -> crucible_ir::ir::Service {
 }
 
 #[test]
+fn streams_generate_a_native_iterator() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/consumers/rust-stream-client/model");
+    let service = crucible_lang::load_versioned_service(&dir).unwrap();
+    let files = emit(&service, &options()).expect("streaming is supported");
+    let client = files
+        .iter()
+        .find(|file| file.path == "src/StreamsClient.php")
+        .unwrap();
+    assert!(
+        files
+            .iter()
+            .any(|file| file.path == "src/Runtime/ResponseStream.php")
+    );
+    let snapshot = client
+        .contents
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            [
+                "public function publish(",
+                "public function watch(",
+                "->runtime->stream(",
+                "Runtime\\ResponseStream<",
+            ]
+            .into_iter()
+            .any(|pattern| line.contains(pattern))
+        })
+        .map(|line| format!("{line}\n"))
+        .collect::<String>();
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/stream-client.txt");
+    if std::env::var_os("CRUCIBLE_BLESS").is_some() {
+        fs::write(&golden, &snapshot).unwrap();
+    }
+    assert_eq!(
+        snapshot,
+        fs::read_to_string(golden).expect("stream client golden")
+    );
+    assert!(
+        client
+            .contents
+            .contains("@throws Runtime\\StreamProtocolError")
+    );
+    let mut no_modeled_errors = service.clone();
+    for operation in &mut no_modeled_errors.operations {
+        operation.errors.clear();
+    }
+    let files = emit(&no_modeled_errors, &options()).unwrap();
+    for path in ["README.md", "AGENTS.md"] {
+        let guide = files.iter().find(|file| file.path == path).unwrap();
+        assert!(
+            guide
+                .contents
+                .contains("Example\\Weather\\Runtime\\StreamProtocolError")
+        );
+    }
+    let surface = crucible_codegen_php::surface(&service, &options());
+    let watch = surface
+        .operations
+        .values()
+        .find(|op| op.method == "watch")
+        .unwrap();
+    let output = watch.output.as_ref().unwrap();
+    assert_eq!(
+        output.type_name,
+        "\\Example\\Weather\\Runtime\\ResponseStream<\\Example\\Weather\\Progress>"
+    );
+    assert_eq!(output.style, "iterator");
+    assert!(output.members.is_empty());
+}
+
+#[test]
+fn streaming_refuses_modeled_accept_encoding() {
+    let service = load("stream-accept-encoding");
+    let diagnostics = emit(&service, &options())
+        .err()
+        .expect("a conflicting streaming header is diagnosed")
+        .to_string();
+    assert!(diagnostics.contains("cannot bind input member `encoding` to Accept-Encoding"));
+}
+
+#[test]
 fn weather_models_generate() {
     let service = weather();
     let options = Options {
@@ -45,6 +127,12 @@ fn weather_models_generate() {
     };
     let files = emit(&service, &options).unwrap();
     let again = emit(&service, &options).unwrap();
+    let transport = files
+        .iter()
+        .find(|file| file.path == "src/Runtime/CurlTransport.php")
+        .unwrap();
+    assert!(transport.contents.contains("implements HttpTransport"));
+    assert!(!transport.contents.contains("openStream"));
     let snapshot = files
         .iter()
         .filter(|f| !f.path.starts_with("src/Runtime/"))
