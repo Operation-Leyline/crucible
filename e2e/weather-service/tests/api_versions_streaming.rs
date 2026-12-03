@@ -248,7 +248,7 @@ async fn an_invalid_downgraded_item_is_never_disclosed() {
     assert_eq!(handler.producer_drops.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_total_deadline_stops_a_pending_migration_hook() {
     let handler = Arc::new(Handler::default());
     let service = builder(handler.clone())
@@ -259,6 +259,7 @@ async fn the_total_deadline_stops_a_pending_migration_hook() {
     assert_eq!(response.status(), StatusCode::OK);
     let mut body = response.into_body().into_data_stream();
     assert!(poll!(body.next()).is_pending());
+    tokio::time::advance(Duration::from_secs(2)).await;
     let error = next(&mut body, "crucible.error").await;
     assert_eq!(error["status"], 500);
     assert!(body.next().await.is_none());

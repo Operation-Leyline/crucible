@@ -101,6 +101,33 @@ fn historical_operations_cannot_cross_response_cardinalities() {
     }
 }
 
+#[test]
+fn a_stream_union_tag_cannot_downgrade_two_ways() {
+    use crucible_ir::ir::VersionStep;
+
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models/versioned-stream");
+    let mut service = lower(&fixture);
+    let steps = &mut service.versions[1].steps;
+    let mut conflicting = steps
+        .iter()
+        .find(|step| matches!(step, VersionStep::AddEnumValue { value, .. } if value == "extended"))
+        .expect("the fixture adds Event.extended")
+        .clone();
+    let VersionStep::AddEnumValue { downgrade, .. } = &mut conflicting else {
+        unreachable!("selected the addition");
+    };
+    *downgrade = "update".into();
+    steps.push(conflicting);
+
+    let diagnostics = generate(&service, &Options::default())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        diagnostics.contains("maps one stream union tag to multiple older tags"),
+        "{diagnostics}"
+    );
+}
+
 const V1: &str = r#"service Shop {
     version "v1"
     protocol json
