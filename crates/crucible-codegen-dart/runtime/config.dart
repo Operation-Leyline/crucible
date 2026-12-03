@@ -30,6 +30,9 @@ final class ClientConfig {
   /// delay. Exceeding it fails the call with a `TimeoutException`.
   final Duration timeout;
 
+  /// The byte limit for an SSE frame or opening error body. At least 256 bytes.
+  final int maxStreamEventBytes;
+
   /// The most times a request is sent, the first attempt included. 1 disables
   /// retries. Only operations that are read-only or idempotent are retried
   /// after a network failure or a 500, 502, 503, 504 or retryable response;
@@ -51,12 +54,13 @@ final class ClientConfig {
   final List<Middleware> middleware;
 
   /// Throws [ArgumentError] when [timeout] is not positive, [maxAttempts] is
-  /// below 1, or a delay is negative.
+  /// below 1, a delay is negative, or [maxStreamEventBytes] is below 256.
   ClientConfig(
       {this.endpoint,
       this.token,
       this.transport,
       this.timeout = const Duration(seconds: 30),
+      this.maxStreamEventBytes = 1024 * 1024,
       this.maxAttempts = 3,
       this.baseDelay = const Duration(milliseconds: 100),
       this.maxDelay = const Duration(seconds: 10),
@@ -69,6 +73,9 @@ final class ClientConfig {
         baseDelay < Duration.zero ||
         maxDelay < Duration.zero) {
       throw ArgumentError('Invalid timeout, retry delay or attempt limit');
+    }
+    if (maxStreamEventBytes < 256) {
+      throw ArgumentError('maxStreamEventBytes must be at least 256');
     }
   }
 }

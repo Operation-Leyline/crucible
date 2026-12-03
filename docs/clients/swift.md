@@ -179,6 +179,39 @@ URLSession, recursive collection aliases, and cycles made entirely of required
 structure fields. Recursion through optional members, unions, or collections
 containing a nominal structure remains representable.
 
+## Response streams
+
+An operation declared with `output stream` opens a `ResponseStream<Item>`.
+Use `for try await` to read it. Call `cancel()` if you abandon the response or
+keep it after leaving the loop. Task cancellation interrupts an active read.
+
+```swift
+let events = try await client.watch()
+defer { events.cancel() }
+for try await event in events {
+    print(event)
+}
+```
+
+The call deadline covers opening, iteration, and idle time before the first
+read. Modeled errors can arrive while opening or during iteration. Invalid
+framing, invalid item data, and EOF without a terminal produce
+`StreamProtocolError`. Set `maxStreamEventBytes` to limit each SSE frame
+and opening error body. The default is 1 MiB and the minimum is 256 bytes.
+URLSession decompresses gzip and deflate before the SDK checks the decoded
+size. Compression integrity checks follow the platform's URLSession behavior.
+Decoding failures reported by URLSession raise `StreamProtocolError`.
+The opening retry policy covers eligible failures, including recognized
+network interruptions. Reading a successful response never replays the
+operation. Streaming calls use `URLSessionTransport`.
+
+After a successful opening, the receive buffer holds at most 4 MiB or
+`maxStreamEventBytes`, whichever is larger. An opening error uses
+`maxStreamEventBytes` alone. A response that exceeds either buffer limit
+closes with `StreamProtocolError`.
+
+See the [response stream profile](../streaming.md).
+
 ## Authentication
 
 An operation modeled with bearer authentication sends `Authorization: Bearer

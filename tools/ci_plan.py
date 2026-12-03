@@ -85,11 +85,12 @@ TOOLS = {
     "tools/ruby_php_streaming.py": {"ruby", "php"},
     "tools/jvm_streaming.py": {"java", "kotlin"},
     "tools/native_c_streaming.py": {"c", "cpp"},
+    "tools/dart_swift_streaming.py": {"dart", "swift"},
     # Every native gate imports it; keep the representative SDKs plus the
     # native stream SDKs, whose stream qualification runs through it.
     "tools/sdk_test_support.py": MODEL_GROUPS | {"c", "cpp", "csharp", "java", "kotlin"},
     # The shared profile vectors drive the native stream consumers.
-    "tests/conformance/response-stream.json": MODEL_GROUPS | {"consumers", "c", "cpp", "csharp", "ruby", "php", "java", "kotlin", "r"},
+    "tests/conformance/response-stream.json": MODEL_GROUPS | {"consumers", "c", "cpp", "csharp", "ruby", "php", "java", "kotlin", "r", "dart", "swift"},
 }
 
 # The Rust HTTP fixture, the streaming fixture library it wraps (modes and the
@@ -191,7 +192,7 @@ def affected_groups(paths):
         elif path.startswith(NATIVE_STREAM_PATHS):
             selected.update(NATIVE_STREAM_GROUPS)
             if path.startswith("tests/consumers/rust-stream-client/model/"):
-                selected.update({"ruby", "php"})
+                selected.update({"ruby", "php", "dart", "swift"})
             if path.startswith(JVM_STREAM_MODEL):
                 selected.update({"java", "kotlin"})
         elif path.startswith("tests/consumers/"):

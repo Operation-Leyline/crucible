@@ -408,6 +408,13 @@ fn ty(service: &Service, id: &ShapeId, _module: &str) -> String {
         _ => format!("`{}`", model_name(service.name_of(id))),
     }
 }
+fn has_streams(service: &Service) -> bool {
+    service
+        .operations
+        .iter()
+        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
+}
+
 pub fn capabilities() -> crucible_ir::Capabilities {
     use crucible_ir::Feature;
     crucible_ir::Capabilities::new([
@@ -423,6 +430,7 @@ pub fn capabilities() -> crucible_ir::Capabilities {
         Feature::ErrorDocumentation,
         Feature::VersionHeader,
         Feature::UnversionedRequired,
+        Feature::ServerStreaming,
     ])
 }
 
@@ -454,6 +462,19 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         .map(str::to_string),
     );
     names.insert(client_name(service));
+    if has_streams(service) {
+        names.extend(
+            [
+                "ResponseStream",
+                "StreamProtocolError",
+                "StreamHTTPBody",
+                "StreamFrames",
+                "StreamClaim",
+                "StreamCursor",
+            ]
+            .map(str::to_owned),
+        );
+    }
     for (id, shape) in &service.shapes {
         if id.is_prelude() || matches!(shape, Shape::Simple(_) | Shape::Unit { .. }) {
             continue;
@@ -600,6 +621,36 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
                     .replace("\r\n", "\n"),
             ),
         });
+    }
+    if has_streams(service) {
+        for (name, contents) in [
+            (
+                "ResponseStream",
+                include_str!("../runtime/ResponseStream.swift"),
+            ),
+            (
+                "StreamFrames",
+                include_str!("../runtime/StreamFrames.swift"),
+            ),
+            (
+                "StreamHTTPBody",
+                include_str!("../runtime/StreamHTTPBody.swift"),
+            ),
+            (
+                "ClientRuntimeStream",
+                include_str!("../runtime/ClientRuntimeStream.swift"),
+            ),
+        ] {
+            files.push(File {
+                path: format!("{source}/{name}.swift"),
+                contents: error_docs::runtime(
+                    service,
+                    name,
+                    &crucible_codegen_common::service_exception_runtime(service, contents)
+                        .replace("\r\n", "\n"),
+                ),
+            });
+        }
     }
     files.extend(package_docs(service, options));
     files.push(File { path: "Package.swift".into(), contents: format!("// swift-tools-version: 6.0\nimport PackageDescription\n\nlet package = Package(\n    name: {},\n    platforms: [.macOS(.v12), .iOS(.v15)],\n    products: [.library(name: {}, targets: [{}])],\n    targets: [.target(name: {}, resources: [.process(\"Resources\")])]\n)\n", literal(&options.package_name), literal(&options.module_name), literal(&options.module_name), literal(&options.module_name)) });

@@ -204,6 +204,8 @@ def qualify_snippets(output):
 
 
 def qualify(output):
+    from dart_swift_streaming import qualify as qualify_streaming
+    qualify_streaming("swift", output)
     qualify_error_documentation(output)
     package = output / "sdk"
     scratch = Path(os.environ.get("SWIFT_TEST_SCRATCH", output / "build")).resolve()

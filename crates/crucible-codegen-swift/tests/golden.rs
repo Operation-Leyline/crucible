@@ -875,3 +875,29 @@ fn doc_links_are_docc_symbol_links() {
         assert!(at.is_none(), "{leak}: {at:?}");
     }
 }
+
+#[test]
+fn response_stream_client_matches_golden() {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models/server-stream");
+    let compiled = crucible_lang::compile(&crucible_lang::load_package(&dir).unwrap(), None);
+    let service = compiled
+        .service
+        .clone()
+        .unwrap_or_else(|| panic!("{}", compiled.render()));
+    let files = emit(&service, &options()).unwrap();
+    let client_path = "Sources/WeatherClient/StreamsClient.swift";
+    let client = files.iter().find(|file| file.path == client_path).unwrap();
+    assert!(client.contents.contains("ResponseStream<"));
+    let golden =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/stream-client.txt");
+    if std::env::var_os("CRUCIBLE_BLESS").is_some() {
+        std::fs::write(&golden, &client.contents).unwrap();
+    }
+    assert_eq!(
+        std::fs::read_to_string(golden)
+            .unwrap_or_default()
+            .replace("\r\n", "\n"),
+        client.contents
+    );
+}
