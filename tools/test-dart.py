@@ -15,6 +15,7 @@ from sdk_error_docs_fixture import error_docs_fixture, required_document_model
 from sdk_conformance_model import add_clearable_inputs, qualification_model
 from sdk_cru_packages import copy_package, rename_shapes, replace_once, write_package
 from dart_http_fixture import fixture
+from dart_swift_streaming import qualify as qualify_streaming
 
 DART = os.environ.get("DART", "dart")
 
@@ -35,6 +36,7 @@ def dart(*args, **kwargs):
 
 
 def qualify(output):
+    qualify_streaming("dart", output)
     qualify_error_documentation(output)
     package = output / "sdk"
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", "dart",

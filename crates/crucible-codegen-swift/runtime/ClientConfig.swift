@@ -114,6 +114,8 @@ public struct ClientConfig: Sendable {
     /// The time one call may take in total, in seconds, covering every attempt
     /// and retry delay. Exceeding it throws ``TimeoutError``.
     public var timeout: TimeInterval
+    /// The byte limit for an SSE frame or opening error body. At least 256 bytes.
+    public var maxStreamEventBytes: Int
     /// The ceiling of the first retry delay, in seconds. Delays use exponential
     /// backoff with full jitter, doubling this value per attempt up to
     /// `maxDelay`; a `Retry-After` response header takes precedence.
@@ -124,14 +126,26 @@ public struct ClientConfig: Sendable {
     public var headers: [String: String]
     /// Request rewriters, run in order on every attempt.
     public var middleware: [@Sendable (HTTPRequest) async throws -> HTTPRequest]
-    /// Invalid values (a non-positive `timeout`, fewer than one attempt,
-    /// negative delays) are rejected when a client is created, not here.
+    /// Creates a configuration with the default stream byte limit.
     public init(endpoint: String? = nil, transport: (any HTTPTransport)? = nil,
                 token: (@Sendable () async throws -> String?)? = nil,
                 maxAttempts: Int = 3, timeout: TimeInterval = 30, baseDelay: TimeInterval = 0.1, maxDelay: TimeInterval = 20,
                 headers: [String: String] = [:], middleware: [@Sendable (HTTPRequest) async throws -> HTTPRequest] = []) {
+        self.init(endpoint: endpoint, transport: transport, token: token, maxAttempts: maxAttempts,
+            timeout: timeout, baseDelay: baseDelay, maxDelay: maxDelay, headers: headers, middleware: middleware,
+            maxStreamEventBytes: 1024 * 1024)
+    }
+
+    /// The client initializer validates the timeout, attempt limit, retry
+    /// delays, and stream byte limit.
+    public init(endpoint: String? = nil, transport: (any HTTPTransport)? = nil,
+                token: (@Sendable () async throws -> String?)? = nil,
+                maxAttempts: Int = 3, timeout: TimeInterval = 30, baseDelay: TimeInterval = 0.1, maxDelay: TimeInterval = 20,
+                headers: [String: String] = [:], middleware: [@Sendable (HTTPRequest) async throws -> HTTPRequest] = [],
+                maxStreamEventBytes: Int) {
         self.endpoint = endpoint; self.transport = transport; self.token = token; self.maxAttempts = maxAttempts
         self.timeout = timeout; self.baseDelay = baseDelay; self.maxDelay = maxDelay; self.headers = headers; self.middleware = middleware
+        self.maxStreamEventBytes = maxStreamEventBytes
     }
 }
 

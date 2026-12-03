@@ -4,8 +4,9 @@ internal final class ClientRuntime: Sendable {
     let config: ClientConfig
     private let endpoint: String
     private let apiVersionHeader: String
-    private let transport: any HTTPTransport
+    let transport: any HTTPTransport
     private let owned: URLSessionTransport?
+    let streams = StreamRegistrations()
     let codec: WireCodec
     init(_ config: ClientConfig, endpoint: String) throws {
         self.config = config
@@ -23,6 +24,9 @@ internal final class ClientRuntime: Sendable {
               config.baseDelay.isFinite, config.baseDelay >= 0, config.maxDelay.isFinite, config.maxDelay >= 0 else {
             throw WireError("Invalid timeout, retry delays or attempt limit")
         }
+        guard config.maxStreamEventBytes >= 256 else {
+            throw WireError("maxStreamEventBytes must be at least 256")
+        }
         self.endpoint = endpoint
         if let injected = config.transport { transport = injected; owned = nil }
         else {
@@ -32,8 +36,12 @@ internal final class ClientRuntime: Sendable {
             transport = native; owned = native
         }
     }
-    func close() { owned?.close() }
+    func close() {
+        streams.close()
+        owned?.close()
+    }
     func operation(_ name: String) throws -> JSONValue {
+        try streams.checkOpen()
         guard let operation = codec.schema["operations"]?[name] else { throw WireError("Unknown operation: \(name)") }
         return operation
     }
@@ -137,17 +145,7 @@ internal final class ClientRuntime: Sendable {
             let safe = op["safe"]?.flag == true
             for attempt in 1...config.maxAttempts {
                 try Task.checkCancellation()
-                var request = prepared.request
-                let authenticated = try await authenticate(&request, operation: op)
-                for middleware in config.middleware { try Task.checkCancellation(); request = try await middleware(request) }
-                request.headers = Self.headers(request.headers)
-                guard let components = URLComponents(url: request.url, resolvingAgainstBaseURL: false),
-                      ["http", "https"].contains(components.scheme ?? ""), components.host != nil,
-                      components.user == nil, components.password == nil else { throw WireError("Invalid middleware URL") }
-                if (authenticated || request.headers["authorization"] != nil) && !Self.secure(request.url) {
-                    throw WireError("Credentials require HTTPS or loopback HTTP; refusing plaintext")
-                }
-                try Task.checkCancellation()
+                let request = try await request(for: prepared)
                 let response: HTTPResponse
                 do {
                     let bindings = op["response"]!
@@ -170,6 +168,21 @@ internal final class ClientRuntime: Sendable {
             }
             throw WireError("No request attempt")
         }
+    }
+    func request(for prepared: Prepared) async throws -> HTTPRequest {
+        let op = prepared.operation
+        var request = prepared.request
+        let authenticated = try await authenticate(&request, operation: op)
+        for middleware in config.middleware { try Task.checkCancellation(); request = try await middleware(request) }
+        request.headers = Self.headers(request.headers)
+        guard let components = URLComponents(url: request.url, resolvingAgainstBaseURL: false),
+              ["http", "https"].contains(components.scheme ?? ""), components.host != nil,
+              components.user == nil, components.password == nil else { throw WireError("Invalid middleware URL") }
+        if (authenticated || request.headers["authorization"] != nil) && !Self.secure(request.url) {
+            throw WireError("Credentials require HTTPS or loopback HTTP; refusing plaintext")
+        }
+        try Task.checkCancellation()
+        return request
     }
     private func success(_ op: JSONValue, _ response: HTTPResponse) throws -> JSONValue {
         let bindings = op["response"]!
@@ -195,7 +208,7 @@ internal final class ClientRuntime: Sendable {
             }
         }
     }
-    private func failure(_ op: JSONValue, _ response: HTTPResponse) -> any ServiceError {
+    func failure(_ op: JSONValue, _ response: HTTPResponse) -> any ServiceError {
         var body = (try? JSONValue(data: response.body).object) ?? [:]
         let name = response.header("x-crucible-error") ?? body["__type"]?.text
         let declared = ((try? op["errors"]?.array) ?? []).compactMap(\.text)

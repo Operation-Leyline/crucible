@@ -56,9 +56,15 @@ fn operation_docs(
         );
     }
     text.push_str(&format!("\n\n- Parameter input: The ``{input}`` to send."));
-    text.push_str(&format!(
-        "\n- Returns: The ``{output}`` the service returned."
-    ));
+    if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
+        text.push_str(&format!(
+            "\n- Returns: A single-consumer ``ResponseStream`` of ``{output}`` items. Use `for try await` to read it and cancel it if abandoning it."
+        ));
+    } else {
+        text.push_str(&format!(
+            "\n- Returns: The ``{output}`` the service returned."
+        ));
+    }
     let errors = docs::operation_errors(service, op);
     if errors.is_empty() {
         text.push_str(
@@ -119,7 +125,13 @@ pub fn emit(service: &Service, options: &Options) -> String {
             &output,
             op.paginated.is_some(),
         ));
-        out.push_str(&format!("    public func `{name}`(_ input: {input}{default}) async throws -> {output} {{\n        try await runtime.call({wire}, input: input, as: {output}.self)\n    }}\n"));
+        let (return_type, method) =
+            if op.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
+                (format!("ResponseStream<{output}>"), "openStream")
+            } else {
+                (output.clone(), "call")
+            };
+        out.push_str(&format!("    public func `{name}`(_ input: {input}{default}) async throws -> {return_type} {{\n        try await runtime.{method}({wire}, input: input, as: {output}.self)\n    }}\n"));
         if let Some(pages) = pages_method_name(op) {
             out.push_str(&docs::line_comment("    ", "///", &format!("Every page of ``{name}(_:)``, following the pagination token until the service stops returning one. Each `next()` makes one call, so each can fail.\n\n- Parameter input: The ``{input}`` for the first page.", input = input.trim_matches('`'))));
             out.push_str(&format!("    public func `{pages}`(_ input: {input}) throws -> Pages<{output}> {{\n        try runtime.pages({wire}, input: input, as: {output}.self)\n    }}\n"));

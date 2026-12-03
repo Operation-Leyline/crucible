@@ -41,6 +41,7 @@ version's section when it is prepared.
 - Java and Kotlin SDKs support typed server-response streams. (#389)
 - Generate C and C++ clients that consume typed JSON-over-SSE response streams. (#389)
 - Support typed JSON-over-SSE response streams in generated R clients. (#389)
+- Generate typed Swift and Dart clients for server-response streams. (#389)
 
 ### Fixed
 

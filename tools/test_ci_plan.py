@@ -26,7 +26,7 @@ class PlanTests(unittest.TestCase):
 
     def test_stream_profile_only_changes_keep_native_and_existing_wire_gates(self):
         self.assertEqual(affected_groups(["tests/conformance/response-stream.json"]),
-                         MODEL_GROUPS | CONSUMERS | {"c", "cpp", "csharp", "ruby", "php", "java", "kotlin", "r"})
+                         MODEL_GROUPS | CONSUMERS | {"c", "cpp", "csharp", "ruby", "php", "java", "kotlin", "r", "dart", "swift"})
 
     def test_r_stream_sources_select_the_r_gate(self):
         for path in ("tools/r_streaming.py", "tools/test-r.py"):
@@ -34,6 +34,9 @@ class PlanTests(unittest.TestCase):
                 self.assertEqual(affected_groups([path]), {"rust", "r"})
         source = (ROOT / "tools/test-r.py").read_text(encoding="utf-8")
         self.assertIn('qualify_streaming(output / "streaming", generate, R, RSCRIPT)', source)
+
+    def test_dart_swift_streaming_tool_selects_both_gates(self):
+        self.assertEqual(affected_groups(["tools/dart_swift_streaming.py"]), {"rust", "dart", "swift"})
 
     def test_csharp_stream_sources_select_the_csharp_gate(self):
         # The C# gate (tools/test-csharp.py) runs the installed-package stream consumer.
@@ -67,7 +70,7 @@ class PlanTests(unittest.TestCase):
         fixture = {"rust", "consumers", "python", "go", "c", "cpp", "csharp", "r"}
         self.assertEqual(affected_groups(["tests/consumers/native-stream-http/src/main.rs"]), fixture)
         self.assertEqual(affected_groups(["tests/consumers/rust-stream-client/model/model.cru"]),
-                         fixture | {"ruby", "php", "java", "kotlin"})
+                         fixture | {"ruby", "php", "java", "kotlin", "dart", "swift"})
         self.assertEqual(affected_groups(["tools/ruby_php_streaming.py"]), {"rust", "ruby", "php"})
 
     def test_browser_streaming_sources_select_native_browser_and_http_gates(self):

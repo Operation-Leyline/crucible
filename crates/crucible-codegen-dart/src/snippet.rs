@@ -280,14 +280,20 @@ pub(crate) fn snippets(
     let invoke = format!("await client.{method}({argument})");
     let inner = format!("{INDENT}{INDENT}");
     body.push_str(&format!("{INDENT}try {{\n"));
-    match call.output {
-        Some(output) if !output.members.is_empty() => {
-            body.push_str(&format!("{inner}final output = {invoke};\n"));
-            for member in &output.members {
-                body.push_str(&format!("{inner}print(output.{});\n", field(&member.name)));
+    if call.operation.response_mode == crucible_ir::ir::ResponseMode::ServerStream {
+        body.push_str(&format!(
+            "{inner}final events = {invoke};\n{inner}try {{\n{inner}{INDENT}await for (final event in events) {{\n{inner}{INDENT}{INDENT}print(event);\n{inner}{INDENT}}}\n{inner}}} finally {{\n{inner}{INDENT}events.close();\n{inner}}}\n"
+        ));
+    } else {
+        match call.output {
+            Some(output) if !output.members.is_empty() => {
+                body.push_str(&format!("{inner}final output = {invoke};\n"));
+                for member in &output.members {
+                    body.push_str(&format!("{inner}print(output.{});\n", field(&member.name)));
+                }
             }
+            _ => body.push_str(&format!("{inner}{invoke};\n")),
         }
-        _ => body.push_str(&format!("{inner}{invoke};\n")),
     }
     if let Some(case) = call.error {
         let name = service.name_of(case.id);
@@ -396,6 +402,9 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
     guide.retries = "Set `maxAttempts` in `ClientConfig` to change the attempt limit (3, the \
         first included; 1 turns retries off), and `baseDelay` and `maxDelay` to change the backoff."
         .to_owned();
+    if super::has_streams(service) {
+        guide.errors.push_str(" Streaming calls open a single-consumer ResponseStream. Use await-for and close it if abandoning it. Caller cancellation and the call deadline remain active throughout iteration. Modeled errors can arrive when opening or while iterating. Invalid framing raises StreamProtocolError. Set maxStreamEventBytes to bound a frame or opening error (1 MiB by default, minimum 256 bytes). A stream never reconnects after opening.");
+    }
     guide.add_client_guide("dart");
     guide
 }

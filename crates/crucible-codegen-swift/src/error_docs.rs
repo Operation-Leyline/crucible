@@ -81,6 +81,10 @@ pub(crate) fn runtime(service: &Service, name: &str, source: &str) -> String {
             .replace("body = [payload.0: try payloadValue(target, bindings: traits, data: response.body)]", "if traits[\"payloadKind\"]?.text == \"document\" && emptyErrorBody {\n                        let member = try codec.member(target, payload.0)\n                        if member[\"required\"]?.flag == true && (member[\"default\"] == nil || member[\"default\"] == .null) { throw WireError(\"Missing required payload\") }\n                        body = [:]\n                    } else { body = [payload.0: try payloadValue(target, bindings: traits, data: response.body)] }")
             .replace("if payload == nil { body = try codec.document(target, .object(body), encode: false).object }", "if payload == nil {\n                    if !validErrorObject { throw WireError(\"Invalid error object\") }\n                    let headerMembers = try traits[\"headers\"]!.array.map { try $0.array[0].string }\n                    for (name, member) in try codec.shape(target)[\"members\"]!.object {\n                        if member[\"required\"]?.flag == true && (member[\"default\"] == nil || member[\"default\"] == .null) && body[name] == nil && !headerMembers.contains(name) {\n                            throw WireError(\"Missing required error body member\")\n                        }\n                    }\n                    body = try codec.document(target, .object(body), encode: false).object\n                }")
             .replace("let metadata = ErrorMetadata(name: name ?? shape?[\"name\"]?.text ?? \"UnknownError\",", "let metadata = ErrorMetadata(name: name ?? shape?[\"name\"]?.text ?? \"UnknownError\", docURL: traits?[\"documentation\"]?[\"url\"]?.text,"),
+        "ClientRuntimeStream" => source.replace(
+            "ErrorMetadata(name: name, message:",
+            "ErrorMetadata(name: name, docURL: traits?[\"documentation\"]?[\"url\"]?.text, message:",
+        ),
         _ => source.into(),
     }
 }
