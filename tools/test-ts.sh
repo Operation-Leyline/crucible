@@ -14,7 +14,7 @@ crucible() {
 dir=crates/crucible-codegen-ts/tests/ts
 crucible generate ts tests/models/runner-channel \
   --out "$dir/generated-channels" --package-name @example/runner >/dev/null
-crucible generate ts tests/models/channels \
+crucible generate ts tests/models/channel-constraints \
   --out "$dir/generated-channel-constraints" --package-name @example/channel-constraints >/dev/null
 crucible generate ts tests/models/clearable \
   --out "$dir/generated-clearable" --package-name @example/notes >/dev/null

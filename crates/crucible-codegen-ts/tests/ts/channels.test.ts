@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ChannelError, connectRunnerChannel } from "./generated-channels/src/index.js";
-import { Decimal, connectRunnerChannel as connectMetrics, stringifyJson } from "./generated-channel-constraints/src/index.js";
+import { Decimal, connectMetricsChannel, stringifyJson } from "./generated-channel-constraints/src/index.js";
 import type { Metrics } from "./generated-channel-constraints/src/index.js";
 import { channelBigInteger, fromWire, parseJson, toWire } from "./generated-channels/src/runtime.js";
 
@@ -194,7 +194,7 @@ test("send buffer overflow refuses the new message without closing the socket", 
 }));
 
 test("generated channels enforce range, pattern, collection and unit constraints in both directions", () => fake(async () => {
-  const channel = await connectMetrics({ endpoint, token: "token", reconnect: false });
+  const channel = await connectMetricsChannel({ endpoint, token: "token", reconnect: false });
   try {
     const events = channel.events();
     const socket = Socket.sockets[0];

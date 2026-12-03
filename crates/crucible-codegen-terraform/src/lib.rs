@@ -414,55 +414,13 @@ fn provider_service(service: &Service) -> Cow<'_, Service> {
     if service.channels.is_empty() {
         return Cow::Borrowed(service);
     }
-    let reachable = |mut pending: Vec<ShapeId>| {
-        let mut reached = BTreeSet::new();
-        while let Some(id) = pending.pop() {
-            if let Some(shape) = service.shape(&id)
-                && reached.insert(id)
-            {
-                pending.extend(
-                    shape
-                        .members()
-                        .into_iter()
-                        .map(|member| member.target.clone()),
-                );
-            }
-        }
-        reached
-    };
-    let channel = reachable(
-        service
-            .channels
-            .iter()
-            .flat_map(|channel| channel.message_roots())
-            .cloned()
-            .collect(),
-    );
-    let http = reachable(
-        service
-            .operations
-            .iter()
-            .flat_map(|op| op.input.iter().chain(&op.output).chain(&op.errors))
-            .chain(&service.errors)
-            .chain(&service.export_roots)
-            .chain(service.resources.values().flat_map(|resource| {
-                resource
-                    .identifiers
-                    .values()
-                    .chain(resource.properties.values())
-            }))
-            .cloned()
-            .collect(),
-    );
+    let channel_only = crucible_ir::channel_only_shapes(service);
     let mut provider = service.clone();
     provider.channels.clear();
+    provider.shapes.retain(|id, _| !channel_only.contains(id));
     provider
-        .shapes
-        .retain(|id, _| !channel.contains(id) || http.contains(id));
-    provider.requirements.retain(|usage| {
-        let root = usage.shape.root();
-        !channel.contains(&root) || http.contains(&root)
-    });
+        .requirements
+        .retain(|usage| !channel_only.contains(&usage.shape.root()));
     Cow::Owned(provider)
 }
 
