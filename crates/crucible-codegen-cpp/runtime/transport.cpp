@@ -1,8 +1,10 @@
 #include "transport.hpp"
 #include <curl/curl.h>
+#include <array>
 #include <charconv>
 #include <climits>
 #include <cmath>
+#include <cstring>
 #include <exception>
 #include <limits>
 #include <mutex>
@@ -66,15 +68,30 @@ template<class T> void option(CURL* easy, CURLoption name, T value) {
     if (code != CURLE_OK) throw NetworkError(curl_easy_strerror(code));
 }
 void multi_check(CURLMcode code) { if (code != CURLM_OK) throw NetworkError(curl_multi_strerror(code)); }
+struct StreamBlock {
+    std::array<char, CURL_MAX_WRITE_SIZE> bytes;
+    std::size_t length = 0;
+    std::size_t header_bytes = 0, header_lines = 0;
+    bool headers_ready = false, paused = false;
+};
 struct Transfer {
     HttpResponse response;
     bool read_body = true;
     bool discarded = false;
     std::exception_ptr failure;
+    StreamBlock* stream = nullptr;
     static size_t body(char* bytes, size_t size, size_t count, void* opaque) noexcept {
         auto& self = *static_cast<Transfer*>(opaque);
         try {
             if (size && count > (std::numeric_limits<size_t>::max)() / size) throw NetworkError("Response size overflow");
+            if (auto* block = self.stream) {
+                const auto length = size * count;
+                if (length > block->bytes.size()) throw NetworkError("Invalid HTTP body chunk size");
+                if (block->length) { block->paused = true; return CURL_WRITEFUNC_PAUSE; }
+                std::memcpy(block->bytes.data(), bytes, length);
+                block->length = length;
+                return length;
+            }
             self.response.body.append(bytes, size * count);
             return size * count;
         } catch (...) { self.failure = std::current_exception(); return 0; }
@@ -84,6 +101,14 @@ struct Transfer {
         try {
             if (size && count > (std::numeric_limits<size_t>::max)() / size) throw NetworkError("Header size overflow");
             const std::string_view line(bytes, size * count);
+            // HTTP trailers also arrive here, after the opening metadata is final.
+            if (self.stream && self.stream->headers_ready) return line.size();
+            if (self.stream) {
+                if (line.size() > 64 * 1024 - self.stream->header_bytes || ++self.stream->header_lines > 256) {
+                    throw StreamProtocolError("Stream opening headers exceed limits");
+                }
+                self.stream->header_bytes += line.size();
+            }
             if (line.starts_with("HTTP/")) {
                 self.response = {};
                 const auto space = line.find(' ');
@@ -92,6 +117,7 @@ struct Transfer {
                 const auto parsed = std::from_chars(status.data(), status.data() + status.size(), self.response.status);
                 if (parsed.ec != std::errc() || parsed.ptr != status.data() + status.size()) throw NetworkError("Invalid HTTP status");
             } else if (line == "\r\n" || line == "\n") {
+                if (self.stream && self.response.status >= 200) self.stream->headers_ready = true;
                 if (!self.read_body && self.response.status >= 200 && self.response.status < 300) { self.discarded = true; return 0; }
             } else {
                 const auto colon = line.find(':');
@@ -133,7 +159,8 @@ HeaderList configure(CURL* easy, const HttpRequest& request, Transfer& transfer,
     if (request.body) {
         if (request.body->size() > static_cast<std::size_t>((std::numeric_limits<curl_off_t>::max)())) throw std::invalid_argument("Request body too large");
         option(easy, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(request.body->size()));
-        option(easy, CURLOPT_POSTFIELDS, request.body->data());
+        if (transfer.stream) option(easy, CURLOPT_COPYPOSTFIELDS, request.body->data());
+        else option(easy, CURLOPT_POSTFIELDS, request.body->data());
     }
     if (request.method == "HEAD") option(easy, CURLOPT_NOBODY, 1L);
     HeaderList headers;
@@ -160,6 +187,74 @@ void raise(const Transfer& transfer, CURLcode result) {
     if (result == CURLE_OPERATION_TIMEDOUT) throw DeadlineError();
     if (result != CURLE_OK) throw NetworkError(curl_easy_strerror(result));
 }
+class CurlBody final : public HttpBody {
+    CallScope scope_;
+    StreamBlock block_;
+    Transfer transfer_;
+    CURLM* multi_ = nullptr;
+    CURL* easy_ = nullptr;
+    HeaderList headers_;
+    bool attached_ = false, done_ = false, read_once_ = false;
+    CURLcode result_ = CURLE_FAILED_INIT;
+
+    void drive(bool opening) {
+        for (;;) {
+            scope_.check();
+            // Deliver received headers and bytes before any later transport failure.
+            if (opening ? block_.headers_ready : block_.length != 0) return;
+            if (done_) {
+                raise(transfer_, result_);
+                if (opening) throw NetworkError("Missing final HTTP response headers");
+                return;
+            }
+            int running = 0;
+            multi_check(curl_multi_perform(multi_, &running));
+            if (!running) {
+                result_ = finished(multi_, easy_);
+                done_ = true;
+            } else if (opening ? !block_.headers_ready : !block_.length) {
+                const auto milliseconds = std::ceil(scope_.remaining() * 1000.0);
+                const auto wait = static_cast<int>(std::clamp(milliseconds, 1.0, 25.0));
+                int ready = 0;
+                multi_check(curl_multi_poll(multi_, nullptr, 0, wait, &ready));
+            }
+        }
+    }
+public:
+    explicit CurlBody(const CallScope& scope) : scope_(scope) { transfer_.stream = &block_; }
+    ~CurlBody() override {
+        try {
+            [[maybe_unused]] const SigpipeBlock signals;
+            if (attached_) curl_multi_remove_handle(multi_, easy_);
+            curl_easy_cleanup(easy_);
+            if (multi_) curl_multi_cleanup(multi_);
+        } catch (...) {}
+    }
+    HttpResponse open(const HttpRequest& request) {
+        [[maybe_unused]] const SigpipeBlock signals;
+        multi_ = curl_multi_init();
+        easy_ = curl_easy_init();
+        if (!multi_ || !easy_) throw std::bad_alloc();
+        headers_ = configure(easy_, request, transfer_, scope_);
+        multi_check(curl_multi_add_handle(multi_, easy_));
+        attached_ = true;
+        drive(true);
+        return std::move(transfer_.response);
+    }
+    std::string_view read() override {
+        scope_.check();
+        [[maybe_unused]] const SigpipeBlock signals;
+        if (read_once_) block_.length = 0;
+        read_once_ = true;
+        if (block_.paused && !block_.length) {
+            block_.paused = false;
+            const auto code = curl_easy_pause(easy_, CURLPAUSE_CONT);
+            if (code != CURLE_OK) raise(transfer_, code);
+        }
+        drive(false);
+        return {block_.bytes.data(), block_.length};
+    }
+};
 }
 std::string lower(std::string text) { for (char& byte : text) if (byte >= 'A' && byte <= 'Z') byte = static_cast<char>(byte + ('a' - 'A')); return text; }
 std::string uri_encode(std::string_view text) {
@@ -238,5 +333,17 @@ HttpResponse CurlTransport::send(const HttpRequest& request, bool read_body, con
     raise(transfer, result);
     if (transfer.response.status < 100) throw NetworkError("Missing HTTP response status");
     return std::move(transfer.response);
+}
+OpenHttpResponse CurlTransport::open_stream(const HttpRequest& request, const CallScope& scope) {
+    scope.check();
+    validate_request(request);
+    {
+        std::unique_lock lock(state_->mutex, std::defer_lock);
+        while (!lock.try_lock()) scope.wait(0.01);
+        if (state_->closed) throw std::logic_error("Transport is closed");
+    }
+    auto body = std::make_unique<CurlBody>(scope);
+    auto response = body->open(request);
+    return {std::move(response), std::move(body)};
 }
 }

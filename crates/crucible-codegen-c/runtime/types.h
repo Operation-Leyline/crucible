@@ -22,7 +22,9 @@ typedef enum {
     /** An HTTP transport or body read failed. */
     crucible_generated_network,
     /** An HTTP service failure; modeled data is retained in the result. */
-    crucible_generated_service_error
+    crucible_generated_service_error,
+    /** A malformed or incomplete response stream. */
+    crucible_generated_stream_protocol
 } crucible_generated_status;
 
 /** Borrowed UTF-8 string view; data need not be NUL-terminated. */

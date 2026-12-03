@@ -1,6 +1,6 @@
 #ifndef CRUCIBLE_GENERATED_SCHEMA_H
 #define CRUCIBLE_GENERATED_SCHEMA_H
-#include "types.h"
+#include "http.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -57,6 +57,7 @@ struct crucible_generated_shape {
  * Outputs are assigned only on success. Descriptor pointers have static life. */
 crucible_generated_status crucible_generated_model_encode(crucible_generated_arena *arena, const crucible_generated_shape *shape, const void *native, const crucible_generated_json **output, crucible_generated_error *error);
 crucible_generated_status crucible_generated_model_decode(crucible_generated_arena *arena, const crucible_generated_shape *shape, const crucible_generated_json *value, const void **output, crucible_generated_error *error);
+crucible_generated_status crucible_generated_model_decode_scoped(crucible_generated_arena *, const crucible_generated_shape *, const crucible_generated_json *, const void **, const crucible_generated_scope *, crucible_generated_error *);
 /** Formats TypeName(member=value, ...) without exposing sensitive values. The returned string belongs to arena. */
 crucible_generated_status crucible_generated_model_debug(crucible_generated_arena *arena, const crucible_generated_shape *shape, const void *native, crucible_generated_string *output, crucible_generated_error *error);
 const crucible_generated_shape *crucible_generated_shape_lookup(crucible_generated_string id);

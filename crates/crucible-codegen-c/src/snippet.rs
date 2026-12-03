@@ -17,7 +17,7 @@ use crucible_codegen_common::docs::comment_line;
 use crucible_codegen_common::guide::Guide;
 use crucible_codegen_common::snippet::{Call, Kind, Node, added_headers_sentence, env_var};
 use crucible_ir::ShapeId;
-use crucible_ir::ir::{Member, Service, Shape, SimpleKind};
+use crucible_ir::ir::{Member, ResponseMode, Service, Shape, SimpleKind};
 
 use crate::client::{client_type, function, pages};
 use crate::models::{helper, native_name, slot_type};
@@ -553,6 +553,9 @@ struct Program {
 fn program(service: &Service, options: &Options, call: &Call<'_>) -> (Program, Vec<String>) {
     let p = &options.prefix;
     let mut input = Input::new(service, p);
+    if call.operation.response_mode == ResponseMode::ServerStream {
+        input.taken.extend(["stream".into(), "has_item".into()]);
+    }
     let mut empty = true;
     if let Some(node) = &call.input
         && let Kind::Structure(members) = &node.kind
@@ -645,11 +648,23 @@ pub(crate) fn snippets(
     };
 
     let (start, cleanup) = program(service, options, call);
-    let mut body = vec![
-        format!("{name}_result result = {{0}};"),
-        format!("{p}_status status = {name}(client, {argument}NULL, NULL, &result, &error);"),
-        format!("if (status == {p}_ok) {{"),
-    ];
+    let streaming = operation.response_mode == ResponseMode::ServerStream;
+    let mut body = vec![format!("{name}_result result = {{0}};")];
+    if streaming {
+        body.extend([
+            format!("{p}_stream *stream = NULL;"),
+            format!("{p}_status status = {name}(client, {argument}NULL, NULL, NULL, &stream, &result.base, &error);"),
+            format!("if (status == {p}_ok) {{"),
+            format!("{INDENT}{name}_result_free(&result);"),
+            format!("{INDENT}bool has_item = false;"),
+            format!("{INDENT}while ((status = {name}_next(stream, &has_item, &result, &error)) == {p}_ok && has_item) {{"),
+        ]);
+    } else {
+        body.extend([
+            format!("{p}_status status = {name}(client, {argument}NULL, NULL, &result, &error);"),
+            format!("if (status == {p}_ok) {{"),
+        ]);
+    }
     let mut reads = Reads::default();
     if let (Some(output), Some(native)) = (call.output, &output_native) {
         for member in &output.members {
@@ -664,12 +679,31 @@ pub(crate) fn snippets(
             );
         }
     }
-    if reads.lines.is_empty() {
+    if reads.lines.is_empty() && streaming {
+        reads.lines.push("puts(\"Received a stream item\");".into());
+    } else if reads.lines.is_empty() {
         reads
             .lines
             .push(format!("puts(\"{} succeeded\");", operation.name()));
     }
-    body.extend(reads.finish(p));
+    if streaming {
+        body.extend(
+            reads
+                .finish(p)
+                .into_iter()
+                .map(|line| format!("{INDENT}{line}")),
+        );
+        body.extend([
+            format!("{INDENT}{INDENT}{name}_result_free(&result);"),
+            format!("{INDENT}}}"),
+            "}".into(),
+            format!("{p}_stream_free(stream);"),
+            format!("if (status == {p}_ok) {{"),
+            format!("{INDENT}/* The complete terminal and HTTP EOF were received. */"),
+        ]);
+    } else {
+        body.extend(reads.finish(p));
+    }
     if let Some(case) = call.error {
         let native = native_name(service, case.id, p);
         let accessor = format!(

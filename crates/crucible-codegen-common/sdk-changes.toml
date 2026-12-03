@@ -256,3 +256,15 @@ id = 40
 languages = ["java", "kotlin"]
 kind = "additive"
 summary = "Java and Kotlin SDKs expose typed server-response streams with bounded opening errors, cancellation, and total deadlines."
+
+[[change]]
+id = 41
+languages = ["c", "cpp"]
+kind = "additive"
+summary = "C and C++ SDKs consume typed JSON-over-SSE response streams, including modeled late service errors."
+
+[[change]]
+id = 42
+languages = ["ruby"]
+kind = "patch"
+summary = "Ruby stream clients reject duplicate JSON keys with the strict parser in json 2.19.2 or later in the 2.x series."

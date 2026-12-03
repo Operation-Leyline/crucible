@@ -843,6 +843,8 @@ pub fn agents(service: &Service, surface: &Surface, guide: &Guide) -> String {
             "Each takes its input type. Buffered methods return their output type. Streaming methods return a `ResponseStream`; read it with `hasNext()` and `next()` inside try-with-resources."
         } else if surface.operations.values().any(|op| op.output.as_ref().is_some_and(|output| output.style == "async-iterator")) {
             "Each takes its input type. Buffered methods return their output type; streaming methods resolve to a ResponseStream event iterable."
+        } else if surface.operations.values().any(|op| op.output.as_ref().is_some_and(|output| output.style == "iterator")) {
+            "Buffered calls return their output model. Streaming calls open a response stream that yields one output item at a time."
         } else {
             "Each takes its input type and returns its output type."
         }

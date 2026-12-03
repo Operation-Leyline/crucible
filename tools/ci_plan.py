@@ -82,18 +82,19 @@ TOOLS = {
     "tools/test-csharp-streaming.py": {"csharp"},
     "tools/ruby_php_streaming.py": {"ruby", "php"},
     "tools/jvm_streaming.py": {"java", "kotlin"},
+    "tools/native_c_streaming.py": {"c", "cpp"},
     # Every native gate imports it; keep the representative SDKs plus the
     # native stream SDKs, whose stream qualification runs through it.
-    "tools/sdk_test_support.py": MODEL_GROUPS | {"csharp", "java", "kotlin"},
+    "tools/sdk_test_support.py": MODEL_GROUPS | {"c", "cpp", "csharp", "java", "kotlin"},
     # The shared profile vectors drive the native stream consumers.
-    "tests/conformance/response-stream.json": MODEL_GROUPS | {"consumers", "csharp", "ruby", "php", "java", "kotlin"},
+    "tests/conformance/response-stream.json": MODEL_GROUPS | {"consumers", "c", "cpp", "csharp", "ruby", "php", "java", "kotlin"},
 }
 
 # The Rust HTTP fixture, the streaming fixture library it wraps (modes and the
 # producer drop counter) and the stream model are shared by the Rust consumer
 # (`tools/test-rust-streaming.py`) and every native stream client gate.
 NATIVE_STREAM_PATHS = ("tests/consumers/native-stream-http/", "tests/consumers/rust-stream-client/")
-NATIVE_STREAM_GROUPS = frozenset({"consumers", "python", "go", "csharp"})
+NATIVE_STREAM_GROUPS = frozenset({"consumers", "python", "go", "c", "cpp", "csharp"})
 JVM_STREAM_MODEL = "tests/consumers/rust-stream-client/model/"
 
 
@@ -165,6 +166,11 @@ def affected_groups(paths):
                 selected.add("rust")
             elif crate in {"crucible-ir", "crucible-codegen-common"}:
                 selected.update(MODEL_GROUPS)
+                if path in {
+                    "crates/crucible-codegen-common/runtime/response_sse.h",
+                    "crates/crucible-codegen-common/src/native_streaming.rs",
+                }:
+                    selected.update({"c", "cpp"})
             elif crate.startswith("crucible-codegen-"):
                 language = crate.removeprefix("crucible-codegen-")
                 if language not in GENERATORS:

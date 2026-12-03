@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import socket
 import socketserver
+import subprocess
 import threading
 import zlib
 
@@ -263,7 +264,7 @@ def qualify(language, output):
     if language == "ruby":
         options = ("--package-name", "streams_client", "--module-name", "Streams")
         runtime = os.environ.get("RUBY", "ruby")
-        arguments = ("-I", str(package / "lib"))
+        arguments = ()
         test = ROOT / "crates/crucible-codegen-ruby/tests/streaming.rb"
     else:
         options = ("--package-name", "example/streams", "--namespace", "Streams")
@@ -272,12 +273,22 @@ def qualify(language, output):
         test = ROOT / "crates/crucible-codegen-php/tests/streaming.php"
     run("cargo", "run", "--locked", "-q", "-p", "crucible-cli", "--", "generate", language,
         str(model), "--out", str(package), *options)
-    if language == "php":
+    test_env = dict(os.environ)
+    if language == "ruby":
+        gem = (runtime, "-rrubygems/gem_runner", "-e", "Gem::GemRunner.new.run(ARGV)", "--")
+        run(*gem, "build", "streams_client.gemspec", cwd=package)
+        installed = output / "ruby-stream-gems"
+        gem_path = subprocess.check_output(
+            [runtime, "-r", "rubygems", "-e", "puts Gem.path.join(File::PATH_SEPARATOR)"], text=True
+        ).strip()
+        test_env.update(GEM_HOME=str(installed), GEM_PATH=os.pathsep.join([str(installed), gem_path]))
+        run(*gem, "install", "--no-document", str(package / "streams_client-0.0.0.gem"), env=test_env)
+    else:
         phar = os.environ.get("COMPOSER_PHAR")
         composer = (runtime, phar) if phar else ("composer",)
         run(*composer, "install", "--no-interaction", "--no-progress", "--no-plugins", "--no-scripts", cwd=package)
     with server() as endpoint:
-        run(runtime, *arguments, str(test), timeout=45, env=dict(os.environ,
+        run(runtime, *arguments, str(test), timeout=45, env=dict(test_env,
             CRUCIBLE_STREAM_TEST_ENDPOINT=endpoint, CRUCIBLE_STREAM_VECTORS=str(VECTORS),
             CRUCIBLE_STREAM_PACKAGE=str(package)))
 

@@ -1,6 +1,6 @@
 #ifndef CRUCIBLE_GENERATED_INTERNAL_H
 #define CRUCIBLE_GENERATED_INTERNAL_H
-#include "types.h"
+#include "http.h"
 #include <yyjson.h>
 #if YYJSON_VERSION_HEX < 0x000D00
 #error "yyjson 0.13.0 or newer is required"
@@ -14,4 +14,5 @@ crucible_generated_status crucible_generated_number_scaled(const yyjson_val *val
 crucible_generated_status crucible_generated_integer_text(const char *text, int64_t minimum, int64_t maximum, int64_t *output, crucible_generated_error *error);
 crucible_generated_status crucible_generated_number_canonical(const yyjson_val *, char **, bool *, crucible_generated_error *);
 crucible_generated_status crucible_generated_json_unique(const yyjson_val *, crucible_generated_error *);
+crucible_generated_status crucible_generated_stream_json_unique(const yyjson_val *, const crucible_generated_scope *, crucible_generated_error *);
 #endif

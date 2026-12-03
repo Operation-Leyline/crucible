@@ -8,7 +8,7 @@ use crucible_codegen_common::guide::Guide;
 use crucible_codegen_common::snippet::{Call, Kind, Node, added_headers_sentence, env_var};
 use crucible_codegen_common::surface::Middleware;
 use crucible_ir::ShapeId;
-use crucible_ir::ir::{Member, Service, Shape, SimpleKind};
+use crucible_ir::ir::{Member, ResponseMode, Service, Shape, SimpleKind};
 
 use crate::Options;
 use crate::client::client_name;
@@ -495,19 +495,38 @@ pub(crate) fn snippets(
     };
     let invoke = format!("client.{method}({argument})");
     let mut lines = Vec::new();
-    match call.output {
-        Some(output) if !output.members.is_empty() => {
-            lines.push(format!("const auto output = {invoke};"));
+    if call.operation.response_mode == ResponseMode::ServerStream {
+        lines.push(format!("auto events = {invoke};"));
+        lines.push("while (auto item = events.next()) {".into());
+        if let Some(output) = call.output.filter(|output| !output.members.is_empty()) {
             for member in &output.members {
                 let name = field(&member.name);
                 lines.push(format!(
-                    "std::cout << \"{name}: \" << {}(output.{name}) << '\\n';",
+                    "{INDENT}std::cout << \"{name}: \" << {}(item->{name}) << '\\n';",
                     writer.runtime("debug_value")
                 ));
             }
+        } else {
+            lines.push(format!(
+                "{INDENT}std::cout << \"Received a stream item\\n\";"
+            ));
         }
-        // The method is `[[nodiscard]]`; an empty output is discarded.
-        _ => lines.push(format!("static_cast<void>({invoke});")),
+        lines.push("}".into());
+    } else {
+        match call.output {
+            Some(output) if !output.members.is_empty() => {
+                lines.push(format!("const auto output = {invoke};"));
+                for member in &output.members {
+                    let name = field(&member.name);
+                    lines.push(format!(
+                        "std::cout << \"{name}: \" << {}(output.{name}) << '\\n';",
+                        writer.runtime("debug_value")
+                    ));
+                }
+            }
+            // The method is `[[nodiscard]]`; an empty output is discarded.
+            _ => lines.push(format!("static_cast<void>({invoke});")),
+        }
     }
     // The modelled error a handler catches: its type, name and message.
     let handler = call.error.map(|case| {

@@ -173,6 +173,8 @@ async fn a_refused_connect_never_opens() {
 #[tokio::test]
 async fn a_plain_request_to_the_channel_path_runs_nothing() {
     let server = serve().await;
+    // reqwest builds a TLS connector even for this plain HTTP request.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     // Valid credentials, so the only refusal left is the upgrade check itself.
     let response = reqwest::Client::new()
         .get(format!("http://{}/runner/socket", server.address))

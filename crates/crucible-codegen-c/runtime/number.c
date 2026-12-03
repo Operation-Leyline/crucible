@@ -166,3 +166,120 @@ crucible_generated_status crucible_generated_json_unique(const yyjson_val *array
     }
     return crucible_generated_ok;
 }
+
+/* A length-delimited key preserves exact numeric equality and ignores object
+ * field ordering. Sorting keys avoids pairwise work on peer-controlled sets. */
+typedef struct { char *bytes; size_t length, capacity; } unique_key;
+typedef struct { const yyjson_val *key, *value; size_t index; } object_member;
+
+static int compare_bytes(const char *a, size_t alen, const char *b, size_t blen) {
+    int order = memcmp(a, b, alen < blen ? alen : blen);
+    return order ? order : (alen > blen) - (alen < blen);
+}
+static int compare_members(const void *a, const void *b) {
+    const object_member *left = a, *right = b;
+    int order = compare_bytes(yyjson_get_str(left->key), yyjson_get_len(left->key), yyjson_get_str(right->key), yyjson_get_len(right->key));
+    return order ? order : (left->index > right->index) - (left->index < right->index);
+}
+static int compare_unique_keys(const void *a, const void *b) {
+    const unique_key *left = a, *right = b;
+    return compare_bytes(left->bytes, left->length, right->bytes, right->length);
+}
+
+static crucible_generated_status key_append(unique_key *key, const void *bytes, size_t length, crucible_generated_error *error) {
+    if (length > SIZE_MAX - key->length) return crucible_generated_fail(error, crucible_generated_out_of_memory, "Set key size overflow");
+    size_t needed = key->length + length;
+    if (needed > key->capacity) {
+        size_t capacity = key->capacity > SIZE_MAX / 2 ? needed : key->capacity * 2;
+        if (capacity < needed) capacity = needed;
+        char *next = realloc(key->bytes, capacity);
+        if (!next) return crucible_generated_fail(error, crucible_generated_out_of_memory, "Set key allocation failed");
+        key->bytes = next;
+        key->capacity = capacity;
+    }
+    if (length) memcpy(key->bytes + key->length, bytes, length);
+    key->length = needed;
+    return crucible_generated_ok;
+}
+static crucible_generated_status key_text(unique_key *key, const char *bytes, size_t length, crucible_generated_error *error) {
+    crucible_generated_status code = key_append(key, &length, sizeof(length), error);
+    return code ? code : key_append(key, bytes, length, error);
+}
+static crucible_generated_status make_unique_key(unique_key *, const yyjson_val *, const crucible_generated_scope *, crucible_generated_error *);
+static crucible_generated_status key_object(unique_key *key, const yyjson_val *value, const crucible_generated_scope *scope, crucible_generated_error *error) {
+    size_t index, count = yyjson_obj_size(value);
+    if (!count) return key_append(key, "}", 1, error);
+    if (count > SIZE_MAX / sizeof(object_member)) return crucible_generated_fail(error, crucible_generated_out_of_memory, "Set object size overflow");
+    object_member *members = malloc(count * sizeof(*members));
+    if (!members) return crucible_generated_fail(error, crucible_generated_out_of_memory, "Set object allocation failed");
+    const yyjson_val *name, *item;
+    yyjson_obj_foreach(value, index, count, name, item) members[index] = (object_member){name, item, index};
+    qsort(members, count, sizeof(*members), compare_members);
+    crucible_generated_status code = crucible_generated_ok;
+    for (index = 0; !code && index < count; ++index) {
+        name = members[index].key;
+        if (index && yyjson_equals(members[index - 1].key, name)) continue; /* C object lookup uses the first occurrence. */
+        code = key_append(key, ":", 1, error);
+        if (!code) code = key_text(key, yyjson_get_str(name), yyjson_get_len(name), error);
+        if (!code) code = make_unique_key(key, members[index].value, scope, error);
+    }
+    free(members);
+    return code ? code : key_append(key, "}", 1, error);
+}
+static crucible_generated_status make_unique_key(unique_key *key, const yyjson_val *value, const crucible_generated_scope *scope, crucible_generated_error *error) {
+    crucible_generated_status code = crucible_generated_scope_check(scope, error);
+    if (code) return code;
+    if (yyjson_is_num(value) || yyjson_is_raw(value)) {
+        char *number = NULL;
+        bool integral;
+        code = crucible_generated_number_canonical(value, &number, &integral, error);
+        if (!code) code = key_append(key, "n", 1, error);
+        if (!code) code = key_text(key, number, strlen(number), error);
+        free(number);
+    } else if (yyjson_is_str(value)) {
+        code = key_append(key, "s", 1, error);
+        if (!code) code = key_text(key, yyjson_get_str(value), yyjson_get_len(value), error);
+    } else if (yyjson_is_arr(value)) {
+        code = key_append(key, "[", 1, error);
+        size_t index, count;
+        const yyjson_val *item;
+        yyjson_arr_foreach(value, index, count, item) {
+            if (code) return code;
+            code = make_unique_key(key, item, scope, error);
+        }
+        if (!code) code = key_append(key, "]", 1, error);
+    } else if (yyjson_is_obj(value)) {
+        code = key_append(key, "{", 1, error);
+        if (!code) code = key_object(key, value, scope, error);
+    } else {
+        code = key_append(key, yyjson_is_null(value) ? "0" : yyjson_get_bool(value) ? "t" : "f", 1, error);
+    }
+    return code;
+}
+
+crucible_generated_status crucible_generated_stream_json_unique(const yyjson_val *array, const crucible_generated_scope *scope, crucible_generated_error *error) {
+    size_t count = yyjson_arr_size(array);
+    if (count < 2) return crucible_generated_ok;
+    if (count > SIZE_MAX / sizeof(unique_key)) return crucible_generated_fail(error, crucible_generated_out_of_memory, "Set size overflow");
+    unique_key *keys = calloc(count, sizeof(*keys));
+    if (!keys) return crucible_generated_fail(error, crucible_generated_out_of_memory, "Set key allocation failed");
+    crucible_generated_status code = crucible_generated_ok;
+    size_t index, visited = 0;
+    const yyjson_val *value;
+    yyjson_arr_foreach(array, index, count, value) {
+        code = make_unique_key(&keys[index], value, scope, error);
+        ++visited;
+        if (code) break;
+    }
+    if (!code) {
+        qsort(keys, count, sizeof(*keys), compare_unique_keys);
+        code = crucible_generated_scope_check(scope, error);
+        for (index = 1; !code && index < count; ++index) {
+            if (!compare_unique_keys(&keys[index - 1], &keys[index]))
+                code = crucible_generated_fail(error, crucible_generated_invalid, "Set members must be unique");
+        }
+    }
+    for (index = 0; index < visited; ++index) free(keys[index].bytes);
+    free(keys);
+    return code;
+}

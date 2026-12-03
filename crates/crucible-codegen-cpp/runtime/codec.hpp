@@ -6,11 +6,13 @@
 
 namespace crucible_generated::runtime {
 class Schema;
+class CallScope;
 class Context {
     const Schema* schema_;
     const Json* shape_;
     std::string_view format_;
     unsigned depth_;
+    const CallScope* scope_ = nullptr;
 public:
     Context(const Schema& schema, const Json& shape, std::string_view format = {}, unsigned depth = 0);
     [[nodiscard]] const Json& shape() const noexcept { return *shape_; }
@@ -18,6 +20,8 @@ public:
     [[nodiscard]] std::string_view format() const;
     [[nodiscard]] Context child(const Json& member) const;
     [[nodiscard]] Context member(std::string_view name) const;
+    [[nodiscard]] Context with_scope(const CallScope& scope) const;
+    [[nodiscard]] const CallScope* scope() const noexcept { return scope_; }
 };
 class Schema {
     Json description_;
@@ -30,13 +34,7 @@ public:
 
 [[nodiscard]] Json document(const Schema& schema, std::string_view target, const Json& value, bool encode);
 inline bool sparse(const Context& context) { const auto* value = context.shape().find("sparse"); return value && value->boolean(); }
-inline void collection(const Json::Array& values, const Context& context) {
-    const auto* unique = context.shape().find("set");
-    for (std::size_t i = 0; i < values.size(); ++i) {
-        if (values[i].is_null() && !sparse(context)) throw std::invalid_argument("Null in dense list");
-        if (unique && unique->boolean()) for (std::size_t j = 0; j < i; ++j) if (equivalent(values[i], values[j])) throw std::invalid_argument("Duplicate set member");
-    }
-}
+void collection(const Json::Array& values, const Context& context);
 
 template<class T> struct Codec;
 template<> struct Codec<BigInteger> {

@@ -3196,6 +3196,7 @@ dependencies = [
  "crucible-server-runtime-rust",
  "futures-util",
  "reqwest",
+ "rustls",
  "serde_json",
  "sha2",
  "tokio",

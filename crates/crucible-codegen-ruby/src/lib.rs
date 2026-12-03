@@ -298,12 +298,13 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         }))
         .expect("provenance"),
     });
-    let zlib = if has_streams(service) {
-        "  spec.add_dependency 'zlib', '>= 2.1', '< 4'\n"
+    let streaming = has_streams(service);
+    let (json_min, zlib) = if streaming {
+        ("2.19.2", "  spec.add_dependency 'zlib', '>= 2.1', '< 4'\n")
     } else {
-        ""
+        ("2.7", "")
     };
-    files.push(File {path:format!("{package}.gemspec"), contents:format!("# frozen_string_literal: true\nGem::Specification.new do |spec|\n  spec.name = {}\n  spec.version = {}\n  spec.summary = {}\n  spec.authors = ['Package maintainers']\n  spec.required_ruby_version = '>= 3.3', '< 5'\n  spec.files = Dir['lib/**/*', 'sig/**/*', 'crucible.json', '.yardopts', 'README.md', 'AGENTS.md']\n  spec.require_paths = ['lib']\n  spec.add_dependency 'json', '>= 2.7', '< 3'\n  spec.add_dependency 'net-http', '>= 0.4', '< 1'\n  spec.add_dependency 'base64', '>= 0.2', '< 1'\n  spec.add_dependency 'date', '>= 3.3', '< 4'\n  spec.add_dependency 'time', '>= 0.3', '< 1'\n  spec.add_dependency 'securerandom', '>= 0.3', '< 1'\n  spec.add_dependency 'openssl', '>= 3.0', '< 5'\n  spec.add_dependency 'bigdecimal', '>= 3.1', '< 5'\n{zlib}end\n",literal(package),literal(&options.package_version),literal(&format!("Generated {} client",service.name_of(&service.id))))});
+    files.push(File {path:format!("{package}.gemspec"), contents:format!("# frozen_string_literal: true\nGem::Specification.new do |spec|\n  spec.name = {}\n  spec.version = {}\n  spec.summary = {}\n  spec.authors = ['Package maintainers']\n  spec.required_ruby_version = '>= 3.3', '< 5'\n  spec.files = Dir['lib/**/*', 'sig/**/*', 'crucible.json', '.yardopts', 'README.md', 'AGENTS.md']\n  spec.require_paths = ['lib']\n  spec.add_dependency 'json', '>= {json_min}', '< 3'\n  spec.add_dependency 'net-http', '>= 0.4', '< 1'\n  spec.add_dependency 'base64', '>= 0.2', '< 1'\n  spec.add_dependency 'date', '>= 3.3', '< 4'\n  spec.add_dependency 'time', '>= 0.3', '< 1'\n  spec.add_dependency 'securerandom', '>= 0.3', '< 1'\n  spec.add_dependency 'openssl', '>= 3.0', '< 5'\n  spec.add_dependency 'bigdecimal', '>= 3.1', '< 5'\n{zlib}end\n",literal(package),literal(&options.package_version),literal(&format!("Generated {} client",service.name_of(&service.id))))});
     // The doc comments are Markdown (model documentation is CommonMark);
     // the generated README is the reference's front page.
     files.push(File {
@@ -311,6 +312,10 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         contents: "--markup markdown\n--no-private\n--readme README.md\nlib/**/*.rb\n".into(),
     });
     let mut entry = String::from("# frozen_string_literal: true\n");
+    if streaming {
+        // Select a patched strict parser even when consumers load the source directly.
+        entry.push_str(&format!("gem 'json', '>= {json_min}', '< 3'\n"));
+    }
     for (name, source) in [
         ("unit", include_str!("../runtime/unit.rb")),
         ("describe", include_str!("../runtime/describe.rb")),

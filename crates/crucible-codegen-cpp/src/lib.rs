@@ -197,6 +197,7 @@ pub fn capabilities() -> crucible_ir::Capabilities {
         Feature::BigDecimal,
         Feature::Sparse,
         Feature::Clearable,
+        Feature::ServerStreaming,
     ])
 }
 
@@ -209,6 +210,10 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
     }
     let layout = models::Layout::new(service, options);
     let mut files = layout.emit();
+    files.push(File {
+        path: "src/response_sse.h".into(),
+        contents: crucible_codegen_common::native_streaming::RESPONSE_SSE.into(),
+    });
     files.extend(client::emit(service, options, &layout));
     files.extend(permissions::emit(service, options));
     files.extend(roles::emit(service, options));
@@ -257,8 +262,11 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         };
         files.push(File { path, contents });
     }
-    let schema = serde_json::to_string(&crucible_codegen_common::schema(service, names::field))
-        .expect("schema");
+    let schema = serde_json::to_string(&crucible_codegen_common::native_streaming::schema(
+        service,
+        names::field,
+    ))
+    .expect("schema");
     files.push(File {path:"crucible.json".into(),contents:serde_json::to_string_pretty(&serde_json::json!({
         "generatorVersion":env!("CARGO_PKG_VERSION"), "service":service.id.to_string(),"serviceVersion":service.version,
         "packageVersion":options.package_version,"schemaSha256":format!("{:x}",Sha256::digest(schema.as_bytes()))

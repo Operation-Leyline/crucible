@@ -1,5 +1,5 @@
 use crate::{File, Options, models, names};
-use crucible_ir::ir::{Operation, Service, Shape};
+use crucible_ir::ir::{Operation, ResponseMode, Service, Shape};
 
 /// The client type every generated client shares: the runtime's.
 pub(crate) fn client_type(prefix: &str) -> String {
@@ -25,6 +25,9 @@ pub fn symbols(service: &Service, prefix: &str) -> Vec<(crucible_ir::ShapeId, St
         let name = function(op, prefix);
         for suffix in ["", "_result", "_result_free"] {
             result.push((op.id.clone(), format!("{name}{suffix}")));
+        }
+        if op.response_mode == ResponseMode::ServerStream {
+            result.push((op.id.clone(), format!("{name}_next")));
         }
         for function in pages(op, prefix).into_iter().flatten() {
             result.push((op.id.clone(), function));
@@ -85,6 +88,27 @@ pub fn emit(service: &Service, options: &Options, schema: &str) -> Vec<File> {
             &op.notes,
             "",
         );
+        if op.response_mode == ResponseMode::ServerStream {
+            let wire_name = names::view(op.name());
+            header.push_str(&format!(
+                "\n/** Zero-initialize each result and free it after use. */\n\
+                 typedef struct {{ {p}_result base; const {output} *value; }} {name}_result;\n\
+                 {docs}\
+                 {p}_status {name}({p}_client *client, {input}const {p}_stream_options *options, {p}_cancelled_fn cancelled, void *cancel_user, {p}_stream **stream, {p}_result *opening, {p}_error *error);\n\
+                 /** Reads one item; false has_item with success means complete. */\n\
+                 {p}_status {name}_next({p}_stream *stream, bool *has_item, {name}_result *result, {p}_error *error);\n\
+                 void {name}_result_free({name}_result *result);\n"
+            ));
+            source.push_str(&format!(
+                "{p}_status {name}({p}_client *client, {input}const {p}_stream_options *options, {p}_cancelled_fn cancelled, void *cancel_user, {p}_stream **stream, {p}_result *opening, {p}_error *error) {{\n    const {p}_string operation = {wire_name};\n    return {p}_stream_open(client, operation, {input_value}, options, cancelled, cancel_user, stream, opening, error);\n\
+                 }}\n\
+                 {p}_status {name}_next({p}_stream *stream, bool *has_item, {name}_result *result, {p}_error *error) {{\n    const {p}_string operation = {wire_name};\n    if (!result) return {p}_stream_next(stream, operation, has_item, NULL, error);\n    result->value = NULL;\n    {p}_status status = {p}_stream_next(stream, operation, has_item, &result->base, error);\n    if (status == {p}_ok && *has_item) result->value = (const {output} *)result->base.output;\n    return status;\n\
+                 }}\n\
+                 void {name}_result_free({name}_result *result) {{\n    if (result) {{ {p}_result_free(&result->base); result->value = NULL; }}\n\
+                 }}\n"
+            ));
+            continue;
+        }
         header.push_str(&format!("\n/** Zero-initialize results. Free before reuse; value borrows base.arena. */\ntypedef struct {{ {p}_result base; const {output} *value; }} {name}_result;\n{docs}{p}_status {name}({p}_client *client, {input}{p}_cancelled_fn cancelled, void *cancel_user, {name}_result *result, {p}_error *error);\nvoid {name}_result_free({name}_result *result);\n"));
         source.push_str(&format!("{p}_status {name}({p}_client *client, {input}{p}_cancelled_fn cancelled, void *cancel_user, {name}_result *result, {p}_error *error) {{\n    const {p}_string operation = {};\n    {p}_status status;\n    if (!result) return {p}_client_call(client, operation, {input_value}, cancelled, cancel_user, NULL, error);\n    result->value = NULL;\n    status = {p}_client_call(client, operation, {input_value}, cancelled, cancel_user, &result->base, error);\n    if (status == {p}_ok) result->value = (const {output} *)result->base.output;\n    return status;\n}}\nvoid {name}_result_free({name}_result *result) {{\n    if (result) {{ {p}_result_free(&result->base); result->value = NULL; }}\n}}\n", names::view(op.name())));
         if let Some([pages_new, pages_next]) = pages(op, p) {

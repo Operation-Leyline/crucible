@@ -1,4 +1,5 @@
 #include "codec.hpp"
+#include "transport.hpp"
 #include <algorithm>
 
 namespace crucible_generated::runtime {
@@ -7,6 +8,42 @@ std::string_view trim(std::string_view text) {
     while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
     while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.remove_suffix(1);
     return text;
+}
+void key_text(std::string& key, std::string_view text) {
+    key += std::to_string(text.size());
+    key += ':';
+    key += text;
+}
+// JSON numbers compare by value and object fields by name. Length delimiters
+// keep arbitrary strings distinct while allowing exact keys to be sorted.
+void unique_key(std::string& key, const Json& json, const CallScope* scope) {
+    if (scope) scope->check();
+    std::visit([&](const auto& value) {
+        using T = std::decay_t<decltype(value)>;
+        if constexpr (std::same_as<T, std::nullptr_t>) key += '0';
+        else if constexpr (std::same_as<T, bool>) key += value ? 't' : 'f';
+        else if constexpr (std::same_as<T, Number>) {
+            const auto [coefficient, exponent] = value.canonical();
+            key += 'n';
+            key_text(key, coefficient);
+            key_text(key, exponent);
+        } else if constexpr (std::same_as<T, std::string>) {
+            key += 's';
+            key_text(key, value);
+        } else if constexpr (std::same_as<T, Json::Array>) {
+            key += '[';
+            for (const auto& item : value) unique_key(key, item, scope);
+            key += ']';
+        } else {
+            key += '{';
+            for (const auto& [name, item] : value) {
+                key += ':';
+                key_text(key, name);
+                unique_key(key, item, scope);
+            }
+            key += '}';
+        }
+    }, json.value());
 }
 }
 Context::Context(const Schema& schema, const Json& shape, std::string_view format, unsigned depth) : schema_(&schema), shape_(&shape), format_(format), depth_(depth) {
@@ -19,9 +56,28 @@ std::string_view Context::format() const {
 }
 Context Context::child(const Json& member) const {
     const auto* format = member.find("format");
-    return Context(*schema_, schema_->shape(member.at("target").string()), format && !format->is_null() ? format->string() : std::string_view{}, depth_ + 1);
+    auto result = Context(*schema_, schema_->shape(member.at("target").string()), format && !format->is_null() ? format->string() : std::string_view{}, depth_ + 1);
+    result.scope_ = scope_;
+    return result;
 }
 Context Context::member(std::string_view name) const { return child(shape_->at("members").at(name)); }
+Context Context::with_scope(const CallScope& scope) const {
+    auto result = *this;
+    result.scope_ = &scope;
+    return result;
+}
+void collection(const Json::Array& values, const Context& context) {
+    if (!sparse(context) && std::any_of(values.begin(), values.end(), [](const Json& value) { return value.is_null(); }))
+        throw std::invalid_argument("Null in dense list");
+    const auto* unique = context.shape().find("set");
+    if (values.size() < 2 || !unique || !unique->boolean()) return;
+    std::vector<std::string> keys;
+    keys.reserve(values.size());
+    for (const auto& value : values) unique_key(keys.emplace_back(), value, context.scope());
+    std::sort(keys.begin(), keys.end());
+    if (context.scope()) context.scope()->check();
+    if (std::adjacent_find(keys.begin(), keys.end()) != keys.end()) throw std::invalid_argument("Duplicate set member");
+}
 Json document(const Schema& schema, std::string_view target, const Json& value, bool encode) {
     if (value.is_null()) return value;
     const auto& shape = schema.shape(target);
