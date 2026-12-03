@@ -1,4 +1,5 @@
 #include "streams_client/client.hpp"
+#include "streams_client/schema.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
@@ -36,6 +37,13 @@ public:
     }
 };
 
+class BufferedTransport final : public sdk::runtime::Transport {
+public:
+    sdk::runtime::HttpResponse send(const sdk::runtime::HttpRequest&, bool, const sdk::runtime::CallScope&) override {
+        std::abort();
+    }
+};
+
 int main(int argc, char** argv) {
     CHECK(argc == 6);
     const std::string mode = argv[2], topic = argv[5];
@@ -53,6 +61,7 @@ int main(int argc, char** argv) {
         config.timeout = 5;
         config.transport = std::make_shared<NotifyingTransport>(reading);
     }
+    if (mode == "unsupported-transport") config.transport = std::make_shared<BufferedTransport>();
     const sdk::runtime::StreamOptions options{std::stoul(argv[4])};
     config.token = [&]() { ++tokens; return "token"; };
     config.headers.emplace("accept", "application/xml");
@@ -65,6 +74,11 @@ int main(int argc, char** argv) {
     bool opened = false;
     unsigned long count = 0;
     try {
+        if (mode == "buffered-call") {
+            const sdk::runtime::ClientRuntime runtime(config, sdk::schema(), {}, "");
+            (void)runtime.call("Watch", sdk::runtime::Json(sdk::runtime::Json::Object{}), runtime.scope());
+            CHECK(false);
+        }
         sdk::models::PublishInput input(topic);
         if (mode == "modeled-accept") input.accept = std::string("text/event-stream, application/json;q=0.5");
         auto events = topic == "-" ? client.watch(stop.get_token(), options) : client.publish(input, stop.get_token(), options);
@@ -133,6 +147,14 @@ int main(int argc, char** argv) {
     } catch (const sdk::runtime::DeadlineError&) {
         if (mode == "retry-budget") CHECK(!opened && tokens == 1);
         else CHECK(opened && deadline);
+    } catch (const std::invalid_argument& failure) {
+        CHECK(!opened && tokens == 0);
+        const std::string_view message = failure.what();
+        CHECK((mode == "invalid-limit" && message == "Stream byte limit must be at least 256") ||
+            (mode == "buffered-call" && message == "Use open_stream for response streams"));
+    } catch (const std::logic_error& failure) {
+        CHECK(mode == "unsupported-transport" && !opened && tokens == 0);
+        CHECK(std::string_view(failure.what()) == "Transport does not support response streams");
     }
     CHECK(count == expected);
     if (std::getenv("CRUCIBLE_VERIFY_STREAM_RELEASE")) {

@@ -37,6 +37,13 @@ static streams_status middleware(void *user, const streams_scope *scope, streams
     return streams_header_set(arena, &request->headers, view("x-test"), view("middleware"), error);
 }
 
+static streams_status unexpected_send(void *user, const streams_request *request, bool read_body,
+    const streams_scope *scope, streams_arena *arena, streams_response *response, streams_error *error) {
+    (void)user; (void)request; (void)read_body; (void)scope;
+    (void)arena; (void)response; (void)error;
+    abort();
+}
+
 static void work_failed(const streams_result *result, const char *message) {
     const streams_models_work_failed *modeled = streams_error_as_work_failed(result);
     CHECK(modeled && result->response.status == 503);
@@ -49,6 +56,7 @@ int main(int argc, char **argv) {
     const char *mode = argv[2], *topic = argv[5];
     const bool post = strcmp(topic, "-") != 0;
     const bool deadline = strcmp(mode, "deadline") == 0 || strcmp(mode, "idle-deadline") == 0;
+    const bool buffered_call = strcmp(mode, "buffered-call") == 0;
     callbacks state = {0};
     state.cancelled = !strcmp(mode, "pre-cancel");
     const streams_middleware hooks[] = {{middleware, NULL}};
@@ -62,6 +70,7 @@ int main(int argc, char **argv) {
     config.middleware = hooks;
     config.middleware_count = sizeof(hooks) / sizeof(hooks[0]);
     config.headers = (streams_headers){headers, sizeof(headers) / sizeof(headers[0])};
+    if (!strcmp(mode, "unsupported-transport")) config.send = unexpected_send;
     streams_error error = {0};
     streams_client *client = NULL;
     CHECK(streams_client_new(&config, &client, &error) == streams_ok);
@@ -73,10 +82,24 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "modeled-accept")) {
         streams_models_publish_input_set_accept(&input, view("text/event-stream, application/json;q=0.5"));
     }
-    streams_status status = post
-        ? streams_operations_publish(client, &input, &options, cancelled, &state, &stream, &opening, &error)
-        : streams_operations_watch(client, &options, cancelled, &state, &stream, &opening, &error);
-    if (!strcmp(mode, "pre-cancel")) {
+    streams_status status;
+    if (buffered_call) {
+        status = streams_client_call(client, view("Watch"), NULL, cancelled, &state, &opening, &error);
+    } else {
+        status = post
+            ? streams_operations_publish(client, &input, &options, cancelled, &state, &stream, &opening, &error)
+            : streams_operations_watch(client, &options, cancelled, &state, &stream, &opening, &error);
+    }
+    if (buffered_call) {
+        CHECK(status == streams_invalid && !stream && state.tokens == 0);
+        CHECK(!strcmp(error.message, "Use stream_open for response streams"));
+    } else if (!strcmp(mode, "unsupported-transport")) {
+        CHECK(status == streams_invalid && !stream && state.tokens == 0);
+        CHECK(!strcmp(error.message, "Response streams require the built-in HTTP transport"));
+    } else if (!strcmp(mode, "invalid-limit")) {
+        CHECK(status == streams_invalid && !stream && state.tokens == 0);
+        CHECK(!strcmp(error.message, "Stream byte limit must be at least 256"));
+    } else if (!strcmp(mode, "pre-cancel")) {
         CHECK(status == streams_cancelled && !stream && state.tokens == 0);
     } else if (!strcmp(mode, "open-error")) {
         CHECK(status == streams_service_error && !stream);

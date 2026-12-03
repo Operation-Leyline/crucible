@@ -140,7 +140,14 @@ def profile_checks(call):
     wide_set = json.dumps({"values": list(range(100000))}, separators=(",", ":")).encode()
     raw_case(call, "unique", [Reply(b"data: " + wide_set + b"\n\n" + COMPLETE)], count=1)
     raw_case(call, "protocol", [Reply(b'data: {"values":[{"a":[1.0],"b":true},{"b":true,"a":[1e0]}]}\n\n' + COMPLETE)])
-    raw_case(call, "protocol", [Reply(b": " + b"x" * 4096)], limit=256)
+    raw_case(call, "protocol", [Reply(b": " + b"x" * 4096 + b"\n\n" + COMPLETE)], limit=256)
+    # An explicit zero uses the default limit, including the line and frame delimiters.
+    default_frame = b": " + b"x" * (DEFAULT_LIMIT - 4) + b"\n\n"
+    raw_case(call, "ok", [Reply(default_frame + COMPLETE)], limit=0)
+    raw_case(call, "protocol", [Reply(b":" + default_frame + COMPLETE)], limit=0)
+    raw_case(call, "invalid-limit", [Reply(COMPLETE)], limit=255, requests=0)
+    raw_case(call, "unsupported-transport", [Reply(COMPLETE)], requests=0)
+    raw_case(call, "buffered-call", [Reply(COMPLETE)], requests=0)
     raw_case(call, "ok", [Reply(COMPLETE, content_type='Text/Event-Stream; CRUCIBLE-STREAM="1"; CHARSET=UTF-8')])
     raw_case(call, "ok", [Reply(COMPLETE, content_type=r'text/event-stream; charset="ut\f-8"; crucible-stream="\1"')])
     for mime in ("text/event-stream", MIME.replace("=1", "=2"), MIME + "; crucible-stream=1",
