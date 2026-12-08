@@ -112,7 +112,7 @@ points for registering implementations.
 | Operation-aware extensions | `operation_middleware`, `operation_middlewares` |
 | Decoded invocation extensions | `interceptor`, `interceptors` |
 | Wire protocol selection | `protocol`, `protocols`, `defaults` |
-| MCP serving (default `mcp` feature) | `mcp` |
+| MCP serving (unconditional on native; optional `mcp` feature on `wasm32`) | `mcp` |
 | Local API explorer (optional `explorer` feature, native) | `explorer` |
 | Error normalization | `exception_translator`, `on_rejection` |
 | Hosting integration | `tower_layer` (native), `request_id`, `request_id_generator`, `clock` (`wasm32`) |

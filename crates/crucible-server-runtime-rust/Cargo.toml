@@ -72,6 +72,7 @@ base64 = { version = "0.22", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 axum = { version = "0.8", default-features = false }
+crucible-wire = { workspace = true, features = ["mcp"] }
 getrandom = "0.4"
 hyper = { version = "1", optional = true, features = ["server", "http1"] }
 hyper-util = { version = "0.1", optional = true, features = ["tokio"] }
@@ -80,6 +81,7 @@ lambda_runtime = { version = "1.4", optional = true }
 tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing-subscriber = { version = "0.3", optional = true, features = ["env-filter", "json"] }
+url = "2"
 uuid = { version = "1", features = ["v4", "fast-rng"] }
 
 [dev-dependencies]

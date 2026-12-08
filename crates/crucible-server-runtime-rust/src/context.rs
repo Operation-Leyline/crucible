@@ -135,7 +135,8 @@ pub struct RequestMeta {
 /// What a `wasm32` host knows about a request before the service sees it,
 /// put in the request's extensions: the id the platform gave it, and optional
 /// wall-clock timestamps (durations since the Unix epoch, e.g. from JS
-/// `Date.now()`).
+/// `Date.now()`). `deadline_at` is advisory on `wasm32` (the runtime has no
+/// built-in timer; the host enforces request cancellation).
 #[cfg(target_arch = "wasm32")]
 #[derive(Debug, Clone, Default)]
 pub struct RequestMeta {
@@ -368,13 +369,16 @@ impl Context {
         self.received_at
     }
 
-    /// The request's deadline (duration since the Unix epoch), if supplied.
+    /// The request's advisory deadline (duration since the Unix epoch), if
+    /// supplied by the host via [`RequestMeta::deadline_at`]. On `wasm32` the
+    /// runtime has no built-in timer and does not cancel execution at this
+    /// deadline.
     #[cfg(target_arch = "wasm32")]
     pub fn deadline_at(&self) -> Option<Duration> {
         *self.deadline_at.lock().expect("deadline lock")
     }
 
-    /// Sets the request's deadline (duration since the Unix epoch).
+    /// Sets the request's advisory deadline (duration since the Unix epoch).
     #[cfg(target_arch = "wasm32")]
     pub fn set_deadline_at(&self, deadline: Duration) {
         *self.deadline_at.lock().expect("deadline lock") = Some(deadline);
@@ -514,6 +518,63 @@ mod thread_local_scope_tests {
                 });
             }));
             assert!(panicked.is_err());
+            assert_eq!(
+                thread_local_scope::try_current().unwrap().request_id(),
+                "outer"
+            );
+        });
+        assert!(thread_local_scope::try_current().is_none());
+    }
+
+    #[test]
+    fn dropping_pending_scoped_future_runs_destructors_in_scope_and_restores() {
+        use std::cell::RefCell;
+
+        struct RecordOnDrop(Rc<RefCell<Option<String>>>);
+        impl Drop for RecordOnDrop {
+            fn drop(&mut self) {
+                *self.0.borrow_mut() =
+                    thread_local_scope::try_current().map(|ctx| ctx.request_id().to_owned());
+            }
+        }
+
+        let waker = std::task::Waker::noop();
+        let mut cx = TaskContext::from_waker(waker);
+
+        // Standalone cancellation: guard sees `req-d`, afterwards current is `None`.
+        let seen = Rc::new(RefCell::new(None));
+        let seen_in_drop = seen.clone();
+        let mut fut = Box::pin(thread_local_scope::ScopedFuture::new(
+            make_context("req-d"),
+            async move {
+                let _guard = RecordOnDrop(seen_in_drop);
+                YieldOnce(false).await;
+            },
+        ));
+        assert!(matches!(fut.as_mut().poll(&mut cx), Poll::Pending));
+        assert!(thread_local_scope::try_current().is_none());
+        drop(fut);
+        assert_eq!(seen.borrow().as_deref(), Some("req-d"));
+        assert!(thread_local_scope::try_current().is_none());
+
+        // Nested cancellation: guard sees `inner`, afterwards `outer` is restored.
+        let nested_seen = Rc::new(RefCell::new(None));
+        let nested_seen_in_drop = nested_seen.clone();
+        thread_local_scope::sync_scope(make_context("outer"), || {
+            let mut inner = Box::pin(thread_local_scope::ScopedFuture::new(
+                make_context("inner"),
+                async move {
+                    let _guard = RecordOnDrop(nested_seen_in_drop);
+                    YieldOnce(false).await;
+                },
+            ));
+            assert!(matches!(inner.as_mut().poll(&mut cx), Poll::Pending));
+            assert_eq!(
+                thread_local_scope::try_current().unwrap().request_id(),
+                "outer"
+            );
+            drop(inner);
+            assert_eq!(nested_seen.borrow().as_deref(), Some("inner"));
             assert_eq!(
                 thread_local_scope::try_current().unwrap().request_id(),
                 "outer"

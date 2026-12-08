@@ -152,3 +152,42 @@ async fn an_id_that_is_not_text_is_replaced() {
     assert_eq!(id.len(), 36, "a fresh UUID");
     assert_eq!(seen.lock().unwrap()[0].0, id, "logs and the header agree");
 }
+
+#[tokio::test]
+async fn request_id_generator_sits_between_source_and_uuid_fallback() {
+    let generated = weather_service::builder(Arc::new(MemoryCities::default()))
+        .request_id_generator(|| "gen-1".to_owned())
+        .build()
+        .unwrap();
+    let response = generated
+        .handle(Request::get("/ping").body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(response.headers()["x-request-id"], "gen-1");
+
+    let with_source = weather_service::builder(Arc::new(MemoryCities::default()))
+        .request_id(edge_id)
+        .request_id_generator(|| "gen-1".to_owned())
+        .build()
+        .unwrap();
+    let response = with_source
+        .handle(
+            Request::get("/ping")
+                .header("x-edge-id", "edge-1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.headers()["x-request-id"], "edge-1");
+
+    for bad in ["x".repeat(129), "bad\n".to_owned(), String::new()] {
+        let service = weather_service::builder(Arc::new(MemoryCities::default()))
+            .request_id_generator(move || bad.clone())
+            .build()
+            .unwrap();
+        let response = service
+            .handle(Request::get("/ping").body(Body::empty()).unwrap())
+            .await;
+        let id = response.headers()["x-request-id"].to_str().unwrap();
+        assert_eq!(id.len(), 36, "invalid generated id falls back to UUID");
+    }
+}

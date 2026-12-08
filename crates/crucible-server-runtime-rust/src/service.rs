@@ -125,6 +125,7 @@ struct Inner {
     translator: ExceptionTranslator,
     reject: Reject,
     body_limit: usize,
+    #[cfg(not(target_arch = "wasm32"))]
     request_timeout: Option<Duration>,
     request_id: Option<RequestIdSource>,
     request_id_generator: Option<RequestIdGenerator>,
@@ -224,8 +225,9 @@ impl Crucible {
     }
 
     /// What delivers a push to a connection id: the builder's
-    /// [`Builder::channel_pusher`] if it has one, else this process's own
-    /// sockets (the HTTP host's).
+    /// [`Builder::channel_pusher`] if it has one, else on native targets this
+    /// process's own sockets (the HTTP host's). On `wasm32`, where the runtime
+    /// holds no sockets, pushes fail unless [`Builder::channel_pusher`] is set.
     pub fn pusher(&self) -> Arc<dyn crate::channels::Pusher> {
         match &self.inner.pusher {
             Some(pusher) => pusher.clone(),
@@ -353,20 +355,14 @@ impl Crucible {
                 received_at,
                 inner.clock.clone(),
             ));
-            let deadline = host_deadline
-                .map(|deadline| {
-                    deadline
-                        .checked_sub(crate::DEADLINE_RESERVE)
-                        .unwrap_or(deadline)
-                })
-                .into_iter()
-                .chain(inner.request_timeout.and_then(|timeout| {
-                    context
-                        .received_at()
-                        .and_then(|start| start.checked_add(timeout))
-                }))
-                .min();
-            if let Some(deadline) = deadline {
+            // On `wasm32` the runtime has no built-in timer (`request_timeout`
+            // is refused at `build()`); propagate any host-supplied advisory
+            // deadline onto the context for handlers and extensions.
+            if let Some(deadline) = host_deadline.map(|deadline| {
+                deadline
+                    .checked_sub(crate::DEADLINE_RESERVE)
+                    .unwrap_or(deadline)
+            }) {
                 context.set_deadline_at(deadline);
             }
             context
@@ -1064,7 +1060,7 @@ impl Builder {
     }
     /// Serve the tools carried by generated service metadata on the configured path.
     /// Service generation must enable `.mcp()` in its build script.
-    #[cfg(feature = "mcp")]
+    #[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
     pub fn mcp(mut self, config: crate::mcp::McpConfig) -> Self {
         let protocol = crate::mcp::McpProtocol::new(config, self.operations.service.mcp_tools);
         self.protocols.insert(0, Box::new(protocol));
@@ -1214,12 +1210,17 @@ impl Builder {
     }
 
     /// How long a request may take, from its arrival until its outcome is
-    /// settled. Past it, the framework stops the request and fails it with
-    /// [`DeadlineExceeded`](crate::DeadlineExceeded). Set it below what
-    /// waits in front of the service: a CDN's origin timeout (CloudFront's
-    /// is 30 s by default), or a gateway's. Otherwise the caller has gone
-    /// before the service answers. A host's own deadline, such as a Lambda
-    /// invocation's, applies with or without it; the earlier wins.
+    /// settled. On native targets, past it the framework stops the request and
+    /// fails it with [`DeadlineExceeded`](crate::DeadlineExceeded). Set it
+    /// below what waits in front of the service: a CDN's origin timeout
+    /// (CloudFront's is 30 s by default), or a gateway's. Otherwise the caller
+    /// has gone before the service answers. A host's own deadline, such as a
+    /// Lambda invocation's, applies with or without it; the earlier wins.
+    ///
+    /// On `wasm32`, the runtime has no built-in timer, so [`Builder::build`]
+    /// refuses a configured `request_timeout` rather than silently ignoring it;
+    /// enforce request deadlines in the host and optionally pass an advisory
+    /// [`RequestMeta::deadline_at`](crate::RequestMeta::deadline_at).
     pub fn request_timeout(mut self, timeout: Duration) -> Self {
         self.request_timeout = Some(timeout);
         self
@@ -1264,6 +1265,12 @@ impl Builder {
                 duration.is_zero()
             }
         };
+        #[cfg(target_arch = "wasm32")]
+        if self.request_timeout.is_some() {
+            return Err(BuildError::Prepare(
+                "Builder::request_timeout is not enforced on wasm32 (no built-in timer); enforce request deadlines in the host or omit request_timeout".into(),
+            ));
+        }
         if self.stream_options.max_event_bytes < 256
             || self
                 .stream_options
@@ -1364,6 +1371,7 @@ impl Builder {
                 translator: self.translator,
                 reject,
                 body_limit: self.body_limit,
+                #[cfg(not(target_arch = "wasm32"))]
                 request_timeout: self.request_timeout,
                 request_id: self.request_id,
                 request_id_generator: self.request_id_generator,

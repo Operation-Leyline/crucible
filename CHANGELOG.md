@@ -20,9 +20,11 @@ version's section when it is prepared.
 - Support `wasm32-unknown-unknown` (`?Send`) builds for `crucible-wire`,
   `crucible-server-runtime-rust`, and generated Rust server bindings
   (`crucible-codegen-rust`), with zero API or behavior changes on native
-  targets. Adds `MaybeSend`, `MaybeSendSync`, `Body`, `Response`,
-  `Builder::request_id_generator`, `PageTokens::nonce_generator`, the optional
-  `mcp` feature (enabled by default), and `wasm32`-only timing hooks
+  targets (including `--no-default-features` native consumers). Adds
+  `MaybeSend`, `MaybeSendSync`, `Body`, `Response`,
+  `Builder::request_id_generator`, `PageTokens::nonce_generator`,
+  `Idempotency::attempt_id_generator`, the optional `mcp` feature for `wasm32`
+  (native targets keep MCP unconditionally), and `wasm32`-only timing hooks
   (`Builder::clock`, `RequestMeta::{received_at, deadline_at}`,
   `Context::{received_at, deadline_at, set_deadline_at}`) plus a scoped
   `thread_local!` context wrapper for single-threaded `!Send` futures.

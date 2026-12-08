@@ -52,7 +52,9 @@ pub(crate) struct ClaimConfig {
     pub retention: Duration,
     /// The largest stored response, in bytes.
     pub max_stored: usize,
-    /// How long any one store call may take.
+    /// How long any one store call may take on native targets. On `wasm32`
+    /// there is no built-in timer, so store implementations enforce their own
+    /// timeouts.
     pub timeout: Duration,
     /// How long this request's claim stays in flight unsettled.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -63,13 +65,15 @@ pub(crate) struct ClaimConfig {
 
 /// A claim this request holds in flight, or is claiming.
 ///
-/// It is also the request's drop guard: a request that ends without
-/// settling its claim (the client disconnected and the host dropped the
+/// It is also the request's drop guard: on native targets, a request that ends
+/// without settling its claim (the client disconnected and the host dropped the
 /// request's future, a deadline stopped the claim's own store call, or that
-/// call failed ambiguously) settles it when the last handle goes. A claim
-/// with no commit standing is released, so a retry runs at once instead of
-/// waiting out the lease; one past its point of no return is recorded as
-/// failed, as a failure after `commit` is.
+/// call failed ambiguously) settles it in the background when the last handle
+/// goes. A claim with no commit standing is released, so a retry runs at once
+/// instead of waiting out the lease; one past its point of no return is
+/// recorded as failed, as a failure after `commit` is. On `wasm32`, where there
+/// is no background task spawner, dropping an unsettled claim logs a warning
+/// and leaves the claim in flight until its lease ends.
 pub(crate) struct HeldClaim {
     config: ClaimConfig,
     key: IdempotencyKey,
@@ -456,9 +460,11 @@ impl HeldClaim {
 }
 
 impl Drop for HeldClaim {
-    /// The request ended without settling its claim: settles it in the
-    /// background, conditional on this attempt as every settlement is, so a
-    /// claim another attempt took over is left alone.
+    /// The request ended without settling its claim. On native targets, settles
+    /// it in the background, conditional on this attempt as every settlement
+    /// is, so a claim another attempt took over is left alone. On `wasm32`,
+    /// where there is no background spawner, logs a warning and lets the claim
+    /// expire with its lease.
     fn drop(&mut self) {
         if *self.settled.get_mut() {
             return;
@@ -556,8 +562,10 @@ fn retry_delays(lease: Duration) -> Vec<Duration> {
         .collect()
 }
 
-/// `call`, failing once it has taken longer than `timeout`: a store that
-/// stops answering must not hold a request, or its after phases, forever.
+/// `call`, failing on native targets once it has taken longer than `timeout`:
+/// a store that stops answering must not hold a request, or its after phases,
+/// forever. On `wasm32` the runtime has no built-in timer, so `call` is
+/// awaited directly and the store implementation must bound its own I/O.
 pub(crate) async fn bounded<T>(
     timeout: Duration,
     call: impl Future<Output = Result<T>>,

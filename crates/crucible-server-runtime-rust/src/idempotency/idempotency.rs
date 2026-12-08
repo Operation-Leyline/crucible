@@ -42,6 +42,12 @@ const DEFAULT_STORE_TIMEOUT: Duration = Duration::from_secs(5);
 /// token only costs storage and log space.
 const MAX_TOKEN: usize = 256;
 
+#[cfg(not(target_arch = "wasm32"))]
+type AttemptIdGenerator = Arc<dyn Fn() -> String + Send + Sync>;
+
+#[cfg(target_arch = "wasm32")]
+type AttemptIdGenerator = Arc<dyn Fn() -> String>;
+
 /// Server-side idempotency for every operation with an idempotency token
 /// (see the [module docs](super)): it requires the token, claims it in the
 /// service's [`IdempotencyStore`] before the operation runs, answers a retry
@@ -61,8 +67,11 @@ pub struct Idempotency {
     lease: Duration,
     max_stored: usize,
     store_timeout: Duration,
+    #[cfg(target_arch = "wasm32")]
+    store_timeout_configured: bool,
     required: bool,
     clock: Option<Clock>,
+    attempt_id: Option<AttemptIdGenerator>,
 }
 
 impl Idempotency {
@@ -91,11 +100,17 @@ impl Idempotency {
             lease: DEFAULT_LEASE,
             max_stored: DEFAULT_MAX_STORED,
             store_timeout: DEFAULT_STORE_TIMEOUT,
+            #[cfg(target_arch = "wasm32")]
+            store_timeout_configured: false,
             required: true,
             #[cfg(not(target_arch = "wasm32"))]
             clock: Some(Arc::new(SystemTime::now)),
             #[cfg(target_arch = "wasm32")]
             clock: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            attempt_id: Some(Arc::new(|| uuid::Uuid::new_v4().to_string())),
+            #[cfg(target_arch = "wasm32")]
+            attempt_id: None,
         }
     }
 
@@ -142,14 +157,23 @@ impl Idempotency {
         self
     }
 
-    /// How long one store call may take; 5 seconds by default. Past it the
-    /// call counts as failed: a claim is the service's internal error (and
-    /// its record, should the write have landed, is released in the
-    /// background), and a settlement after the operation is logged and
-    /// falls back as a failed write does. It bounds the after phases too,
-    /// which run outside the request's deadline.
+    /// How long one store call may take on native targets; 5 seconds by
+    /// default. Past it the call counts as failed: a claim is the service's
+    /// internal error (and its record, should the write have landed, is
+    /// released in the background), and a settlement after the operation is
+    /// logged and falls back as a failed write does. It bounds the after phases
+    /// too, which run outside the request's deadline.
+    ///
+    /// On `wasm32`, the runtime has no built-in timer, so [`Builder::build`](crate::Builder::build)
+    /// refuses an explicit `store_timeout` rather than silently ignoring it;
+    /// enforce store call timeouts inside your [`IdempotencyStore`]
+    /// implementation instead.
     pub fn store_timeout(mut self, timeout: Duration) -> Self {
         self.store_timeout = timeout;
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.store_timeout_configured = true;
+        }
         self
     }
 
@@ -179,6 +203,21 @@ impl Idempotency {
     /// `wasm32` hosts (where `SystemTime::now()` is unavailable).
     pub fn clock(mut self, clock: impl Fn() -> SystemTime + MaybeSendSync + 'static) -> Self {
         self.clock = Some(Arc::new(clock));
+        self
+    }
+
+    /// Generates the globally unique ownership token for each idempotency claim
+    /// attempt. Defaults to a random UUID v4 on native targets.
+    ///
+    /// Required on `wasm32`, where no OS CSPRNG is bundled: wire it to the
+    /// host's CSPRNG (for example Web Crypto `crypto.randomUUID()`). Using a
+    /// non-unique or per-isolate counter would let a stale attempt in one
+    /// isolate overwrite or release another isolate's in-flight claim.
+    pub fn attempt_id_generator(
+        mut self,
+        generator: impl Fn() -> String + MaybeSendSync + 'static,
+    ) -> Self {
+        self.attempt_id = Some(Arc::new(generator));
         self
     }
 
@@ -217,18 +256,14 @@ impl Idempotency {
         let api_version = job.service().version;
         let lease = self.lease_for(job.context());
         let expires = after(now, lease);
-        #[cfg(not(target_arch = "wasm32"))]
-        let attempt_id = uuid::Uuid::new_v4().to_string();
-        #[cfg(target_arch = "wasm32")]
-        let attempt_id = {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
-            format!(
-                "{}-{}",
-                job.context().request_id(),
-                NEXT_ATTEMPT.fetch_add(1, Ordering::Relaxed)
-            )
-        };
+        let attempt_id = self.attempt_id.as_ref().ok_or_else(|| {
+            crate::Error::internal("Idempotency requires a configured attempt_id_generator")
+        })?();
+        if attempt_id.is_empty() {
+            return Err(crate::Error::internal(
+                "Idempotency attempt_id_generator returned an empty attempt id",
+            ));
+        }
         // Made before the store is asked, so a claim whose call fails, times
         // out or is dropped with the request is released by its drop guard:
         // the write may have landed.
@@ -419,6 +454,19 @@ impl Interceptor for Idempotency {
                     .into(),
             );
         }
+        if self.attempt_id.is_none() {
+            return Err(
+                "Idempotency requires a unique attempt-id generator on this target: call Idempotency::attempt_id_generator(...)"
+                    .into(),
+            );
+        }
+        #[cfg(target_arch = "wasm32")]
+        if self.store_timeout_configured {
+            return Err(
+                "Idempotency::store_timeout is not enforced on wasm32 (no built-in timer); enforce store timeouts inside your IdempotencyStore implementation or omit store_timeout"
+                    .into(),
+            );
+        }
         let tokened = |operation: &&'static OperationInfo| {
             prepare
                 .metadata(operation)
@@ -517,5 +565,32 @@ mod tests {
     #[test]
     fn abandon_outside_an_idempotent_request_is_a_wiring_error() {
         assert!(crate::idempotency::abandon().is_err());
+    }
+
+    #[test]
+    fn attempt_id_generator_overrides_default_and_prepare_rejects_missing_generator() {
+        let with_custom = Idempotency::new(MemoryIdempotencyStore::new(), |_| None)
+            .attempt_id_generator(|| "attempt-42".to_owned());
+        assert_eq!(with_custom.attempt_id.as_ref().unwrap()(), "attempt-42");
+
+        static SERVICE: crate::operation::ServiceInfo = crate::__generated::service_info(
+            "test#Test",
+            "2026-01-01",
+            None,
+            &[],
+            &[],
+            |_| None,
+            None,
+            None,
+            None,
+        );
+        let ops = crate::Operations::builder(&SERVICE).build().unwrap();
+        let builtins = std::cell::RefCell::new(crate::prepare::Builtins::default());
+        let prepare = crate::Prepare::new(&ops, &builtins);
+
+        let mut missing = Idempotency::new(MemoryIdempotencyStore::new(), |_| None);
+        missing.attempt_id = None;
+        let err = crate::Interceptor::prepare(&mut missing, &prepare).unwrap_err();
+        assert!(err.contains("attempt_id_generator"), "{err}");
     }
 }

@@ -374,4 +374,37 @@ mod tests {
         let token = sealer(keys("k1", SECRET)).seal(&BINDING, b"c").unwrap();
         assert!(sealer(keys("k1", OTHER)).open(&BINDING, &token).is_err());
     }
+
+    #[test]
+    fn missing_clock_or_nonce_fails_closed_and_injected_nonce_is_used() {
+        let valid = sealer(keys("k1", SECRET));
+        let token = valid.seal(&BINDING, b"c").unwrap();
+
+        let no_clock = Sealer {
+            clock: None,
+            ..valid.clone()
+        };
+        assert!(no_clock.seal(&BINDING, b"c").is_none());
+        assert!(no_clock.open(&BINDING, &token).is_err());
+
+        let no_nonce = Sealer {
+            nonce: None,
+            ..valid.clone()
+        };
+        assert!(no_nonce.seal(&BINDING, b"c").is_none());
+
+        let fixed_nonce = Sealer {
+            nonce: Some(Arc::new(|| [0x42; 24])),
+            ..valid
+        };
+        let fixed_token = fixed_nonce.seal(&BINDING, b"cursor-42").unwrap();
+        let payload = URL_SAFE_NO_PAD
+            .decode(fixed_token.rsplit('.').next().unwrap())
+            .unwrap();
+        assert_eq!(&payload[..24], &[0x42; 24]);
+        assert_eq!(
+            fixed_nonce.open(&BINDING, &fixed_token).unwrap(),
+            b"cursor-42"
+        );
+    }
 }
