@@ -3,9 +3,12 @@
 //! failure, answered with no detail.
 
 use crate::error::{Error, MAX_SOURCE_DEPTH};
-use crate::{Job, OpaqueError, Resolution};
+use crate::{Job, MaybeSendSync, OpaqueError, Resolution};
 
+#[cfg(not(target_arch = "wasm32"))]
 type Rule = Box<dyn Fn(&(dyn std::error::Error + 'static)) -> Option<Error> + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+type Rule = Box<dyn Fn(&(dyn std::error::Error + 'static)) -> Option<Error>>;
 
 #[derive(Default)]
 pub struct ExceptionTranslator {
@@ -21,7 +24,7 @@ impl ExceptionTranslator {
     /// an [`OpaqueError`]'s causes.
     pub fn translate<E: std::error::Error + 'static>(
         self,
-        rule: impl Fn(&E) -> Error + Send + Sync + 'static,
+        rule: impl Fn(&E) -> Error + MaybeSendSync + 'static,
     ) -> Self {
         self.translate_with(move |error| error.downcast_ref::<E>().map(&rule))
     }
@@ -29,7 +32,7 @@ impl ExceptionTranslator {
     /// A rule over any error, for matching more than a type.
     pub fn translate_with(
         mut self,
-        rule: impl Fn(&(dyn std::error::Error + 'static)) -> Option<Error> + Send + Sync + 'static,
+        rule: impl Fn(&(dyn std::error::Error + 'static)) -> Option<Error> + MaybeSendSync + 'static,
     ) -> Self {
         self.rules.push(Box::new(rule));
         self

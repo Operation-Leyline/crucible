@@ -1170,7 +1170,7 @@ fn an_addition_reaching_a_hooked_shape_leaves_its_trait_unchanged() {
     assert_eq!(
         traits,
         [
-            "pub trait Migration: Send + Sync + 'static {\nfn downgrade_shelf_width(&self, value: ::std::string::String) -> ::crucible_server_runtime_rust::__generated::Result<i32>;\n}"
+            "pub trait Migration: ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {\nfn downgrade_shelf_width(&self, value: ::std::string::String) -> ::crucible_server_runtime_rust::__generated::Result<i32>;\n}"
         ]
     );
     assert_eq!(hook_traits(&after), traits);
@@ -1205,7 +1205,7 @@ fn an_addition_needing_a_new_direction_adds_that_method_alone() {
     assert_eq!(
         hook_traits(&code),
         [
-            "pub trait Migration: Send + Sync + 'static {\nfn downgrade_shelf_width(&self, value: ::std::string::String) -> ::crucible_server_runtime_rust::__generated::Result<i32>;\n\nfn upgrade_shelf_width(&self, value: i32) -> ::crucible_server_runtime_rust::__generated::Result<::std::string::String>;\n}"
+            "pub trait Migration: ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {\nfn downgrade_shelf_width(&self, value: ::std::string::String) -> ::crucible_server_runtime_rust::__generated::Result<i32>;\n\nfn upgrade_shelf_width(&self, value: i32) -> ::crucible_server_runtime_rust::__generated::Result<::std::string::String>;\n}"
         ]
     );
     assert!(

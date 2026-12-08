@@ -1,5 +1,4 @@
-use std::future::Future;
-use std::pin::Pin;
+use crate::maybe_send::BoxFuture;
 
 use super::{PushError, Pusher};
 
@@ -8,18 +7,11 @@ use super::{PushError, Pusher};
 pub(crate) struct UnavailablePusher;
 
 impl Pusher for UnavailablePusher {
-    fn push<'a>(
-        &'a self,
-        _: &'a str,
-        _: String,
-    ) -> Pin<Box<dyn Future<Output = Result<(), PushError>> + Send + 'a>> {
+    fn push<'a>(&'a self, _: &'a str, _: String) -> BoxFuture<'a, Result<(), PushError>> {
         Box::pin(async { Err(unavailable()) })
     }
 
-    fn close<'a>(
-        &'a self,
-        _: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<(), PushError>> + Send + 'a>> {
+    fn close<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), PushError>> {
         Box::pin(async { Err(unavailable()) })
     }
 }

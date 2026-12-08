@@ -1,5 +1,7 @@
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
+use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
@@ -9,7 +11,9 @@ use super::stored_response::Recorded;
 use super::{Claim, Fingerprint, IdempotencyKey, IdempotencyRefusal, IdempotencyStore};
 use crate::caller_binding::CallerBinding;
 use crate::operation::OperationInfo;
-use crate::{Context, DecodedJob, Hook, Interceptor, OperationJob, Outcome, Prepare, Result};
+use crate::{
+    Context, DecodedJob, Hook, Interceptor, MaybeSendSync, OperationJob, Outcome, Prepare, Result,
+};
 
 /// How long a completed request's response is replayed: the API standard
 /// asks for at least the lesser of 8 hours and the resource's lifetime plus
@@ -23,6 +27,7 @@ const DEFAULT_LEASE: Duration = Duration::from_secs(15 * 60);
 
 /// Past a request's deadline the framework has stopped its operation; this
 /// leaves the after phases time to settle the claim before it lapses.
+#[cfg(not(target_arch = "wasm32"))]
 const DEADLINE_GRACE: Duration = Duration::from_secs(60);
 
 /// The largest response an idempotency record keeps by default: well under
@@ -57,7 +62,7 @@ pub struct Idempotency {
     max_stored: usize,
     store_timeout: Duration,
     required: bool,
-    clock: Clock,
+    clock: Option<Clock>,
 }
 
 impl Idempotency {
@@ -76,7 +81,7 @@ impl Idempotency {
     /// authenticated and the closure missed them.
     pub fn new(
         store: impl IdempotencyStore,
-        caller: impl Fn(&Context) -> Option<String> + Send + Sync + 'static,
+        caller: impl Fn(&Context) -> Option<String> + MaybeSendSync + 'static,
     ) -> Self {
         Self {
             store: Arc::new(store),
@@ -87,7 +92,10 @@ impl Idempotency {
             max_stored: DEFAULT_MAX_STORED,
             store_timeout: DEFAULT_STORE_TIMEOUT,
             required: true,
-            clock: Arc::new(SystemTime::now),
+            #[cfg(not(target_arch = "wasm32"))]
+            clock: Some(Arc::new(SystemTime::now)),
+            #[cfg(target_arch = "wasm32")]
+            clock: None,
         }
     }
 
@@ -161,27 +169,36 @@ impl Idempotency {
     /// must be declared by the operation or the service.
     pub fn refusal_factory(
         mut self,
-        factory: impl Fn(IdempotencyRefusal) -> crate::Error + Send + Sync + 'static,
+        factory: impl Fn(IdempotencyRefusal) -> crate::Error + MaybeSendSync + 'static,
     ) -> Self {
         self.refusal = Arc::new(factory);
         self
     }
 
-    /// The clock claims and records expire by, for deterministic tests.
-    pub fn clock(mut self, clock: impl Fn() -> SystemTime + Send + Sync + 'static) -> Self {
-        self.clock = Arc::new(clock);
+    /// The clock claims and records expire by, for deterministic tests and
+    /// `wasm32` hosts (where `SystemTime::now()` is unavailable).
+    pub fn clock(mut self, clock: impl Fn() -> SystemTime + MaybeSendSync + 'static) -> Self {
+        self.clock = Some(Arc::new(clock));
         self
     }
 
     /// How long this request's claim stays in flight unsettled.
     fn lease_for(&self, context: &Context) -> Duration {
         let lease = self.lease.min(self.retention);
-        match context.deadline() {
-            Some(deadline) => {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                lease.min(remaining.saturating_add(DEADLINE_GRACE))
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            match context.deadline() {
+                Some(deadline) => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    lease.min(remaining.saturating_add(DEADLINE_GRACE))
+                }
+                None => lease,
             }
-            None => lease,
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = context;
+            lease
         }
     }
 
@@ -191,10 +208,27 @@ impl Idempotency {
         key: IdempotencyKey,
         fingerprint: Fingerprint,
     ) -> Result<()> {
-        let now = (self.clock)();
+        let clock = self
+            .clock
+            .as_ref()
+            .ok_or_else(|| crate::Error::internal("Idempotency requires a configured clock"))?
+            .clone();
+        let now = clock();
         let api_version = job.service().version;
         let lease = self.lease_for(job.context());
         let expires = after(now, lease);
+        #[cfg(not(target_arch = "wasm32"))]
+        let attempt_id = uuid::Uuid::new_v4().to_string();
+        #[cfg(target_arch = "wasm32")]
+        let attempt_id = {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
+            format!(
+                "{}-{}",
+                job.context().request_id(),
+                NEXT_ATTEMPT.fetch_add(1, Ordering::Relaxed)
+            )
+        };
         // Made before the store is asked, so a claim whose call fails, times
         // out or is dropped with the request is released by its drop guard:
         // the write may have landed.
@@ -206,10 +240,10 @@ impl Idempotency {
                 timeout: self.store_timeout,
                 lease,
                 refusal: self.refusal.clone(),
-                clock: self.clock.clone(),
+                clock,
             },
             key,
-            uuid::Uuid::new_v4().to_string(),
+            attempt_id,
             api_version,
         ));
         let claim = bounded(
@@ -377,6 +411,12 @@ impl Interceptor for Idempotency {
         if self.retention.is_zero() || self.lease.is_zero() || self.store_timeout.is_zero() {
             return Err(
                 "an idempotency retention, lease and store timeout must be positive".to_owned(),
+            );
+        }
+        if self.clock.is_none() {
+            return Err(
+                "Idempotency requires a wall-clock source on this target: call Idempotency::clock(...)"
+                    .into(),
             );
         }
         let tokened = |operation: &&'static OperationInfo| {

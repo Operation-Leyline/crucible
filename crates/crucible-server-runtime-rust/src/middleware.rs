@@ -1,8 +1,7 @@
 //! Transport extensions. Before runs before identification; after sees encoded bytes.
-use crate::{Hook, Job, Prepare, Result};
-use axum::response::Response;
+use crate::{Hook, Job, MaybeSendSync, Prepare, Response, Result};
 
-pub trait Middleware: Send + Sync + 'static {
+pub trait Middleware: MaybeSendSync + 'static {
     fn before<'a>(&'a self, request: &'a mut Job) -> Hook<'a, Result<()>> {
         let _ = request;
         Hook::Ready(Ok(()))

@@ -1,9 +1,12 @@
 use std::sync::Arc;
 
 use crate::operation::OperationInfo;
-use crate::{Context, Error, OperationMetadata, Prepare, Result};
+use crate::{Context, Error, MaybeSendSync, OperationMetadata, Prepare, Result};
 
+#[cfg(not(target_arch = "wasm32"))]
 type Name = Arc<dyn Fn(&Context) -> Option<String> + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+type Name = Arc<dyn Fn(&Context) -> Option<String>>;
 
 /// Who is asking, as `Idempotency` and `PageTokens` bind a token to them:
 /// the service's closure naming the caller, and whether a request it names
@@ -23,7 +26,7 @@ pub(crate) struct CallerBinding {
 }
 
 impl CallerBinding {
-    pub(crate) fn new(name: impl Fn(&Context) -> Option<String> + Send + Sync + 'static) -> Self {
+    pub(crate) fn new(name: impl Fn(&Context) -> Option<String> + MaybeSendSync + 'static) -> Self {
         Self {
             name: Arc::new(name),
             anonymous: false,

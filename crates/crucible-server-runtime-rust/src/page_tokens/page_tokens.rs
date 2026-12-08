@@ -6,11 +6,11 @@ use sha2::{Digest, Sha256};
 
 use super::PageKeys;
 use super::scope::PageScope;
-use super::token::{MAX_CURSOR, Sealer, cursor_capacity};
+use super::token::{MAX_CURSOR, Sealer, cursor_capacity, default_clock, default_nonce};
 use crate::caller_binding::CallerBinding;
 use crate::canonical_json::write_canonical;
 use crate::validate::Rejection;
-use crate::{Context, DecodedJob, Error, Hook, Interceptor, Prepare, Result};
+use crate::{Context, DecodedJob, Error, Hook, Interceptor, MaybeSendSync, Prepare, Result};
 
 /// The default token lifetime: long enough that no interactive session
 /// notices, short enough that a leaked token is soon worthless.
@@ -21,7 +21,10 @@ const DEFAULT_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 /// liability; a longer lifetime is almost always a unit slip.
 const MAX_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
+#[cfg(not(target_arch = "wasm32"))]
 type Refusal = Arc<dyn Fn(Rejection) -> Error + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+type Refusal = Arc<dyn Fn(Rejection) -> Error>;
 
 /// Seals the pagination tokens of every `@paginated` operation it serves, and
 /// opens the one a request carries before the operation runs (see the
@@ -53,13 +56,14 @@ impl PageTokens {
     /// authenticated and the closure missed them.
     pub fn new(
         keys: PageKeys,
-        caller: impl Fn(&Context) -> Option<String> + Send + Sync + 'static,
+        caller: impl Fn(&Context) -> Option<String> + MaybeSendSync + 'static,
     ) -> Self {
         Self {
             sealer: Arc::new(Sealer {
                 keys,
                 ttl: DEFAULT_TTL,
-                clock: Arc::new(SystemTime::now),
+                clock: default_clock(),
+                nonce: default_nonce(),
                 max_cursor: MAX_CURSOR,
             }),
             caller: CallerBinding::new(caller),
@@ -116,9 +120,21 @@ impl PageTokens {
         cursor_capacity(self.sealer.keys.current().id.len(), token_length)
     }
 
-    /// The clock expiry is read from, for deterministic tests.
-    pub fn clock(mut self, clock: impl Fn() -> SystemTime + Send + Sync + 'static) -> Self {
-        Arc::make_mut(&mut self.sealer).clock = Arc::new(clock);
+    /// The clock expiry is read from, for deterministic tests and `wasm32`
+    /// hosts (where `SystemTime::now()` is unavailable).
+    pub fn clock(mut self, clock: impl Fn() -> SystemTime + MaybeSendSync + 'static) -> Self {
+        Arc::make_mut(&mut self.sealer).clock = Some(Arc::new(clock));
+        self
+    }
+
+    /// Generates the 24-byte random nonce for each sealed XChaCha20-Poly1305
+    /// token. Required on `wasm32` (for example backed by Web Crypto
+    /// `crypto.getRandomValues`); native targets default to the OS CSPRNG.
+    pub fn nonce_generator(
+        mut self,
+        generator: impl Fn() -> [u8; 24] + MaybeSendSync + 'static,
+    ) -> Self {
+        Arc::make_mut(&mut self.sealer).nonce = Some(Arc::new(generator));
         self
     }
 
@@ -126,7 +142,10 @@ impl PageTokens {
     /// rejection itself, which the service answers as its validation error
     /// naming the token member; a service with its own reason for it (an
     /// `invalidPaginationToken` enum value, say) builds that error here.
-    pub fn refusal(mut self, refusal: impl Fn(Rejection) -> Error + Send + Sync + 'static) -> Self {
+    pub fn refusal(
+        mut self,
+        refusal: impl Fn(Rejection) -> Error + MaybeSendSync + 'static,
+    ) -> Self {
         self.refusal = Arc::new(refusal);
         self
     }
@@ -194,6 +213,18 @@ impl Interceptor for PageTokens {
         // Records the registration order for `Permissions`, which refuses
         // to follow.
         prepare.builtin("page_tokens", "permissions");
+        if self.sealer.clock.is_none() {
+            return Err(
+                "PageTokens requires a wall-clock source on this target: call PageTokens::clock(...)"
+                    .into(),
+            );
+        }
+        if self.sealer.nonce.is_none() {
+            return Err(
+                "PageTokens requires a CSPRNG nonce source on this target: call PageTokens::nonce_generator(...)"
+                    .into(),
+            );
+        }
         let ttl = self.sealer.ttl;
         if ttl < Duration::from_secs(1) || ttl > MAX_TTL {
             return Err(format!(

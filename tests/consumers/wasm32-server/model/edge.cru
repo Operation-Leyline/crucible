@@ -1,0 +1,69 @@
+/// Minimal edge service fixture proving generated Rust server bindings,
+/// permissions, roles, page tokens, and `Crucible::handle` compile and run on
+/// `wasm32-unknown-unknown` with genuinely `!Send` handlers and futures.
+service Edge {
+    version "1"
+    protocol json
+    auth bearer
+    resources [Note]
+    operations [Health]
+    errors [ValidationException, InternalServerException]
+    scopes [allNotes, note]
+    roles [noteReader]
+}
+
+resource Note {
+    id noteId: string
+    permission read = "note:read"
+}
+
+scope allNotes = "allNotes" on Note(*)
+scope note = "note" on Note
+
+role noteReader = "noteReader" {
+    at [allNotes, note]
+    grants Note [read]
+}
+
+readonly anonymous operation Health {
+    http GET "/health" -> 200
+    output {
+        status: string
+    }
+}
+
+readonly operation GetNote on Note {
+    http GET "/notes/{noteId}" -> 200
+    requires read
+    input {
+        $noteId
+    }
+    output {
+        $noteId
+        body: string
+        requestId: string
+    }
+}
+
+readonly operation ListNotes on Note collection {
+    http GET "/notes" -> 200
+    requires read on Note(*)
+    paginated(inputToken: cursor, outputToken: nextCursor, items: notes, pageSize: limit)
+    input {
+        @query("cursor")
+        cursor?: string
+        @query("limit")
+        limit?: integer
+    }
+    output {
+        notes: NoteSummaries
+        nextCursor?: string
+    }
+}
+
+list NoteSummaries: NoteSummary
+
+structure NoteSummary {
+    noteId: string
+    body: string
+}

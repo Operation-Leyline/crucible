@@ -15,9 +15,15 @@ use super::{
 use crate::roles::ScopeRef;
 use crate::{Context, Error, OperationJob, Outcome, Result};
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type RefusalFactory = Arc<dyn Fn(&PermissionRefusal) -> Error + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type RefusalFactory = Arc<dyn Fn(&PermissionRefusal) -> Error>;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type NotFoundFactory = Arc<dyn Fn(&ResourceRef) -> Error + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type NotFoundFactory = Arc<dyn Fn(&ResourceRef) -> Error>;
 
 /// The service's own not-found error, when the model designates one: what
 /// a hidden resource is answered with, built by the service.

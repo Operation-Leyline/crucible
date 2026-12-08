@@ -2,8 +2,10 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
-use axum::body::{Body, BodyDataStream, Bytes};
+use bytes::Bytes;
 use futures_util::Stream;
+
+use crate::body::{Body, BodyDataStream, BodyStreamError, body_stream_error};
 
 pub(crate) type StreamSlot = Arc<Mutex<Option<Body>>>;
 
@@ -15,13 +17,13 @@ pub(crate) struct DeferredStream {
 }
 
 impl Stream for DeferredStream {
-    type Item = Result<Bytes, axum::Error>;
+    type Item = Result<Bytes, BodyStreamError>;
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         if self.body.is_none() {
             let body = self.slot.lock().expect("stream slot poisoned").take();
             self.body = body.map(Body::into_data_stream);
             if self.body.is_none() {
-                return Poll::Ready(Some(Err(axum::Error::new(std::io::Error::other(
+                return Poll::Ready(Some(Err(body_stream_error(std::io::Error::other(
                     "streaming bodies cannot be eagerly collected by opening middleware",
                 )))));
             }

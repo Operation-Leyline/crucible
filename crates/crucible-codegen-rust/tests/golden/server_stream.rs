@@ -266,8 +266,8 @@ pub mod streams {
         type Output = model::Progress;
     }
 
-    pub trait PublishOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn publish(&self, input: PublishInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<::crucible_server_runtime_rust::EventStream<Progress>>> + Send;
+    pub trait PublishOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn publish(&self, input: PublishInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<::crucible_server_runtime_rust::EventStream<Progress>>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct Read;
@@ -303,8 +303,8 @@ pub mod streams {
         type Output = model::ReadOutput;
     }
 
-    pub trait ReadOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn read(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ReadOutput>> + Send;
+    pub trait ReadOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn read(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ReadOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     /// Observe a bounded or long-lived sequence of progress events.
@@ -340,8 +340,8 @@ pub mod streams {
     }
 
     /// Observe a bounded or long-lived sequence of progress events.
-    pub trait WatchOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn watch(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<::crucible_server_runtime_rust::EventStream<Progress>>> + Send;
+    pub trait WatchOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn watch(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<::crucible_server_runtime_rust::EventStream<Progress>>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     fn classify<'a>(error: &'a (dyn ::std::error::Error + 'static)) -> ::std::option::Option<&'a dyn ::crucible_server_runtime_rust::__generated::ModelledError> {

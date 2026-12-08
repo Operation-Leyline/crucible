@@ -12,9 +12,12 @@
 //! Delivery is at most once, with no replay or ordering across connections.
 
 mod api_gateway_authorizer;
+#[cfg(not(target_arch = "wasm32"))]
 mod connect_seed;
 mod connection;
+#[cfg(not(target_arch = "wasm32"))]
 mod connections;
+#[cfg(all(any(feature = "http", feature = "lambda"), not(target_arch = "wasm32")))]
 mod disconnect;
 mod fault;
 mod handshake;
@@ -23,17 +26,20 @@ mod pusher;
 mod route;
 mod send;
 mod send_error;
-#[cfg(feature = "http")]
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 mod session;
-#[cfg(any(feature = "http", feature = "lambda"))]
+#[cfg(all(any(feature = "http", feature = "lambda"), not(target_arch = "wasm32")))]
 mod subprotocol;
+#[cfg(any(feature = "lambda", target_arch = "wasm32"))]
 mod unavailable_pusher;
-#[cfg(feature = "http")]
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 pub(crate) mod upgrade;
+#[cfg(all(feature = "lambda", not(target_arch = "wasm32")))]
 pub(crate) mod websocket_event;
 
 pub use api_gateway_authorizer::ApiGatewayAuthorizer;
 pub use connection::Connection;
+#[cfg(not(target_arch = "wasm32"))]
 pub use connections::Connections;
 pub use fault::Fault;
 pub use handshake::{accept_connect, begin_connect};
@@ -42,9 +48,18 @@ pub use pusher::{PushError, Pusher};
 pub use route::Route;
 pub use send::send;
 pub use send_error::SendError;
+#[cfg(any(feature = "lambda", target_arch = "wasm32"))]
 pub(crate) use unavailable_pusher::UnavailablePusher;
 
 /// Whether a request is a channel handshake a host opened.
-pub(crate) fn is_handshake(extensions: &axum::http::Extensions) -> bool {
-    extensions.get::<connect_seed::ConnectSeed>().is_some()
+pub(crate) fn is_handshake(extensions: &http::Extensions) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        extensions.get::<connect_seed::ConnectSeed>().is_some()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = extensions;
+        false
+    }
 }

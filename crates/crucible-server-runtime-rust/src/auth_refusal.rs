@@ -1,7 +1,8 @@
 use std::fmt;
 
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use http::{HeaderMap, StatusCode};
+
+use crate::{Body, Response};
 
 /// A framework authentication/authorization refusal, independent of modeled errors.
 /// Return it from middleware with `?`; every protocol preserves its HTTP status
@@ -26,7 +27,10 @@ impl AuthRefusal {
         }
     }
     pub(crate) fn response(&self) -> Response {
-        (self.status, self.headers.clone()).into_response()
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = self.status;
+        *response.headers_mut() = self.headers.clone();
+        response
     }
 }
 impl fmt::Display for AuthRefusal {

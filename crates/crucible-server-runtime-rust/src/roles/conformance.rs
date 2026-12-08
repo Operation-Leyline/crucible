@@ -21,26 +21,26 @@
 use std::fmt;
 use std::sync::Arc;
 
-use axum::http::{HeaderValue, Request};
+use http::{HeaderValue, Request};
 
 use super::{
     BindingSource, BothHatches, ByService, CustomRoles, PermissionSet, RoleBinding, RoleCatalogue,
     Root, ServiceGrants, Unavailable, role_authorizer,
 };
-use crate::Context;
 use crate::permissions::{
     AuthorizationRequest, Authorizer, Check, OperationFacts, Requirements, ResourceRef, Target,
     Verdict,
 };
+use crate::{Context, MaybeSendSync};
 
 /// The role value a run also binds, which no catalogue declares: a stored
 /// binding of a role the model has since dropped, which grants nothing.
 pub const UNKNOWN_ROLE: &str = "crucible.conformance.unknownRole";
 
 /// The Authorizer under test, as a service builds it for a run.
-pub trait Subject: Send + Sync {
+pub trait Subject: MaybeSendSync {
     /// What the Authorizer reads from the request context as its caller.
-    type Principal: Clone + Send + Sync + 'static;
+    type Principal: Clone + MaybeSendSync + 'static;
     type Authorizer: Authorizer;
 
     /// The Authorizer, seeded so that the returned principal holds exactly
@@ -293,7 +293,7 @@ fn vectors(count: usize) -> Vec<Vec<Target>> {
 
 /// The Authorizer under test's verdicts, through a request as
 /// `Permissions` would build it, with the principal on its context.
-async fn ask<A: Authorizer, P: Clone + Send + Sync + 'static>(
+async fn ask<A: Authorizer, P: Clone + MaybeSendSync + 'static>(
     authorizer: &A,
     principal: P,
     checks: &[Check],

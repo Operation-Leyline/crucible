@@ -9,6 +9,7 @@ use super::{PushError, Pusher};
 
 /// What the socket task writes next.
 pub(crate) enum Outbound {
+    #[cfg_attr(not(feature = "http"), allow(dead_code))]
     Text(String),
     Close,
 }
@@ -16,6 +17,7 @@ pub(crate) enum Outbound {
 /// How many pushes a connection holds while its socket drains. A full
 /// outbox makes the pusher wait five seconds and then fail, so a stalled
 /// client cannot hold its pushers for good, and nothing grows without bound.
+#[cfg(feature = "http")]
 const OUTBOX: usize = 64;
 
 /// How long a push waits for a slot in a full outbox.
@@ -51,6 +53,7 @@ impl Connections {
             .contains_key(connection_id)
     }
 
+    #[cfg(feature = "http")]
     pub(crate) fn register(self: &Arc<Self>, id: Arc<str>) -> Outbox {
         let (sender, receiver) = mpsc::channel(OUTBOX);
         self.open
@@ -104,12 +107,14 @@ impl Pusher for Connections {
 
 /// A registered connection's outgoing side. Dropping it forgets the
 /// connection, so a socket that ends any way leaves nothing behind.
+#[cfg(feature = "http")]
 pub(crate) struct Outbox {
     connections: Arc<Connections>,
     id: Arc<str>,
     pub receiver: mpsc::Receiver<Outbound>,
 }
 
+#[cfg(feature = "http")]
 impl Drop for Outbox {
     fn drop(&mut self) {
         self.connections

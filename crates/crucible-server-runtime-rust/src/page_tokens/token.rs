@@ -10,8 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chacha20poly1305::aead::{Aead, AeadCore, OsRng, Payload};
-use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use chacha20poly1305::XNonce;
+use chacha20poly1305::aead::{Aead, Payload};
 
 use super::PageKeys;
 
@@ -50,14 +50,49 @@ pub(crate) fn cursor_capacity(key_id: usize, token: usize) -> Option<usize> {
     (cursor >= 1).then_some(cursor.min(MAX_CURSOR))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type Clock = Arc<dyn Fn() -> SystemTime>;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type NonceGenerator = Arc<dyn Fn() -> [u8; NONCE] + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type NonceGenerator = Arc<dyn Fn() -> [u8; NONCE]>;
+
+pub(crate) fn default_clock() -> Option<Clock> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Some(Arc::new(SystemTime::now))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
+}
+
+pub(crate) fn default_nonce() -> Option<NonceGenerator> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Some(Arc::new(|| {
+            let mut bytes = [0u8; NONCE];
+            getrandom::fill(&mut bytes).expect("OS CSPRNG for page token nonce");
+            bytes
+        }))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
+}
 
 /// What every token a service issues is sealed with.
 #[derive(Clone)]
 pub(crate) struct Sealer {
     pub(crate) keys: PageKeys,
     pub(crate) ttl: Duration,
-    pub(crate) clock: Clock,
+    pub(crate) clock: Option<Clock>,
+    pub(crate) nonce: Option<NonceGenerator>,
     /// The longest cursor `seal` accepts, at most [`MAX_CURSOR`].
     pub(crate) max_cursor: usize,
 }
@@ -73,17 +108,19 @@ impl Sealer {
         token_length(self.keys.current().id.len(), self.max_cursor)
     }
 
-    /// `None` when the cursor is longer than `max_cursor`.
+    /// `None` when the cursor is longer than `max_cursor`, or when no clock or
+    /// nonce generator is configured.
     pub(crate) fn seal(&self, binding: &[u8; 32], cursor: &[u8]) -> Option<String> {
         if cursor.len() > self.max_cursor {
             return None;
         }
         let key = self.keys.current();
-        let expires = self.now().saturating_add(self.ttl.as_secs());
+        let expires = self.now()?.saturating_add(self.ttl.as_secs());
         let mut plain = Vec::with_capacity(EXPIRY + cursor.len());
         plain.extend_from_slice(&expires.to_be_bytes());
         plain.extend_from_slice(cursor);
-        let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
+        let nonce_bytes = (self.nonce.as_ref()?)();
+        let nonce = XNonce::from(nonce_bytes);
         let sealed = key
             .cipher
             .encrypt(
@@ -94,7 +131,8 @@ impl Sealer {
                 },
             )
             .ok()?;
-        let mut bytes = nonce.to_vec();
+        let mut bytes = Vec::with_capacity(NONCE + sealed.len());
+        bytes.extend_from_slice(&nonce_bytes);
         bytes.extend_from_slice(&sealed);
         Some(format!(
             "{VERSION}.{}.{}",
@@ -130,16 +168,20 @@ impl Sealer {
             .map_err(|_| Invalid)?;
         let (expires, cursor) = plain.split_at(EXPIRY);
         let expires = u64::from_be_bytes(expires.try_into().map_err(|_| Invalid)?);
-        if self.now() > expires {
+        let now = self.now().ok_or(Invalid)?;
+        if now > expires {
             return Err(Invalid);
         }
         Ok(cursor.to_vec())
     }
 
-    fn now(&self) -> u64 {
-        (self.clock)()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs())
+    fn now(&self) -> Option<u64> {
+        let clock = self.clock.as_ref()?;
+        Some(
+            clock()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs()),
+        )
     }
 }
 
@@ -167,7 +209,8 @@ mod tests {
         Sealer {
             keys,
             ttl: Duration::from_secs(60),
-            clock: Arc::new(SystemTime::now),
+            clock: default_clock(),
+            nonce: default_nonce(),
             max_cursor: MAX_CURSOR,
         }
     }
@@ -283,7 +326,8 @@ mod tests {
         let sealer = Sealer {
             keys: keys("k1", SECRET),
             ttl: Duration::from_secs(60),
-            clock,
+            clock: Some(clock),
+            nonce: default_nonce(),
             max_cursor: MAX_CURSOR,
         };
         let token = sealer.seal(&BINDING, b"c").unwrap();

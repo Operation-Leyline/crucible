@@ -1,12 +1,12 @@
-use axum::http::request::Parts;
-use axum::http::{StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use http::request::Parts;
+use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 
 use super::{ToolDescriptor, ToolRegistry};
+use crate::body::{Body, Response, response_with};
 use crate::endpoint::EndpointAdmission;
-use crate::protocol::{Answers, Protocol, ProtocolMatch, Route};
-use crate::{FrameworkError, Hook, Job, OperationInfo, Operations, Prepare, Resolution, Result};
+use crate::protocol::{Answers, OperationPredicate, Protocol, ProtocolMatch, Route};
+use crate::{FrameworkError, Hook, Job, Operations, Prepare, Resolution, Result};
 
 const VERSIONS: &[&str] = &["2025-03-26", "2025-06-18", "2025-11-25"];
 
@@ -49,7 +49,7 @@ impl McpProtocol {
         &self,
         job: &mut Job,
         operations: &Operations,
-        applies: &(dyn Fn(&OperationInfo) -> bool + Send + Sync),
+        applies: &OperationPredicate<'_>,
     ) -> Result<ProtocolMatch> {
         if !self.owns(job.request()) {
             return Ok(ProtocolMatch::Declined);
@@ -76,7 +76,7 @@ impl McpProtocol {
         }
         // Valid notifications have no response, including unsupported methods.
         if message.get("id").is_none() {
-            job.respond(StatusCode::ACCEPTED.into_response());
+            job.respond(response_with(StatusCode::ACCEPTED, [], Body::empty()));
             return Ok(ProtocolMatch::Claimed(None));
         }
         let params = message.get("params");
@@ -226,11 +226,11 @@ impl Protocol for McpProtocol {
                 job.respond(if matches!(job.request().method.as_str(), "GET" | "HEAD") {
                     discovery.response()
                 } else {
-                    (
+                    response_with(
                         StatusCode::METHOD_NOT_ALLOWED,
-                        [(header::ALLOW, "GET, HEAD")],
+                        [(header::ALLOW, HeaderValue::from_static("GET, HEAD"))],
+                        Body::empty(),
                     )
-                        .into_response()
                 });
                 return Ok(());
             }
@@ -251,7 +251,7 @@ impl Protocol for McpProtocol {
                         .is_some_and(|o| self.config.origins.iter().any(|allowed| allowed == o))
                 })
             {
-                job.respond(StatusCode::FORBIDDEN.into_response());
+                job.respond(response_with(StatusCode::FORBIDDEN, [], Body::empty()));
                 return Ok(());
             }
             if let Some(guard) = &self.config.guard
@@ -269,9 +269,11 @@ impl Protocol for McpProtocol {
                 return Ok(());
             }
             if job.request().method != "POST" {
-                job.respond(
-                    (StatusCode::METHOD_NOT_ALLOWED, [(header::ALLOW, "POST")]).into_response(),
-                );
+                job.respond(response_with(
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    [(header::ALLOW, HeaderValue::from_static("POST"))],
+                    Body::empty(),
+                ));
                 return Ok(());
             }
             let versions = job.request().headers.get_all("mcp-protocol-version");
@@ -281,7 +283,7 @@ impl Protocol for McpProtocol {
                 .get("mcp-protocol-version")
                 .map_or(Some("2025-03-26"), |v| v.to_str().ok());
             if versions.iter().count() > 1 || !version.is_some_and(|v| VERSIONS.contains(&v)) {
-                job.respond(StatusCode::BAD_REQUEST.into_response());
+                job.respond(response_with(StatusCode::BAD_REQUEST, [], Body::empty()));
                 return Ok(());
             }
             let content_type = job
@@ -296,7 +298,11 @@ impl Protocol for McpProtocol {
                     .trim()
                     .eq_ignore_ascii_case("application/json")
             }) {
-                job.respond(StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response());
+                job.respond(response_with(
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    [],
+                    Body::empty(),
+                ));
             }
             Ok(())
         })
@@ -305,7 +311,7 @@ impl Protocol for McpProtocol {
         &'a self,
         job: &'a mut Job,
         operations: &'a Operations,
-        applies: &'a (dyn Fn(&OperationInfo) -> bool + Send + Sync),
+        applies: &'a OperationPredicate<'a>,
     ) -> Hook<'a, Result<ProtocolMatch>> {
         Hook::wait(self.identify_request(job, operations, applies))
     }
@@ -326,7 +332,7 @@ impl Protocol for McpProtocol {
     }
     fn write(&self, job: &Job, answers: &Answers<'_>) -> Response {
         if !self.owns(job.request()) {
-            return StatusCode::NOT_FOUND.into_response();
+            return response_with(StatusCode::NOT_FOUND, [], Body::empty());
         }
         // Authenticator chains can substitute modeled errors while retaining
         // the typed refusal on Context. Authentication stays an HTTP refusal,
@@ -422,10 +428,9 @@ impl Protocol for McpProtocol {
                     json!({"content":[{"type":"text","text":json!({"name":error.name(),"message":error.message()}).to_string()}],"isError":true}),
                 );
                 if matches!(error, FrameworkError::NotFound { .. }) {
-                    response.headers_mut().insert(
-                        axum::http::header::CACHE_CONTROL,
-                        axum::http::HeaderValue::from_static("no-store"),
-                    );
+                    response
+                        .headers_mut()
+                        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
                 }
                 response
             }
@@ -439,24 +444,33 @@ impl Protocol for McpProtocol {
     }
 }
 
-fn metadata_response(method: &axum::http::Method, document: &str) -> Response {
+fn metadata_response(method: &Method, document: &str) -> Response {
     if !matches!(method.as_str(), "GET" | "HEAD") {
-        return (
+        return response_with(
             StatusCode::METHOD_NOT_ALLOWED,
-            [(header::ALLOW, "GET, HEAD")],
-        )
-            .into_response();
+            [(header::ALLOW, HeaderValue::from_static("GET, HEAD"))],
+            Body::empty(),
+        );
     }
-    (
+    response_with(
+        StatusCode::OK,
         [
-            (header::CONTENT_TYPE, "application/json"),
-            (header::CACHE_CONTROL, "public, max-age=3600"),
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=3600"),
+            ),
             // A public document with no credentials; browser clients may read it.
-            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+            (
+                header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                HeaderValue::from_static("*"),
+            ),
         ],
-        document.to_owned(),
+        Body::from(document.to_owned()),
     )
-        .into_response()
 }
 fn rpc_result(id: Value, result: Value) -> Response {
     json_response(json!({"jsonrpc":"2.0","id":id,"result":result}))
@@ -465,9 +479,12 @@ fn rpc_error(id: Value, code: i32, message: &str) -> Response {
     json_response(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}))
 }
 fn json_response(value: Value) -> Response {
-    (
-        [(header::CONTENT_TYPE, "application/json")],
-        value.to_string(),
+    response_with(
+        StatusCode::OK,
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )],
+        Body::from(value.to_string()),
     )
-        .into_response()
 }

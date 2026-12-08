@@ -16,11 +16,13 @@ exclude.workspace = true
 [features]
 # Both hosts by default, so moving a service between a container and Lambda
 # is a deployment change, not a rebuild with different features.
-default = ["http", "lambda"]
+default = ["http", "lambda", "mcp"]
 # A dedicated HTTP server: containers, ECS, a laptop.
 http = ["dep:base64", "dep:hyper", "dep:hyper-util", "axum/ws", "tokio/net", "tokio/signal", "tokio/sync"]
 # AWS Lambda: HTTP events (Function URLs, API Gateway, ALB) and direct JSON invokes.
-lambda = ["dep:lambda_http", "dep:lambda_runtime", "dep:base64"]
+lambda = ["dep:lambda_http", "dep:lambda_runtime", "dep:base64", "dep:url"]
+# Model Context Protocol (MCP) JSON-RPC endpoint and schema validation.
+mcp = ["crucible-wire/mcp", "dep:url"]
 logging = ["dep:tracing-subscriber"]
 # Embedded local-development API explorer; never enabled by default.
 explorer = ["dep:crucible-explorer-assets"]
@@ -49,30 +51,36 @@ test-support = []
 
 [dependencies]
 crucible-explorer-assets = { workspace = true, optional = true }
-crucible-wire = { workspace = true, features = ["mcp"] }
+crucible-wire = { workspace = true }
 async-trait = "0.1"
-axum = "0.8"
+bytes = "1"
+http = "1"
+http-body = "1"
 http-body-util = "0.1"
-hyper = { version = "1", optional = true, features = ["server", "http1"] }
-hyper-util = { version = "0.1", optional = true, features = ["tokio"] }
 futures-util = "0.3"
-chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
-lambda_http = { version = "1.3", optional = true, default-features = false, features = ["apigw_rest", "apigw_http", "alb"] }
-lambda_runtime = { version = "1.4", optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_path_to_error = "0.1"
 serde_json.workspace = true
-tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
-tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", optional = true, features = ["env-filter", "json"] }
-uuid = { version = "1", features = ["v4", "fast-rng"] }
-url = "2"
-chacha20poly1305 = { version = "0.10", optional = true }
+url = { version = "2", optional = true }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"], optional = true }
 hkdf = { version = "0.12", optional = true }
 sha2 = { version = "0.10", optional = true }
 base64 = { version = "0.22", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+axum = { version = "0.8", default-features = false }
+getrandom = "0.4"
+hyper = { version = "1", optional = true, features = ["server", "http1"] }
+hyper-util = { version = "0.1", optional = true, features = ["tokio"] }
+lambda_http = { version = "1.3", optional = true, default-features = false, features = ["apigw_rest", "apigw_http", "alb"] }
+lambda_runtime = { version = "1.4", optional = true }
+tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tracing-subscriber = { version = "0.3", optional = true, features = ["env-filter", "json"] }
+uuid = { version = "1", features = ["v4", "fast-rng"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

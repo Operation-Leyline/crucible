@@ -1,10 +1,9 @@
 //! JSON response serialization for the Crucible JSON protocol.
-use axum::body::Body;
-use axum::http::{HeaderName, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use http::{HeaderName, HeaderValue, StatusCode, header};
 use serde_json::Value;
 
 use super::Answers;
+use crate::body::{Body, Response, response_with};
 use crate::error::{FrameworkError, ModelledError};
 use crate::operation::Location;
 use crate::{Job, Resolution};
@@ -169,13 +168,12 @@ fn respond(
 ) -> Response {
     let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let mut response = match body {
-        Some((content_type, body)) => (
+        Some((content_type, body)) => response_with(
             status,
             [(header::CONTENT_TYPE, content_type_header(content_type))],
-            body,
-        )
-            .into_response(),
-        None => (status, Body::empty()).into_response(),
+            Body::from(body),
+        ),
+        None => response_with(status, [], Body::empty()),
     };
     for (name, value) in headers {
         // Generated header names are lowercase, so they parse without copying.

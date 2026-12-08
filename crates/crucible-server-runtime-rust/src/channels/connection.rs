@@ -16,6 +16,7 @@ pub struct Connection {
 }
 
 impl Connection {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn new(
         id: impl Into<Arc<str>>,
         context: Arc<Context>,

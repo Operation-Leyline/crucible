@@ -1,4 +1,6 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+#[cfg(any(feature = "http", feature = "lambda"))]
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
 
 use super::{Connection, Pusher};
@@ -13,6 +15,7 @@ pub(crate) struct ConnectSeed {
     pub accepted: Arc<AtomicBool>,
 }
 
+#[cfg(any(feature = "http", feature = "lambda"))]
 impl ConnectSeed {
     pub fn new(id: impl Into<Arc<str>>, pusher: Arc<dyn Pusher>) -> Self {
         Self {

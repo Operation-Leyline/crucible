@@ -17,6 +17,15 @@ version's section when it is prepared.
 
 ### Added
 
+- Support `wasm32-unknown-unknown` (`?Send`) builds for `crucible-wire`,
+  `crucible-server-runtime-rust`, and generated Rust server bindings
+  (`crucible-codegen-rust`), with zero API or behavior changes on native
+  targets. Adds `MaybeSend`, `MaybeSendSync`, `Body`, `Response`,
+  `Builder::request_id_generator`, `PageTokens::nonce_generator`, the optional
+  `mcp` feature (enabled by default), and `wasm32`-only timing hooks
+  (`Builder::clock`, `RequestMeta::{received_at, deadline_at}`,
+  `Context::{received_at, deadline_at, set_deadline_at}`) plus a scoped
+  `thread_local!` context wrapper for single-threaded `!Send` futures.
 - Generate typed TypeScript WebSocket clients for browsers and Node.js, plus
   optional CDK and Terraform deployments for API Gateway WebSocket channels. (#499)
 - Model WebSocket channels with typed client and server messages, connect

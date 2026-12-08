@@ -1,6 +1,5 @@
-use crate::Error;
 use crate::operation::Output;
-use axum::response::Response;
+use crate::{Error, Response};
 
 /// What an operation produced, or how the request failed.
 pub enum Outcome {

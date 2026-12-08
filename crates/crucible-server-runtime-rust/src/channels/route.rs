@@ -1,29 +1,47 @@
 use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use crucible_wire::channel::ChannelInfo;
 
+use crate::maybe_send::BoxFuture;
+use crate::{MaybeSend, MaybeSendSync};
+
 use super::{Connection, Fault};
 
-type Boxed<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
+type Boxed<T> = BoxFuture<'static, T>;
+#[cfg(not(target_arch = "wasm32"))]
 type MessageHandler = Arc<dyn Fn(Connection, String) -> Boxed<Result<(), Fault>> + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+type MessageHandler = Arc<dyn Fn(Connection, String) -> Boxed<Result<(), Fault>>>;
+
+#[cfg(not(target_arch = "wasm32"))]
+type DisconnectHandler = Arc<dyn Fn(Connection) -> Boxed<()> + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+type DisconnectHandler = Arc<dyn Fn(Connection) -> Boxed<()>>;
 
 /// A channel's type-erased handlers, registered beside the operations.
 #[derive(Clone)]
 pub struct Route {
     pub(crate) info: &'static ChannelInfo,
+    #[cfg_attr(
+        any(target_arch = "wasm32", not(any(feature = "http", feature = "lambda"))),
+        allow(dead_code)
+    )]
     pub(crate) message: MessageHandler,
-    pub(crate) disconnect: Arc<dyn Fn(Connection) -> Boxed<()> + Send + Sync>,
+    #[cfg_attr(
+        any(target_arch = "wasm32", not(any(feature = "http", feature = "lambda"))),
+        allow(dead_code)
+    )]
+    pub(crate) disconnect: DisconnectHandler,
 }
 
 impl Route {
     pub(crate) fn new<M, MF, D, DF>(info: &'static ChannelInfo, message: M, disconnect: D) -> Self
     where
-        M: Fn(Connection, String) -> MF + Send + Sync + 'static,
-        MF: Future<Output = Result<(), Fault>> + Send + 'static,
-        D: Fn(Connection) -> DF + Send + Sync + 'static,
-        DF: Future<Output = ()> + Send + 'static,
+        M: Fn(Connection, String) -> MF + MaybeSendSync + 'static,
+        MF: Future<Output = Result<(), Fault>> + MaybeSend + 'static,
+        D: Fn(Connection) -> DF + MaybeSendSync + 'static,
+        DF: Future<Output = ()> + MaybeSend + 'static,
     {
         Self {
             info,

@@ -290,8 +290,8 @@ pub mod api {
         type Output = model::PublicOutput;
     }
 
-    pub trait PublicOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn public(&self, input: PublicInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<PublicOutput>> + Send;
+    pub trait PublicOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn public(&self, input: PublicInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<PublicOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct Secret;
@@ -327,8 +327,8 @@ pub mod api {
         type Output = ();
     }
 
-    pub trait SecretOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn secret(&self, input: SecretInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<()>> + Send;
+    pub trait SecretOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn secret(&self, input: SecretInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<()>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     fn classify<'a>(error: &'a (dyn ::std::error::Error + 'static)) -> ::std::option::Option<&'a dyn ::crucible_server_runtime_rust::__generated::ModelledError> {

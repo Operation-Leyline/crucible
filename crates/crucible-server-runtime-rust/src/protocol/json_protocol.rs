@@ -2,16 +2,16 @@
 //! URI path, query string and headers, the rest in a JSON object body, or a
 //! blob payload as the whole body, raw; errors carry `"__type"`.
 
-use axum::http::request::Parts;
-use axum::response::Response;
+use bytes::Bytes;
+use http::request::Parts;
 use std::borrow::Cow;
 
-use super::{Answers, BoundValue, Invocation, Protocol, ProtocolMatch, Route};
+use super::{Answers, BoundValue, Invocation, OperationPredicate, Protocol, ProtocolMatch, Route};
 use crate::error::{FrameworkError, Result};
 use crate::operation::{Location, MemberInfo, OperationInfo, Scalar, Segment};
 use crate::operations::Operations;
 use crate::validate::{Rejection, Violation, ViolationKind, Violations};
-use crate::{Hook, Job};
+use crate::{Hook, Job, Response};
 use crucible_wire::text::{percent_decode, query_values};
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -35,7 +35,7 @@ impl Protocol for JsonProtocol {
         &'a self,
         job: &'a mut Job,
         operations: &'a Operations,
-        applies: &'a (dyn Fn(&OperationInfo) -> bool + Send + Sync),
+        applies: &'a OperationPredicate<'a>,
     ) -> Hook<'a, Result<ProtocolMatch>> {
         let (route, allowed) = route_candidates(job.request(), operations, applies);
         let matched = match route {
@@ -72,11 +72,7 @@ impl Protocol for JsonProtocol {
             .expect("static stream headers")
     }
 
-    fn stream_item(
-        &self,
-        item: &dyn crate::operation::Output,
-        limit: usize,
-    ) -> Result<axum::body::Bytes> {
+    fn stream_item(&self, item: &dyn crate::operation::Output, limit: usize) -> Result<Bytes> {
         let mut sink = BoundedEvent {
             bytes: b"event: message\ndata: ".to_vec(),
             limit: limit.saturating_sub(2),
@@ -88,18 +84,13 @@ impl Protocol for JsonProtocol {
         Ok(sink.bytes.into())
     }
 
-    fn stream_heartbeat(&self) -> Option<axum::body::Bytes> {
-        Some(axum::body::Bytes::from_static(b": heartbeat\n\n"))
+    fn stream_heartbeat(&self) -> Option<Bytes> {
+        Some(Bytes::from_static(b": heartbeat\n\n"))
     }
 
-    fn stream_end(
-        &self,
-        job: &Job,
-        answers: &Answers<'_>,
-        limit: usize,
-    ) -> Result<axum::body::Bytes> {
+    fn stream_end(&self, job: &Job, answers: &Answers<'_>, limit: usize) -> Result<Bytes> {
         if matches!(job.resolution(), Some(crate::Resolution::Streaming)) {
-            return Ok(axum::body::Bytes::from_static(
+            return Ok(Bytes::from_static(
                 b"event: crucible.complete\ndata: {}\n\n",
             ));
         }
@@ -121,7 +112,7 @@ impl Protocol for JsonProtocol {
                 Some(crate::Resolution::Internal(_)) | None
             )
         {
-            return Ok(axum::body::Bytes::from_static(b"event: crucible.error\ndata: {\"type\":\"InternalFailure\",\"status\":500,\"error\":{\"message\":\"Internal server error\"}}\n\n"));
+            return Ok(Bytes::from_static(b"event: crucible.error\ndata: {\"type\":\"InternalFailure\",\"status\":500,\"error\":{\"message\":\"Internal server error\"}}\n\n"));
         }
         let mut sink = BoundedEvent {
             bytes: b"event: crucible.error\ndata: {\"type\":".to_vec(),
@@ -155,7 +146,7 @@ impl Protocol for JsonProtocol {
             Ok(())
         })();
         if encoded.is_err() && matches!(job.resolution(), Some(crate::Resolution::Internal(_))) {
-            return Ok(axum::body::Bytes::from_static(b"event: crucible.error\ndata: {\"type\":\"InternalFailure\",\"status\":500,\"error\":{\"message\":\"Internal server error\"}}\n\n"));
+            return Ok(Bytes::from_static(b"event: crucible.error\ndata: {\"type\":\"InternalFailure\",\"status\":500,\"error\":{\"message\":\"Internal server error\"}}\n\n"));
         }
         if encoded.is_err() {
             return Err(crate::Error::internal(

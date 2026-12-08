@@ -2,12 +2,11 @@
 
 use std::sync::Arc;
 
-use axum::http::HeaderMap;
-use axum::response::Response;
+use http::HeaderMap;
 use serde_json::Value;
 
 use crate::operation::{Input, OperationInfo, ServiceInfo};
-use crate::{Context, Error, Job, Outcome, Result};
+use crate::{Context, Error, Job, Outcome, Response, Result};
 
 /// The operation's validated input, before its implementation consumes it.
 /// The orchestrator constructs this view only after decoding succeeds.

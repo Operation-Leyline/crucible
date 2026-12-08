@@ -3,7 +3,6 @@
 //! are, and which input, output and error members appear. `@sensitive`
 //! members are never written.
 
-use axum::response::Response;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,7 +11,7 @@ use tracing::Level;
 use serde_json::{Map, Value, json};
 
 use crate::operation::{MemberInfo, Operation};
-use crate::{Hook, Job, Middleware, Prepare, Resolution};
+use crate::{Hook, Job, MaybeSendSync, Middleware, Prepare, Resolution, Response};
 
 /// Which members of a structure a record carries.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -136,7 +135,7 @@ pub struct LogRecord<'a> {
 
 /// Receives request records synchronously. A sink doing I/O should enqueue
 /// records to a bounded writer; it must not block the request task.
-pub trait LogSink: Send + Sync + 'static {
+pub trait LogSink: MaybeSendSync + 'static {
     fn write(&self, record: &LogRecord<'_>);
 }
 
@@ -228,7 +227,7 @@ impl ServiceLog {
             operation: job.operation().map_or("unknown", |op| op.name),
             status,
             outcome,
-            latency_ms: job.context().received().elapsed().as_secs_f64() * 1000.0,
+            latency_ms: job.context().elapsed().as_secs_f64() * 1000.0,
             level: match outcome {
                 "fault" => Level::ERROR,
                 "error" => policy.client_error_level,

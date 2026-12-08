@@ -16,12 +16,23 @@ use crate::operation::{Input, Operation, OperationInfo, Output, ServiceInfo};
 use crate::protocol::BoundValue;
 use crate::validate::{Rejection, Validator};
 
+#[cfg(not(target_arch = "wasm32"))]
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
+#[cfg(target_arch = "wasm32")]
+pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + 'static>>;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type Invoke =
     Arc<dyn Fn(Box<dyn Input>) -> BoxFuture<Result<Box<dyn Output>>> + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type Invoke = Arc<dyn Fn(Box<dyn Input>) -> BoxFuture<Result<Box<dyn Output>>>>;
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type InvokeStream =
     Arc<dyn Fn(Box<dyn Input>) -> BoxFuture<Result<crate::StreamingOutput>> + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type InvokeStream =
+    Arc<dyn Fn(Box<dyn Input>) -> BoxFuture<Result<crate::StreamingOutput>>>;
 type Decode = fn(Value) -> std::result::Result<Box<dyn Input>, Rejection>;
 type DecodeJson = fn(&[u8]) -> std::result::Result<Box<dyn Input>, Rejection>;
 pub(crate) type DecodeBound = for<'a> fn(
@@ -61,7 +72,7 @@ pub(crate) struct Entry {
 pub(crate) struct OlderVersion {
     pub version: crate::versioning::ApiVersion,
     /// The `Sunset` header its responses carry.
-    pub sunset: Option<axum::http::HeaderValue>,
+    pub sunset: Option<http::HeaderValue>,
     pub operations: Operations,
 }
 

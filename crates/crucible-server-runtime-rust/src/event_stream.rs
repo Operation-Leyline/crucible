@@ -10,7 +10,10 @@ use crate::operation::Output;
 use crate::validate::{Validate, Validator};
 use crate::{Error, Result};
 
+#[cfg(not(target_arch = "wasm32"))]
 type Source<T> = Pin<Box<dyn Stream<Item = Result<T>> + Send + 'static>>;
+#[cfg(target_arch = "wasm32")]
+type Source<T> = Pin<Box<dyn Stream<Item = Result<T>> + 'static>>;
 
 /// A single-consumer response sequence. Dropping it drops its producer.
 ///
@@ -23,7 +26,9 @@ pub struct EventStream<T> {
 }
 
 impl<T> EventStream<T> {
-    pub fn from_try_stream(source: impl Stream<Item = Result<T>> + Send + 'static) -> Self {
+    pub fn from_try_stream(
+        source: impl Stream<Item = Result<T>> + crate::MaybeSend + 'static,
+    ) -> Self {
         Self {
             source: Mutex::new(Box::pin(source)),
         }

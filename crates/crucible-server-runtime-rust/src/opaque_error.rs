@@ -28,7 +28,7 @@ pub struct OpaqueError {
 
 impl OpaqueError {
     /// Wraps `error`; its message and sources stay as they are in the log.
-    pub fn new(error: impl std::error::Error + Send + Sync + 'static) -> Self {
+    pub fn new(error: impl std::error::Error + crate::MaybeSendSync + 'static) -> Self {
         Self {
             inner: Error::new(error),
         }

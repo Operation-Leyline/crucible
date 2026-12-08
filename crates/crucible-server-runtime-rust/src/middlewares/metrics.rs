@@ -3,11 +3,10 @@
 //! observes requests a later handler refuses. Records include serialization,
 //! before outer tower layers or response-body delivery.
 
-use axum::response::Response;
 use std::time::Duration;
 
 use crate::operation::OperationInfo;
-use crate::{Job, Middleware, StreamCompletion, StreamEnd};
+use crate::{Job, MaybeSendSync, Middleware, Response, StreamCompletion, StreamEnd};
 
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -25,7 +24,7 @@ pub struct RequestRecord<'a> {
     pub stream: Option<&'a StreamCompletion>,
 }
 
-pub trait Recorder: Send + Sync + 'static {
+pub trait Recorder: MaybeSendSync + 'static {
     fn record(&self, record: &RequestRecord<'_>);
 }
 
@@ -66,7 +65,7 @@ impl<R: Recorder> Middleware for Metrics<R> {
                 _ => "fault",
             },
             error,
-            latency: job.context().received().elapsed(),
+            latency: job.context().elapsed(),
             stream: None,
         });
     }
@@ -99,7 +98,7 @@ impl<R: Recorder> Middleware for Metrics<R> {
                 StreamEnd::Failed => "fault",
             },
             error: resolution.and_then(|r| r.error_name()),
-            latency: job.context().received().elapsed(),
+            latency: job.context().elapsed(),
             stream: Some(completion),
         });
     }

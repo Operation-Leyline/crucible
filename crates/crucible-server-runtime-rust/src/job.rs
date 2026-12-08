@@ -2,11 +2,12 @@
 
 use std::sync::Arc;
 
-use axum::body::{Body, Bytes};
-use axum::http::HeaderMap;
-use axum::http::request::Parts;
-use axum::response::Response;
+use bytes::Bytes;
+use http::HeaderMap;
+use http::request::Parts;
 use serde_json::Value;
+
+use crate::body::{Body, BodyReadError, Response};
 
 use crate::context::Context;
 use crate::error::{Error, FrameworkError, Result};
@@ -69,16 +70,14 @@ impl Job {
     /// The deferred body of a streaming outcome, for a protocol's opening
     /// response. Call once; the source is installed after opening middleware
     /// finishes, and its lifetime follows this body's wrappers.
-    pub fn stream_body(&self) -> Option<axum::body::Body> {
+    pub fn stream_body(&self) -> Option<Body> {
         let Some(Outcome::Stream(stream)) = self.outcome() else {
             return None;
         };
-        Some(axum::body::Body::from_stream(
-            crate::deferred_stream::DeferredStream {
-                slot: stream.slot.as_ref()?.clone(),
-                body: None,
-            },
-        ))
+        Some(Body::from_stream(crate::deferred_stream::DeferredStream {
+            slot: stream.slot.as_ref()?.clone(),
+            body: None,
+        }))
     }
 
     /// The selected operation; `None` before selection or for an unknown operation.
@@ -135,19 +134,18 @@ impl Job {
         // Cancellation drops the raw body too; a later read must not accept it
         // as an empty successful body.
         self.body_read = BodyRead::Reading;
-        match axum::body::to_bytes(body, self.body_limit).await {
+        match crate::body::read_body_bytes(body, self.body_limit).await {
             Ok(bytes) => {
                 self.body = bytes;
                 self.body_read = BodyRead::Pending;
                 Ok(())
             }
             Err(error) => {
-                let limited = std::error::Error::source(&error)
-                    .is_some_and(|cause| cause.is::<http_body_util::LengthLimitError>());
-                let message = if limited {
-                    format!("the body is larger than {} bytes", self.body_limit)
-                } else {
-                    "could not read the request body".to_owned()
+                let message = match error {
+                    BodyReadError::LengthLimit => {
+                        format!("the body is larger than {} bytes", self.body_limit)
+                    }
+                    BodyReadError::Other => "could not read the request body".to_owned(),
                 };
                 let rejection = Rejection::malformed("", message);
                 self.body_read = BodyRead::Failed(rejection.clone());

@@ -5,8 +5,8 @@ mod invoke_protocol;
 mod json_protocol;
 mod json_response;
 
-use axum::http::request::Parts;
-use axum::response::Response;
+use bytes::Bytes;
+use http::request::Parts;
 
 pub use crucible_wire::bound::BoundValue;
 pub use invoke_protocol::{Invocation, InvokeProtocol};
@@ -16,15 +16,22 @@ use crate::error::ModelledError;
 use crate::operation::OperationInfo;
 use crate::operations::Operations;
 use crate::validate::Rejection;
-use crate::{Hook, Job, Prepare, Result};
+use crate::{Hook, Job, MaybeSendSync, Prepare, Response, Result};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type RejectFn = dyn Fn(&Rejection) -> Box<dyn ModelledError> + Send + Sync;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type RejectFn = dyn Fn(&Rejection) -> Box<dyn ModelledError>;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type OperationPredicate<'a> = dyn Fn(&OperationInfo) -> bool + Send + Sync + 'a;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type OperationPredicate<'a> = dyn Fn(&OperationInfo) -> bool + 'a;
 
 /// Whether the request's `content-type` is `expected`, ignoring case and
 /// parameters.
 pub(super) fn content_type(request: &Parts, expected: &str) -> bool {
-    let mut values = request
-        .headers
-        .get_all(axum::http::header::CONTENT_TYPE)
-        .iter();
+    let mut values = request.headers.get_all(http::header::CONTENT_TYPE).iter();
     // Exactly one field: a repeated `Content-Type` is ambiguous, not a match.
     let (Some(value), None) = (values.next(), values.next()) else {
         return false;
@@ -56,7 +63,7 @@ pub struct Route {
 /// Builds the response errors are answered with.
 pub struct Answers<'a> {
     /// The validation error a rejection becomes.
-    pub reject: &'a (dyn Fn(&Rejection) -> Box<dyn ModelledError> + Send + Sync),
+    pub reject: &'a RejectFn,
     /// The internal error, when the service models one.
     pub internal: Option<crate::operation::InternalFn>,
     /// The error for a request no operation serves, when the service models
@@ -74,7 +81,7 @@ pub enum ProtocolMatch {
     Claimed(Option<Route>),
 }
 
-pub trait Protocol: Send + Sync + 'static {
+pub trait Protocol: MaybeSendSync + 'static {
     /// Whether this protocol can encode failures outside its owned requests.
     /// Dedicated endpoints opt out so they do not replace ordinary API errors.
     #[doc(hidden)]
@@ -118,7 +125,7 @@ pub trait Protocol: Send + Sync + 'static {
         &'a self,
         job: &'a mut Job,
         operations: &'a Operations,
-        applies: &'a (dyn Fn(&OperationInfo) -> bool + Send + Sync),
+        applies: &'a OperationPredicate<'a>,
     ) -> Hook<'a, Result<ProtocolMatch>> {
         let matched = match self.route_scoped(job.request(), operations, applies) {
             Some(route) => ProtocolMatch::Claimed(Some(route)),
@@ -189,11 +196,7 @@ pub trait Protocol: Send + Sync + 'static {
             .expect("valid operation status")
     }
 
-    fn stream_item(
-        &self,
-        item: &dyn crate::operation::Output,
-        limit: usize,
-    ) -> Result<axum::body::Bytes> {
+    fn stream_item(&self, item: &dyn crate::operation::Output, limit: usize) -> Result<Bytes> {
         let _ = (item, limit);
         Err(crate::Error::internal(
             "protocol does not support response streaming",
@@ -201,18 +204,13 @@ pub trait Protocol: Send + Sync + 'static {
     }
 
     /// A terminal success or failure, after exception translation.
-    fn stream_end(
-        &self,
-        job: &Job,
-        answers: &Answers<'_>,
-        limit: usize,
-    ) -> Result<axum::body::Bytes> {
+    fn stream_end(&self, job: &Job, answers: &Answers<'_>, limit: usize) -> Result<Bytes> {
         let _ = (job, answers, limit);
         Err(crate::Error::internal(
             "protocol does not support response streaming",
         ))
     }
-    fn stream_heartbeat(&self) -> Option<axum::body::Bytes> {
+    fn stream_heartbeat(&self) -> Option<Bytes> {
         None
     }
 
@@ -225,7 +223,7 @@ pub trait Protocol: Send + Sync + 'static {
 
 #[cfg(test)]
 mod tests {
-    use axum::http::Request;
+    use http::Request;
 
     #[test]
     fn media_type_matching_ignores_case_and_parameters_but_not_other_types() {

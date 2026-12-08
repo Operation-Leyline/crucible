@@ -361,8 +361,8 @@ pub mod vault {
         type Output = model::PutOutput;
     }
 
-    pub trait PutOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn put(&self, input: PutInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<PutOutput>> + Send;
+    pub trait PutOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn put(&self, input: PutInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<PutOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     fn classify<'a>(error: &'a (dyn ::std::error::Error + 'static)) -> ::std::option::Option<&'a dyn ::crucible_server_runtime_rust::__generated::ModelledError> {

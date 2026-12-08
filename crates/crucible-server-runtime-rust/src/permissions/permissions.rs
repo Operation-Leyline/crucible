@@ -9,7 +9,8 @@ use super::{
 };
 use crate::operation::{Input, OperationInfo};
 use crate::{
-    Context, DecodedJob, Error, Hook, Interceptor, OperationJob, OperationMetadata, Prepare, Result,
+    Context, DecodedJob, Error, Hook, Interceptor, MaybeSendSync, OperationJob, OperationMetadata,
+    Prepare, Result,
 };
 
 /// Enforces the model's requirements (`Operation::REQUIREMENTS`) through
@@ -110,7 +111,7 @@ impl Permissions {
     /// does, as a refusal of the clause's permission.
     pub fn refusal_factory(
         mut self,
-        factory: impl Fn(&PermissionRefusal) -> Error + Send + Sync + 'static,
+        factory: impl Fn(&PermissionRefusal) -> Error + MaybeSendSync + 'static,
     ) -> Self {
         Arc::make_mut(&mut self.settings).refusal = Arc::new(factory);
         self
@@ -137,7 +138,7 @@ impl Permissions {
     /// is answered as an internal error and logged as a wiring error.
     pub fn not_found_factory(
         mut self,
-        factory: impl Fn(&ResourceRef) -> Error + Send + Sync + 'static,
+        factory: impl Fn(&ResourceRef) -> Error + MaybeSendSync + 'static,
     ) -> Self {
         self.not_found_factory = Some(Arc::new(factory));
         self

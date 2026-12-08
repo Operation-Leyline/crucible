@@ -1,11 +1,12 @@
 //! Hooks for one operation's concrete input and output types.
 
 use crate::operation::Operation;
-use crate::{Context, Error, Prepare, Result};
+use crate::{Context, Error, MaybeSendSync, Prepare, Result};
 
 /// An invocation extension that sees one operation's concrete input and output.
-#[async_trait::async_trait]
-pub trait TypedInterceptor<O: Operation>: Send + Sync + 'static {
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+pub trait TypedInterceptor<O: Operation>: MaybeSendSync + 'static {
     async fn before(&self, input: &O::Input, context: &Context) -> Result<()> {
         let _ = (input, context);
         Ok(())

@@ -107,8 +107,8 @@ pub mod notes {
         type Output = ();
     }
 
-    pub trait UpdateOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn update(&self, input: UpdateInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<()>> + Send;
+    pub trait UpdateOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn update(&self, input: UpdateInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<()>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct UpdateResource;
@@ -144,8 +144,8 @@ pub mod notes {
         type Output = ();
     }
 
-    pub trait UpdateResourceOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn update_resource(&self, input: UpdateResourceInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<()>> + Send;
+    pub trait UpdateResourceOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn update_resource(&self, input: UpdateResourceInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<()>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     fn classify<'a>(_error: &'a (dyn ::std::error::Error + 'static)) -> ::std::option::Option<&'a dyn ::crucible_server_runtime_rust::__generated::ModelledError> {

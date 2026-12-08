@@ -22,6 +22,7 @@ pub struct DeadlineExceeded {
 }
 
 impl DeadlineExceeded {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn new(elapsed: Duration) -> Self {
         Self { elapsed }
     }
