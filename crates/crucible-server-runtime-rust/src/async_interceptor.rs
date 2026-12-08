@@ -1,13 +1,14 @@
 //! Asynchronous convenience for decoded invocation extensions.
 
-use axum::response::Response;
-
-use crate::{DecodedJob, Hook, Interceptor, OperationJob, Prepare, Result};
+use crate::{
+    DecodedJob, Hook, Interceptor, MaybeSendSync, OperationJob, Prepare, Response, Result,
+};
 
 /// Convenience for hooks that await work. Each hook allocates its future;
 /// synchronous extensions can implement [`Interceptor`] directly.
-#[async_trait::async_trait]
-pub trait AsyncInterceptor: Send + Sync + 'static {
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+pub trait AsyncInterceptor: MaybeSendSync + 'static {
     async fn before(&self, job: &mut DecodedJob<'_>) -> Result<()> {
         let _ = job;
         Ok(())

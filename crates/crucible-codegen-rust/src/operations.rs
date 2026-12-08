@@ -118,7 +118,7 @@ fn operation_items(service: &Service, op: &Operation, diagnostics: &mut Diagnost
             .to_owned()
     };
     out.push_str(&format!(
-        "pub trait {name}Operation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {{\n    fn {}(&self{parameter}) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<{}>> + Send;\n}}\n",
+        "pub trait {name}Operation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {{\n    fn {}(&self{parameter}) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<{}>> + ::crucible_server_runtime_rust::__generated::MaybeSend;\n}}\n",
         function(name),
         result,
     ));

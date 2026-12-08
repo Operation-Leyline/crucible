@@ -58,7 +58,7 @@ impl<O: Operation, I: TypedInterceptor<O>> Interceptor for ForOperation<O, I> {
     fn stream_complete(
         &self,
         job: &OperationJob<'_>,
-        _response: &axum::response::Response,
+        _response: &crate::Response,
         completion: &crate::StreamCompletion,
     ) {
         if job.operation().id == O::INFO.id {

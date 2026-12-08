@@ -1,19 +1,23 @@
 //! The orchestrator: routes a request, runs the phased pipeline around the
 //! operation, and has the routing protocol write the response.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::convert::Infallible;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::body::{Body, Bytes, HttpBody};
-use axum::http::{HeaderName, HeaderValue, Request};
-use axum::response::Response;
+use bytes::Bytes;
 use futures_util::FutureExt;
+use http::{HeaderName, HeaderValue, Request};
+use http_body::Body as HttpBody;
+#[cfg(not(target_arch = "wasm32"))]
 use tower::util::BoxCloneSyncService;
+#[cfg(not(target_arch = "wasm32"))]
 use tower::{Layer, Service, ServiceExt};
 
+use crate::body::{Body, Response};
 use crate::context::{Context, RequestMeta};
 use crate::error::{Error, FrameworkError, ModelledError};
 use crate::middlewares::ServiceLog;
@@ -24,8 +28,8 @@ use crate::protocol::{Answers, Invocation, InvokeProtocol, JsonProtocol, Protoco
 use crate::validate::Rejection;
 use crate::versioning::{self, Unversioned};
 use crate::{
-    DecodedJob, ExceptionTranslator, Interceptor, Job, Middleware, OperationAwareMiddleware,
-    OperationJob, Outcome, Prepare,
+    DecodedJob, ExceptionTranslator, Interceptor, Job, MaybeSendSync, Middleware,
+    OperationAwareMiddleware, OperationJob, Outcome, Prepare,
 };
 
 mod streaming_body;
@@ -34,16 +38,26 @@ mod streaming_body;
 pub(crate) const INVOKE_FAILURE: &str =
     r#"{"error":{"__type":"InternalFailure","message":"no protocol answered the invocation"}}"#;
 
+#[cfg(not(target_arch = "wasm32"))]
 type Reject = Arc<dyn Fn(&Rejection) -> Box<dyn ModelledError> + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+type Reject = Arc<dyn Fn(&Rejection) -> Box<dyn ModelledError>>;
 
 /// The service as a tower service: what a [`Builder::tower_layer`] wraps.
+#[cfg(not(target_arch = "wasm32"))]
 pub type Endpoint = BoxCloneSyncService<Request<Body>, Response, Infallible>;
 
+#[cfg(not(target_arch = "wasm32"))]
 type Wrap = Box<dyn FnOnce(Endpoint) -> Endpoint + Send + Sync>;
 
 /// Picks a request's id from the request: an inbound header a trusted edge
 /// sets, say. `None` falls back to the host's id, then a fresh one.
-pub type RequestIdSource = fn(&axum::http::request::Parts) -> Option<HeaderValue>;
+pub type RequestIdSource = fn(&http::request::Parts) -> Option<HeaderValue>;
+
+#[cfg(not(target_arch = "wasm32"))]
+type RequestIdGenerator = Arc<dyn Fn() -> String + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+type RequestIdGenerator = Arc<dyn Fn() -> String>;
 
 /// The longest request id taken from outside; a longer one is replaced.
 const MAX_REQUEST_ID: usize = 128;
@@ -69,11 +83,22 @@ async fn recover_async<T>(future: impl Future<Output = T>) -> crate::Result<T> {
         .map_err(panic_error)
 }
 
-/// A random UUID (v4) as a header value, formatted once.
+/// A fresh request id when neither the request nor the host supplied one.
+#[cfg(not(target_arch = "wasm32"))]
 fn request_id() -> HeaderValue {
     let mut text = [0u8; uuid::fmt::Hyphenated::LENGTH];
     let text = uuid::Uuid::new_v4().hyphenated().encode_lower(&mut text);
     HeaderValue::from_str(text).expect("a UUID is visible ASCII")
+}
+
+/// Monotonic fallback request id on `wasm32` when no header, host id, or
+/// [`Builder::request_id_generator`] supplied one.
+#[cfg(target_arch = "wasm32")]
+fn request_id() -> HeaderValue {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = format!("req-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    HeaderValue::from_str(&id).expect("monotonic id is visible ASCII")
 }
 
 /// Buffered bodies above this are refused during reading, unless the builder says otherwise.
@@ -85,6 +110,7 @@ pub struct Crucible {
     inner: Arc<Inner>,
     /// The layered service, when the builder added layers; every entry point
     /// goes through it. Without layers requests go straight to the chain.
+    #[cfg(not(target_arch = "wasm32"))]
     endpoint: Option<Endpoint>,
 }
 
@@ -99,8 +125,12 @@ struct Inner {
     translator: ExceptionTranslator,
     reject: Reject,
     body_limit: usize,
+    #[cfg(not(target_arch = "wasm32"))]
     request_timeout: Option<Duration>,
     request_id: Option<RequestIdSource>,
+    request_id_generator: Option<RequestIdGenerator>,
+    #[cfg(target_arch = "wasm32")]
+    clock: Option<crate::context::WasmClock>,
     unversioned: Unversioned,
     version_header: HeaderName,
     version_vary: HeaderValue,
@@ -109,6 +139,7 @@ struct Inner {
     /// one, served at the current release.
     signed: bool,
     /// The sockets the HTTP host holds open.
+    #[cfg(not(target_arch = "wasm32"))]
     connections: Arc<crate::channels::Connections>,
     /// What a Lambda service pushes through; unset, a push fails.
     pusher: Option<Arc<dyn crate::channels::Pusher>>,
@@ -123,6 +154,7 @@ impl Crucible {
             interceptors: Vec::new(),
             protocols: Vec::new(),
             translator: ExceptionTranslator::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             layers: Vec::new(),
             reject: None,
             body_limit: DEFAULT_BODY_LIMIT,
@@ -130,6 +162,9 @@ impl Crucible {
             request_timeout: None,
             stream_options: crate::StreamOptions::default(),
             request_id: None,
+            request_id_generator: None,
+            #[cfg(target_arch = "wasm32")]
+            clock: None,
             unversioned: None,
             pusher: None,
         }
@@ -138,6 +173,7 @@ impl Crucible {
     /// An axum router that hands every request to the service, through its
     /// layers. Layers added here instead apply on this host only; prefer
     /// [`Builder::tower_layer`], which every host runs.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn into_router(self) -> axum::Router {
         axum::Router::new().fallback_service(self)
     }
@@ -167,7 +203,7 @@ impl Crucible {
         });
         request.extensions_mut().insert(meta);
         let response = self.handle(request).await;
-        axum::body::to_bytes(response.into_body(), usize::MAX)
+        crate::body::read_body_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap_or_else(|_| Bytes::from_static(INVOKE_FAILURE.as_bytes()))
     }
@@ -183,22 +219,28 @@ impl Crucible {
     }
 
     /// The sockets this process holds open: the HTTP host's pusher.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn connections(&self) -> &Arc<crate::channels::Connections> {
         &self.inner.connections
     }
 
     /// What delivers a push to a connection id: the builder's
-    /// [`Builder::channel_pusher`] if it has one, else this process's own
-    /// sockets (the HTTP host's).
+    /// [`Builder::channel_pusher`] if it has one, else on native targets this
+    /// process's own sockets (the HTTP host's). On `wasm32`, where the runtime
+    /// holds no sockets, pushes fail unless [`Builder::channel_pusher`] is set.
     pub fn pusher(&self) -> Arc<dyn crate::channels::Pusher> {
         match &self.inner.pusher {
             Some(pusher) => pusher.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
             None => self.inner.connections.clone(),
+            #[cfg(target_arch = "wasm32")]
+            None => Arc::new(crate::channels::UnavailablePusher),
         }
     }
 
     /// The pusher of an API Gateway event: the builder's, or one that says
     /// plainly this host holds no sockets.
+    #[cfg(all(feature = "lambda", not(target_arch = "wasm32")))]
     pub(crate) fn lambda_pusher(&self) -> Arc<dyn crate::channels::Pusher> {
         match &self.inner.pusher {
             Some(pusher) => pusher.clone(),
@@ -207,6 +249,7 @@ impl Crucible {
     }
 
     /// The channel `name` picks, or the only channel when the service has one.
+    #[cfg(all(feature = "lambda", not(target_arch = "wasm32")))]
     pub(crate) fn channel_named(&self, name: Option<&str>) -> Option<&crate::channels::Route> {
         let channels = &self.inner.operations.channels;
         match name {
@@ -219,9 +262,9 @@ impl Crucible {
     }
 
     /// The channel whose path a WebSocket handshake requests.
-    #[cfg(feature = "http")]
+    #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
     fn channel_for(&self, request: &Request<Body>) -> Option<&crate::channels::Route> {
-        if request.method() != axum::http::Method::GET {
+        if request.method() != http::Method::GET {
             return None;
         }
         self.inner
@@ -235,7 +278,7 @@ impl Crucible {
     /// the pipeline accepts it; anything else goes through the layers and the
     /// phased pipeline.
     pub async fn handle(&self, request: Request<Body>) -> Response {
-        #[cfg(feature = "http")]
+        #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
         if let Some(route) = self.channel_for(&request) {
             return crate::channels::upgrade::serve(self, route, request).await;
         }
@@ -245,48 +288,85 @@ impl Crucible {
     /// [`Crucible::handle`] without the channel hosts: through the layers,
     /// then the phased pipeline.
     pub(crate) async fn handle_pipeline(&self, request: Request<Body>) -> Response {
-        match &self.endpoint {
-            Some(endpoint) => match endpoint.clone().oneshot(request).await {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(endpoint) = &self.endpoint {
+            return match endpoint.clone().oneshot(request).await {
                 Ok(response) => response,
                 Err(never) => match never {},
-            },
-            None => self.dispatch(request).await,
+            };
         }
+        self.dispatch(request).await
     }
 
     async fn dispatch(&self, request: Request<Body>) -> Response {
         let inner = &self.inner;
         let (parts, body) = request.into_parts();
         let meta = parts.extensions.get::<RequestMeta>();
+        let valid_id =
+            |id: &HeaderValue| !id.is_empty() && id.len() <= MAX_REQUEST_ID && id.to_str().is_ok();
         let id = inner
             .request_id
             .and_then(|source| source(&parts))
             .or_else(|| meta.and_then(|meta| meta.request_id.clone()))
-            .filter(|id| !id.is_empty() && id.len() <= MAX_REQUEST_ID && id.to_str().is_ok())
+            .filter(valid_id)
+            .or_else(|| {
+                inner
+                    .request_id_generator
+                    .as_ref()
+                    .and_then(|generate| HeaderValue::from_str(&generate()).ok())
+                    .filter(valid_id)
+            })
             .unwrap_or_else(request_id);
-        let host_deadline = meta.and_then(|meta| meta.deadline);
-        let context = Arc::new(Context::new(id, None, parts));
-        // The deadline the framework enforces: the host's, less the time the
-        // after phases and the response need, or the service's own budget,
-        // whichever comes first. The context holds it, so an extension or
-        // an implementation budgets against the moment it is stopped.
-        let deadline = host_deadline
-            .map(|deadline| {
+        #[cfg(not(target_arch = "wasm32"))]
+        let (context, deadline) = {
+            let host_deadline = meta.and_then(|meta| meta.deadline);
+            let context = Arc::new(Context::new(id, None, parts));
+            // The deadline the framework enforces: the host's, less the time the
+            // after phases and the response need, or the service's own budget,
+            // whichever comes first. The context holds it, so an extension or
+            // an implementation budgets against the moment it is stopped.
+            let deadline = host_deadline
+                .map(|deadline| {
+                    deadline
+                        .checked_sub(crate::DEADLINE_RESERVE)
+                        .unwrap_or(deadline)
+                })
+                .into_iter()
+                // A budget too long for an `Instant` is no budget.
+                .chain(
+                    inner
+                        .request_timeout
+                        .and_then(|timeout| context.received().checked_add(timeout)),
+                )
+                .min();
+            if let Some(deadline) = deadline {
+                context.set_deadline(deadline);
+            }
+            (context, deadline)
+        };
+        #[cfg(target_arch = "wasm32")]
+        let context = {
+            let received_at = meta.and_then(|meta| meta.received_at);
+            let host_deadline = meta.and_then(|meta| meta.deadline_at);
+            let context = Arc::new(Context::new_with_timing(
+                id,
+                None,
+                parts,
+                received_at,
+                inner.clock.clone(),
+            ));
+            // On `wasm32` the runtime has no built-in timer (`request_timeout`
+            // is refused at `build()`); propagate any host-supplied advisory
+            // deadline onto the context for handlers and extensions.
+            if let Some(deadline) = host_deadline.map(|deadline| {
                 deadline
                     .checked_sub(crate::DEADLINE_RESERVE)
                     .unwrap_or(deadline)
-            })
-            .into_iter()
-            // A budget too long for an `Instant` is no budget.
-            .chain(
-                inner
-                    .request_timeout
-                    .and_then(|timeout| context.received().checked_add(timeout)),
-            )
-            .min();
-        if let Some(deadline) = deadline {
-            context.set_deadline(deadline);
-        }
+            }) {
+                context.set_deadline_at(deadline);
+            }
+            context
+        };
         let mut job = Job {
             service: inner.operations.service,
             context: context.clone(),
@@ -325,24 +405,31 @@ impl Crucible {
                         .position(|p| p.owns(job.request()))
                         .unwrap_or(inner.fallback);
                     let execute = self.execute(&mut job, &mut entered, &mut selected);
-                    // Past the deadline the phase running is dropped, as a
-                    // panic would end it: the phases entered still unwind.
-                    let expired = match deadline {
-                        None => {
-                            execute.await;
-                            false
-                        }
-                        Some(deadline) => {
-                            tokio::select! {
-                                biased;
-                                () = execute => false,
-                                () = tokio::time::sleep_until(deadline.into()) => true,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        // Past the deadline the phase running is dropped, as a
+                        // panic would end it: the phases entered still unwind.
+                        let expired = match deadline {
+                            None => {
+                                execute.await;
+                                false
                             }
+                            Some(deadline) => {
+                                tokio::select! {
+                                    biased;
+                                    () = execute => false,
+                                    () = tokio::time::sleep_until(deadline.into()) => true,
+                                }
+                            }
+                        };
+                        if expired {
+                            let elapsed = job.context().elapsed();
+                            job.fail(Error::new(crate::DeadlineExceeded::new(elapsed)));
                         }
-                    };
-                    if expired {
-                        let elapsed = job.context().received().elapsed();
-                        job.fail(Error::new(crate::DeadlineExceeded::new(elapsed)));
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        execute.await;
                     }
                     // Decoded input is still present when an interceptor refuses or answers.
                     if entered.decoded && job.wants_snapshot && job.input_snapshot.is_none() {
@@ -531,7 +618,7 @@ impl Crucible {
         {
             response
                 .headers_mut()
-                .entry(axum::http::header::WWW_AUTHENTICATE)
+                .entry(http::header::WWW_AUTHENTICATE)
                 .or_insert(HeaderValue::from_static(
                     if error == FrameworkError::Forbidden {
                         "Bearer error=\"insufficient_scope\""
@@ -553,7 +640,7 @@ impl Crucible {
             );
         if designated {
             response.headers_mut().insert(
-                axum::http::header::CACHE_CONTROL,
+                http::header::CACHE_CONTROL,
                 HeaderValue::from_static("no-store"),
             );
         }
@@ -696,7 +783,7 @@ impl Crucible {
             .insert(self.inner.version_header.clone(), version.header());
         // A cache keeps one response per version.
         job.response_headers
-            .append(axum::http::header::VARY, self.inner.version_vary.clone());
+            .append(http::header::VARY, self.inner.version_vary.clone());
         Ok(table)
     }
 
@@ -832,6 +919,7 @@ impl Crucible {
         if job.wants_snapshot && entry.upgrade.is_none() {
             job.input_snapshot = job.input.as_ref().map(|input| input.to_json());
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if entry.info.server_stream
             && job
                 .request()
@@ -870,6 +958,7 @@ impl Crucible {
 /// The service as a tower service, for mounting in an application's own
 /// router or wrapping in layers on one host only: every call is
 /// [`Crucible::handle`].
+#[cfg(not(target_arch = "wasm32"))]
 impl Service<Request<Body>> for Crucible {
     type Response = Response;
     type Error = Infallible;
@@ -904,17 +993,24 @@ pub struct Builder {
     interceptors: Vec<Box<dyn Interceptor>>,
     protocols: Vec<Box<dyn Protocol>>,
     translator: ExceptionTranslator,
+    #[cfg(not(target_arch = "wasm32"))]
     layers: Vec<Wrap>,
     reject: Option<Reject>,
     body_limit: usize,
     body_limits: Vec<BodyLimit>,
     request_timeout: Option<Duration>,
     request_id: Option<RequestIdSource>,
+    request_id_generator: Option<RequestIdGenerator>,
+    #[cfg(target_arch = "wasm32")]
+    clock: Option<crate::context::WasmClock>,
     unversioned: Option<Unversioned>,
     pusher: Option<Arc<dyn crate::channels::Pusher>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 type BodyLimit = Box<dyn Fn(&OperationInfo) -> Option<usize> + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+type BodyLimit = Box<dyn Fn(&OperationInfo) -> Option<usize>>;
 
 impl Builder {
     pub fn stream_options(mut self, options: crate::StreamOptions) -> Self {
@@ -964,6 +1060,7 @@ impl Builder {
     }
     /// Serve the tools carried by generated service metadata on the configured path.
     /// Service generation must enable `.mcp()` in its build script.
+    #[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
     pub fn mcp(mut self, config: crate::mcp::McpConfig) -> Self {
         let protocol = crate::mcp::McpProtocol::new(config, self.operations.service.mcp_tools);
         self.protocols.insert(0, Box::new(protocol));
@@ -971,7 +1068,7 @@ impl Builder {
     }
     /// Serve the embedded local-development API explorer. Generate its static
     /// description with `crucible_build::model(..).server().explorer()`.
-    #[cfg(feature = "explorer")]
+    #[cfg(all(feature = "explorer", not(target_arch = "wasm32")))]
     pub fn explorer(mut self, explorer: crate::explorer::Explorer) -> Self {
         self.protocols.insert(0, Box::new(explorer));
         self
@@ -1015,10 +1112,11 @@ impl Builder {
     /// invokes alike, so swapping hosts keeps them. A layer's errors must be
     /// answered inside it (tower's `HandleErrorLayer`); the response body may
     /// be any HTTP body.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn tower_layer<L, S, B>(mut self, layer: L) -> Self
     where
         L: Layer<Endpoint, Service = S> + Send + Sync + 'static,
-        S: Service<Request<Body>, Response = axum::http::Response<B>, Error = Infallible>
+        S: Service<Request<Body>, Response = http::Response<B>, Error = Infallible>
             + Clone
             + Send
             + Sync
@@ -1031,7 +1129,7 @@ impl Builder {
             BoxCloneSyncService::new(
                 layer
                     .layer(inner)
-                    .map_response(|response: axum::http::Response<B>| response.map(Body::new)),
+                    .map_response(|response: http::Response<B>| response.map(Body::new)),
             )
         }));
         self
@@ -1041,7 +1139,7 @@ impl Builder {
     /// when the generator could not fill that error itself.
     pub fn on_rejection(
         mut self,
-        reject: impl Fn(&Rejection) -> Box<dyn ModelledError> + Send + Sync + 'static,
+        reject: impl Fn(&Rejection) -> Box<dyn ModelledError> + MaybeSendSync + 'static,
     ) -> Self {
         self.reject = Some(Arc::new(reject));
         self
@@ -1052,6 +1150,27 @@ impl Builder {
     /// replaced. Trust an inbound header only behind an edge that sets it.
     pub fn request_id(mut self, source: RequestIdSource) -> Self {
         self.request_id = Some(source);
+        self
+    }
+
+    /// Generates a fresh request id when neither [`Builder::request_id`] nor
+    /// [`RequestMeta::request_id`] supplies one. Useful on `wasm32` hosts (for
+    /// example delegating to Web Crypto `crypto.randomUUID()`) and in
+    /// deterministic tests. Invalid or overlong ids fall back to the default
+    /// generator.
+    pub fn request_id_generator(
+        mut self,
+        generator: impl Fn() -> String + MaybeSendSync + 'static,
+    ) -> Self {
+        self.request_id_generator = Some(Arc::new(generator));
+        self
+    }
+
+    /// Wall-clock source (duration since the Unix epoch) used for request
+    /// timestamps and latency measurements on `wasm32` targets.
+    #[cfg(target_arch = "wasm32")]
+    pub fn clock(mut self, clock: impl Fn() -> Duration + MaybeSendSync + 'static) -> Self {
+        self.clock = Some(Arc::new(clock));
         self
     }
 
@@ -1084,19 +1203,24 @@ impl Builder {
     /// `None` keeps the service-wide limit. Later calls win.
     pub fn body_limits(
         mut self,
-        limits: impl Fn(&OperationInfo) -> Option<usize> + Send + Sync + 'static,
+        limits: impl Fn(&OperationInfo) -> Option<usize> + MaybeSendSync + 'static,
     ) -> Self {
         self.body_limits.push(Box::new(limits));
         self
     }
 
     /// How long a request may take, from its arrival until its outcome is
-    /// settled. Past it, the framework stops the request and fails it with
-    /// [`DeadlineExceeded`](crate::DeadlineExceeded). Set it below what
-    /// waits in front of the service: a CDN's origin timeout (CloudFront's
-    /// is 30 s by default), or a gateway's. Otherwise the caller has gone
-    /// before the service answers. A host's own deadline, such as a Lambda
-    /// invocation's, applies with or without it; the earlier wins.
+    /// settled. On native targets, past it the framework stops the request and
+    /// fails it with [`DeadlineExceeded`](crate::DeadlineExceeded). Set it
+    /// below what waits in front of the service: a CDN's origin timeout
+    /// (CloudFront's is 30 s by default), or a gateway's. Otherwise the caller
+    /// has gone before the service answers. A host's own deadline, such as a
+    /// Lambda invocation's, applies with or without it; the earlier wins.
+    ///
+    /// On `wasm32`, the runtime has no built-in timer, so [`Builder::build`]
+    /// refuses a configured `request_timeout` rather than silently ignoring it;
+    /// enforce request deadlines in the host and optionally pass an advisory
+    /// [`RequestMeta::deadline_at`](crate::RequestMeta::deadline_at).
     pub fn request_timeout(mut self, timeout: Duration) -> Self {
         self.request_timeout = Some(timeout);
         self
@@ -1132,8 +1256,21 @@ impl Builder {
             }
         });
         let invalid_duration = |duration: Duration| {
-            duration.is_zero() || std::time::Instant::now().checked_add(duration).is_none()
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                duration.is_zero() || std::time::Instant::now().checked_add(duration).is_none()
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                duration.is_zero()
+            }
         };
+        #[cfg(target_arch = "wasm32")]
+        if self.request_timeout.is_some() {
+            return Err(BuildError::Prepare(
+                "Builder::request_timeout is not enforced on wasm32 (no built-in timer); enforce request deadlines in the host or omit request_timeout".into(),
+            ));
+        }
         if self.stream_options.max_event_bytes < 256
             || self
                 .stream_options
@@ -1234,34 +1371,47 @@ impl Builder {
                 translator: self.translator,
                 reject,
                 body_limit: self.body_limit,
+                #[cfg(not(target_arch = "wasm32"))]
                 request_timeout: self.request_timeout,
                 request_id: self.request_id,
+                request_id_generator: self.request_id_generator,
+                #[cfg(target_arch = "wasm32")]
+                clock: self.clock,
                 unversioned,
                 version_header,
                 version_vary,
                 signed,
+                #[cfg(not(target_arch = "wasm32"))]
                 connections: Arc::new(crate::channels::Connections::new()),
                 pusher: self.pusher,
             }),
+            #[cfg(not(target_arch = "wasm32"))]
             endpoint: None,
         };
-        if self.layers.is_empty() {
-            return Ok(core);
+        #[cfg(target_arch = "wasm32")]
+        {
+            Ok(core)
         }
-        let chain = core.clone();
-        let mut endpoint: Endpoint =
-            BoxCloneSyncService::new(tower::service_fn(move |request: Request<Body>| {
-                let chain = chain.clone();
-                async move { Ok::<_, Infallible>(chain.dispatch(request).await) }
-            }));
-        // The last added wraps the chain first, so the first added is outermost.
-        for wrap in self.layers.into_iter().rev() {
-            endpoint = wrap(endpoint);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.layers.is_empty() {
+                return Ok(core);
+            }
+            let chain = core.clone();
+            let mut endpoint: Endpoint =
+                BoxCloneSyncService::new(tower::service_fn(move |request: Request<Body>| {
+                    let chain = chain.clone();
+                    async move { Ok::<_, Infallible>(chain.dispatch(request).await) }
+                }));
+            // The last added wraps the chain first, so the first added is outermost.
+            for wrap in self.layers.into_iter().rev() {
+                endpoint = wrap(endpoint);
+            }
+            Ok(Crucible {
+                endpoint: Some(endpoint),
+                ..core
+            })
         }
-        Ok(Crucible {
-            endpoint: Some(endpoint),
-            ..core
-        })
     }
 }
 

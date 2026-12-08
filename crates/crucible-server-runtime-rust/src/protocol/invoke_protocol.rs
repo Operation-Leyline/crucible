@@ -5,12 +5,12 @@
 //! Operations with streaming payloads use HTTP; direct invocation rejects
 //! them before the implementation runs, rather than serializing streams as null.
 
-use axum::http::request::Parts;
-use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use http::request::Parts;
+use http::{HeaderValue, StatusCode, header};
 use serde_json::{Value, json};
 
 use super::{Answers, Protocol, Route};
+use crate::body::{Body, Response, response_with};
 use crate::error::{FrameworkError, ModelledError, Result};
 use crate::operations::Operations;
 use crate::{Hook, Job, Resolution};
@@ -100,15 +100,14 @@ impl Protocol for InvokeProtocol {
 
 fn respond(status: u16, body: Vec<u8>) -> Response {
     let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    (
+    response_with(
         status,
         [(
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/json"),
         )],
-        body,
+        Body::from(body),
     )
-        .into_response()
 }
 
 impl InvokeProtocol {

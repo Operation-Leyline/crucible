@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 
-use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use http::{HeaderValue, StatusCode, header};
 use serde_json::json;
 use url::Url;
 
 use super::McpAuthorization;
+use crate::body::{Body, Response, response_with};
 
 pub(super) struct OAuthDiscovery {
     pub path: String,
@@ -80,11 +80,14 @@ impl OAuthDiscovery {
     }
 
     pub fn response(&self) -> Response {
-        (
-            [(header::CONTENT_TYPE, "application/json")],
-            self.body.clone(),
+        response_with(
+            StatusCode::OK,
+            [(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            )],
+            Body::from(self.body.clone()),
         )
-            .into_response()
     }
 
     pub fn decorate(&self, response: &mut Response) {

@@ -1,13 +1,11 @@
 //! Extensions that run after a protocol has decoded and validated the input.
 
-use axum::response::Response;
-
-use crate::{DecodedJob, Hook, OperationJob, Prepare, Result};
+use crate::{DecodedJob, Hook, MaybeSendSync, OperationJob, Prepare, Response, Result};
 
 /// A step around a decoded invocation. `before` runs in registration order;
 /// `after` unwinds successful `before` hooks in reverse, before encoding.
 /// A decoding failure never enters this chain.
-pub trait Interceptor: Send + Sync + 'static {
+pub trait Interceptor: MaybeSendSync + 'static {
     fn before<'a>(&'a self, job: &'a mut DecodedJob<'_>) -> Hook<'a, Result<()>> {
         let _ = job;
         Hook::Ready(Ok(()))

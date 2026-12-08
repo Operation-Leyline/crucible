@@ -11,7 +11,7 @@ pub enum SendError {
     Closed,
     /// The message breaks the model or the 128 KB limit; nothing was sent.
     Message(MessageError),
-    Failed(Box<dyn std::error::Error + Send + Sync>),
+    Failed(crate::maybe_send::BoxError),
 }
 
 impl std::fmt::Display for SendError {

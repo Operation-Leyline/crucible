@@ -1,6 +1,6 @@
 use super::{AuthorizationRequest, Check, Listing, Verdict, Visibility};
 use crate::roles::{RoleBinding, ScopeRef};
-use crate::{Error, Result};
+use crate::{Error, MaybeSendSync, Result};
 
 /// Decides whether the caller holds permissions: the service's grants,
 /// roles and memberships, which Crucible never stores. [`Permissions`]
@@ -15,8 +15,9 @@ use crate::{Error, Result};
 /// [`require`]: super::require
 /// [`decide`]: super::decide
 /// [`discharge`]: super::discharge
-#[async_trait::async_trait]
-pub trait Authorizer: Send + Sync + 'static {
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+pub trait Authorizer: MaybeSendSync + 'static {
     /// Every check of one call, at once, so a store can batch them (two
     /// declared checks become one read). One verdict per check, in order.
     /// The principal is `request.context.attribute::<..>()`, as the

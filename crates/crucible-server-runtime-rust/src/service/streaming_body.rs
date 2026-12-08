@@ -3,13 +3,12 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context as TaskContext, Poll};
 
-use axum::body::{Body, Bytes};
-use axum::response::Response;
+use bytes::Bytes;
 use futures_util::Stream;
 
 use super::{Entered, Inner, recover};
 use crate::operation::Output;
-use crate::{EventStream, Job, OperationJob, Outcome, StreamCompletion, StreamEnd};
+use crate::{Body, EventStream, Job, OperationJob, Outcome, Response, StreamCompletion, StreamEnd};
 
 /// The producer, request state and observers have exactly one owner: the body.
 pub(super) struct StreamingBody {
@@ -19,8 +18,11 @@ pub(super) struct StreamingBody {
     job: Job,
     entered: Entered,
     response: Response,
+    #[cfg(not(target_arch = "wasm32"))]
     deadline: Option<Pin<Box<tokio::time::Sleep>>>,
+    #[cfg(not(target_arch = "wasm32"))]
     heartbeat: Option<Pin<Box<tokio::time::Sleep>>>,
+    #[cfg(not(target_arch = "wasm32"))]
     idle: Option<Pin<Box<tokio::time::Sleep>>>,
     terminal: bool,
     completion: StreamCompletion,
@@ -53,10 +55,12 @@ impl StreamingBody {
         *head.status_mut() = response.status();
         *head.headers_mut() = response.headers().clone();
         *head.extensions_mut() = response.extensions().clone();
+        #[cfg(not(target_arch = "wasm32"))]
         let deadline = job
             .context()
             .deadline()
             .map(|time| Box::pin(tokio::time::sleep_until(time.into())));
+        #[cfg(not(target_arch = "wasm32"))]
         let heartbeat = inner
             .stream_options
             .heartbeat_interval
@@ -78,6 +82,7 @@ impl StreamingBody {
                     }
                 },
             );
+        #[cfg(not(target_arch = "wasm32"))]
         let idle = inner
             .stream_options
             .idle_timeout
@@ -89,8 +94,11 @@ impl StreamingBody {
             job,
             entered,
             response: head,
+            #[cfg(not(target_arch = "wasm32"))]
             deadline,
+            #[cfg(not(target_arch = "wasm32"))]
             heartbeat,
+            #[cfg(not(target_arch = "wasm32"))]
             idle,
             terminal: refused,
             observed: false,
@@ -184,17 +192,19 @@ impl StreamingBody {
             self.observe();
             return Poll::Ready(None);
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if self
             .deadline
             .as_mut()
             .is_some_and(|sleep| sleep.as_mut().poll(cx).is_ready())
         {
             let bytes = self.end(Some(crate::Error::new(crate::DeadlineExceeded::new(
-                self.job.context().received().elapsed(),
+                self.job.context().elapsed(),
             ))));
             self.completion.bytes += bytes.len() as u64;
             return Poll::Ready(Some(Ok(bytes)));
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if self
             .idle
             .as_mut()
@@ -219,6 +229,7 @@ impl StreamingBody {
                 }) {
                     Ok(Ok(bytes)) if bytes.len() <= self.inner.stream_options.max_event_bytes => {
                         self.completion.items += 1;
+                        #[cfg(not(target_arch = "wasm32"))]
                         if let (Some(idle), Some(timeout)) =
                             (&mut self.idle, self.inner.stream_options.idle_timeout)
                         {
@@ -235,32 +246,41 @@ impl StreamingBody {
             Ok(Poll::Ready(Some(Err(error)))) | Err(error) => self.end(Some(error)),
             Ok(Poll::Ready(None)) => self.end(None),
             Ok(Poll::Pending) => {
-                let Some(heartbeat) = &mut self.heartbeat else {
-                    return Poll::Pending;
-                };
-                if heartbeat.as_mut().poll(cx).is_pending() {
-                    return Poll::Pending;
-                }
-                heartbeat.as_mut().reset(
-                    tokio::time::Instant::now()
-                        + self
-                            .inner
-                            .stream_options
-                            .heartbeat_interval
-                            .expect("configured heartbeat"),
-                );
-                match recover(|| self.inner.protocols[self.selected].stream_heartbeat()) {
-                    Ok(Some(bytes)) if bytes.len() <= self.inner.stream_options.max_event_bytes => {
-                        bytes
-                    }
-                    Ok(None) => {
-                        self.heartbeat = None;
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let Some(heartbeat) = &mut self.heartbeat else {
+                        return Poll::Pending;
+                    };
+                    if heartbeat.as_mut().poll(cx).is_pending() {
                         return Poll::Pending;
                     }
-                    Ok(Some(_)) => self.end(Some(crate::Error::internal(
-                        "heartbeat exceeds stream byte limit",
-                    ))),
-                    Err(error) => self.end(Some(error)),
+                    heartbeat.as_mut().reset(
+                        tokio::time::Instant::now()
+                            + self
+                                .inner
+                                .stream_options
+                                .heartbeat_interval
+                                .expect("configured heartbeat"),
+                    );
+                    match recover(|| self.inner.protocols[self.selected].stream_heartbeat()) {
+                        Ok(Some(bytes))
+                            if bytes.len() <= self.inner.stream_options.max_event_bytes =>
+                        {
+                            bytes
+                        }
+                        Ok(None) => {
+                            self.heartbeat = None;
+                            return Poll::Pending;
+                        }
+                        Ok(Some(_)) => self.end(Some(crate::Error::internal(
+                            "heartbeat exceeds stream byte limit",
+                        ))),
+                        Err(error) => self.end(Some(error)),
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    return Poll::Pending;
                 }
             }
         };

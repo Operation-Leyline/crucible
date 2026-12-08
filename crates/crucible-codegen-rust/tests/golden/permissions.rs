@@ -911,8 +911,8 @@ pub mod leyline {
 
     /// A mixed list: clients see the public clause and that more are internal,
     /// never the internal clause or the internal member its `when` reads.
-    pub trait ArchiveGraphOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn archive_graph(&self, input: ArchiveGraphInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ArchiveGraphOutput>> + Send;
+    pub trait ArchiveGraphOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn archive_graph(&self, input: ArchiveGraphInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ArchiveGraphOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     /// Reads several graphs at once.
@@ -952,8 +952,8 @@ pub mod leyline {
     }
 
     /// Reads several graphs at once.
-    pub trait BatchGetGraphsOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn batch_get_graphs(&self, input: BatchGetGraphsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<BatchGetGraphsOutput>> + Send;
+    pub trait BatchGetGraphsOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn batch_get_graphs(&self, input: BatchGetGraphsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<BatchGetGraphsOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct CreateGraph;
@@ -1000,8 +1000,8 @@ pub mod leyline {
         type Output = model::CreateGraphOutput;
     }
 
-    pub trait CreateGraphOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn create_graph(&self, input: CreateGraphInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<CreateGraphOutput>> + Send;
+    pub trait CreateGraphOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn create_graph(&self, input: CreateGraphInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<CreateGraphOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct ExecuteQuery;
@@ -1069,8 +1069,8 @@ pub mod leyline {
         pub const WRITE_ON_GRAPH: ::crucible_server_runtime_rust::__generated::permissions::Obligation = ::crucible_server_runtime_rust::__generated::permissions::Obligation { operation: "example.leyline#ExecuteQuery", index: 1, permission: &permissions::GRAPH__WRITE };
     }
 
-    pub trait ExecuteQueryOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn execute_query(&self, input: ExecuteQueryInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ExecuteQueryOutput>> + Send;
+    pub trait ExecuteQueryOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn execute_query(&self, input: ExecuteQueryInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ExecuteQueryOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct GetGraph;
@@ -1117,8 +1117,8 @@ pub mod leyline {
         type Output = model::GetGraphOutput;
     }
 
-    pub trait GetGraphOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn get_graph(&self, input: GetGraphInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetGraphOutput>> + Send;
+    pub trait GetGraphOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn get_graph(&self, input: GetGraphInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetGraphOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct GetOrganization;
@@ -1164,8 +1164,8 @@ pub mod leyline {
         type Output = model::GetOrganizationOutput;
     }
 
-    pub trait GetOrganizationOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn get_organization(&self, input: GetOrganizationInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetOrganizationOutput>> + Send;
+    pub trait GetOrganizationOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn get_organization(&self, input: GetOrganizationInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetOrganizationOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     /// Answers about the caller's own credential.
@@ -1203,8 +1203,8 @@ pub mod leyline {
     }
 
     /// Answers about the caller's own credential.
-    pub trait GetUserOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn get_user(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetUserOutput>> + Send;
+    pub trait GetUserOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn get_user(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetUserOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     /// No authentication: nothing to authorize.
@@ -1242,8 +1242,8 @@ pub mod leyline {
     }
 
     /// No authentication: nothing to authorize.
-    pub trait HealthOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn health(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<HealthOutput>> + Send;
+    pub trait HealthOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn health(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<HealthOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     /// Returns only the graphs the caller may read.
@@ -1291,8 +1291,8 @@ pub mod leyline {
     }
 
     /// Returns only the graphs the caller may read.
-    pub trait ListGraphsOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn list_graphs(&self, input: ListGraphsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListGraphsOutput>> + Send;
+    pub trait ListGraphsOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn list_graphs(&self, input: ListGraphsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListGraphsOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     /// The organizations the caller belongs to.
@@ -1339,8 +1339,8 @@ pub mod leyline {
     }
 
     /// The organizations the caller belongs to.
-    pub trait ListOrganizationsOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn list_organizations(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListOrganizationsOutput>> + Send;
+    pub trait ListOrganizationsOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn list_organizations(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListOrganizationsOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct RestoreBackup;
@@ -1379,8 +1379,8 @@ pub mod leyline {
         type Output = model::RestoreBackupOutput;
     }
 
-    pub trait RestoreBackupOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn restore_backup(&self, input: RestoreBackupInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<RestoreBackupOutput>> + Send;
+    pub trait RestoreBackupOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn restore_backup(&self, input: RestoreBackupInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<RestoreBackupOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     /// Hostile documentation: a backtick in a `when` literal, and handler
@@ -1458,8 +1458,8 @@ pub mod leyline {
     /// Hostile documentation: a backtick in a `when` literal, and handler
     /// clause documentation that must keep its case, its paragraphs and its
     /// code spans.
-    pub trait RewriteGraphOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn rewrite_graph(&self, input: RewriteGraphInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<RewriteGraphOutput>> + Send;
+    pub trait RewriteGraphOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn rewrite_graph(&self, input: RewriteGraphInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<RewriteGraphOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     fn classify<'a>(error: &'a (dyn ::std::error::Error + 'static)) -> ::std::option::Option<&'a dyn ::crucible_server_runtime_rust::__generated::ModelledError> {

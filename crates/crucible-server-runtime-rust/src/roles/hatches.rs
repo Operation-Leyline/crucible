@@ -1,5 +1,6 @@
 use super::{BindingSource, ByService, PermissionSet, Root, Unavailable};
 use crate::permissions::Visibility;
+use crate::{MaybeSend, MaybeSendSync};
 
 /// `grants .. by service` (docs/roles.md §4.6): whether a binding's
 /// relationship reaches the target. No default: the generated
@@ -96,7 +97,7 @@ pub trait ServiceGrants: BindingSource {
         &self,
         principal: &Self::Principal,
         grant: ByService<'_>,
-    ) -> impl Future<Output = Result<bool, Unavailable>> + Send;
+    ) -> impl Future<Output = Result<bool, Unavailable>> + MaybeSend;
 
     /// What of the listed collection `grant.target` (`GraphHistory(o-1,
     /// *)`) `grant.binding`'s relationship reaches, so its role's `by
@@ -114,7 +115,7 @@ pub trait ServiceGrants: BindingSource {
         &self,
         principal: &Self::Principal,
         grant: ByService<'_>,
-    ) -> impl Future<Output = Result<Visibility, Unavailable>> + Send;
+    ) -> impl Future<Output = Result<Visibility, Unavailable>> + MaybeSend;
 }
 
 /// `roles [..] custom` (docs/roles.md §4.7): the permissions of a role the
@@ -135,7 +136,7 @@ pub trait CustomRoles: BindingSource {
         principal: &Self::Principal,
         root: Root<'_>,
         role: &str,
-    ) -> impl Future<Output = Result<Option<PermissionSet>, Unavailable>> + Send;
+    ) -> impl Future<Output = Result<Option<PermissionSet>, Unavailable>> + MaybeSend;
 }
 
 /// Which hatches a `RoleAuthorizer` answers through its source: what the
@@ -143,25 +144,25 @@ pub trait CustomRoles: BindingSource {
 /// never needs to ask whether a source implements a trait. Generated-code
 /// support.
 #[doc(hidden)]
-pub trait Hatches<B: BindingSource>: Send + Sync + 'static {
+pub trait Hatches<B: BindingSource>: MaybeSendSync + 'static {
     fn by_service(
         source: &B,
         principal: &B::Principal,
         grant: ByService<'_>,
-    ) -> impl Future<Output = Result<bool, Unavailable>> + Send;
+    ) -> impl Future<Output = Result<bool, Unavailable>> + MaybeSend;
 
     fn visible_by_service(
         source: &B,
         principal: &B::Principal,
         grant: ByService<'_>,
-    ) -> impl Future<Output = Result<Visibility, Unavailable>> + Send;
+    ) -> impl Future<Output = Result<Visibility, Unavailable>> + MaybeSend;
 
     fn custom_role(
         source: &B,
         principal: &B::Principal,
         root: Root<'_>,
         role: &str,
-    ) -> impl Future<Output = Result<Option<PermissionSet>, Unavailable>> + Send;
+    ) -> impl Future<Output = Result<Option<PermissionSet>, Unavailable>> + MaybeSend;
 }
 
 /// A model with neither `by service` grants nor custom roles.
@@ -197,7 +198,7 @@ impl<B: BindingSource> Hatches<B> for NoHatches {
         _: &B,
         _: &B::Principal,
         _: ByService<'_>,
-    ) -> impl Future<Output = Result<bool, Unavailable>> + Send {
+    ) -> impl Future<Output = Result<bool, Unavailable>> + MaybeSend {
         refuse()
     }
 
@@ -205,7 +206,7 @@ impl<B: BindingSource> Hatches<B> for NoHatches {
         _: &B,
         _: &B::Principal,
         _: ByService<'_>,
-    ) -> impl Future<Output = Result<Visibility, Unavailable>> + Send {
+    ) -> impl Future<Output = Result<Visibility, Unavailable>> + MaybeSend {
         nothing_visible()
     }
 
@@ -214,7 +215,7 @@ impl<B: BindingSource> Hatches<B> for NoHatches {
         _: &B::Principal,
         _: Root<'_>,
         _: &str,
-    ) -> impl Future<Output = Result<Option<PermissionSet>, Unavailable>> + Send {
+    ) -> impl Future<Output = Result<Option<PermissionSet>, Unavailable>> + MaybeSend {
         no_role()
     }
 }
@@ -224,7 +225,7 @@ impl<B: ServiceGrants> Hatches<B> for ServiceHatch {
         source: &B,
         principal: &B::Principal,
         grant: ByService<'_>,
-    ) -> impl Future<Output = Result<bool, Unavailable>> + Send {
+    ) -> impl Future<Output = Result<bool, Unavailable>> + MaybeSend {
         source.decide_by_service(principal, grant)
     }
 
@@ -232,7 +233,7 @@ impl<B: ServiceGrants> Hatches<B> for ServiceHatch {
         source: &B,
         principal: &B::Principal,
         grant: ByService<'_>,
-    ) -> impl Future<Output = Result<Visibility, Unavailable>> + Send {
+    ) -> impl Future<Output = Result<Visibility, Unavailable>> + MaybeSend {
         source.visible_by_service(principal, grant)
     }
 
@@ -241,7 +242,7 @@ impl<B: ServiceGrants> Hatches<B> for ServiceHatch {
         _: &B::Principal,
         _: Root<'_>,
         _: &str,
-    ) -> impl Future<Output = Result<Option<PermissionSet>, Unavailable>> + Send {
+    ) -> impl Future<Output = Result<Option<PermissionSet>, Unavailable>> + MaybeSend {
         no_role()
     }
 }
@@ -251,7 +252,7 @@ impl<B: CustomRoles> Hatches<B> for CustomHatch {
         _: &B,
         _: &B::Principal,
         _: ByService<'_>,
-    ) -> impl Future<Output = Result<bool, Unavailable>> + Send {
+    ) -> impl Future<Output = Result<bool, Unavailable>> + MaybeSend {
         refuse()
     }
 
@@ -259,7 +260,7 @@ impl<B: CustomRoles> Hatches<B> for CustomHatch {
         _: &B,
         _: &B::Principal,
         _: ByService<'_>,
-    ) -> impl Future<Output = Result<Visibility, Unavailable>> + Send {
+    ) -> impl Future<Output = Result<Visibility, Unavailable>> + MaybeSend {
         nothing_visible()
     }
 
@@ -268,7 +269,7 @@ impl<B: CustomRoles> Hatches<B> for CustomHatch {
         principal: &B::Principal,
         root: Root<'_>,
         role: &str,
-    ) -> impl Future<Output = Result<Option<PermissionSet>, Unavailable>> + Send {
+    ) -> impl Future<Output = Result<Option<PermissionSet>, Unavailable>> + MaybeSend {
         source.custom_role(principal, root, role)
     }
 }
@@ -278,7 +279,7 @@ impl<B: ServiceGrants + CustomRoles> Hatches<B> for BothHatches {
         source: &B,
         principal: &B::Principal,
         grant: ByService<'_>,
-    ) -> impl Future<Output = Result<bool, Unavailable>> + Send {
+    ) -> impl Future<Output = Result<bool, Unavailable>> + MaybeSend {
         source.decide_by_service(principal, grant)
     }
 
@@ -286,7 +287,7 @@ impl<B: ServiceGrants + CustomRoles> Hatches<B> for BothHatches {
         source: &B,
         principal: &B::Principal,
         grant: ByService<'_>,
-    ) -> impl Future<Output = Result<Visibility, Unavailable>> + Send {
+    ) -> impl Future<Output = Result<Visibility, Unavailable>> + MaybeSend {
         source.visible_by_service(principal, grant)
     }
 
@@ -295,7 +296,7 @@ impl<B: ServiceGrants + CustomRoles> Hatches<B> for BothHatches {
         principal: &B::Principal,
         root: Root<'_>,
         role: &str,
-    ) -> impl Future<Output = Result<Option<PermissionSet>, Unavailable>> + Send {
+    ) -> impl Future<Output = Result<Option<PermissionSet>, Unavailable>> + MaybeSend {
         source.custom_role(principal, root, role)
     }
 }

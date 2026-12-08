@@ -1,11 +1,10 @@
 //! Transport policies for a selected operation, before decoding.
-use crate::{Hook, OperationJob, Prepare, Result};
-use axum::response::Response;
+use crate::{Hook, MaybeSendSync, OperationJob, Prepare, Response, Result};
 
 /// Admission, forwarding, and policy based on operation metadata and the
 /// transport request. These hooks always run after identification and before
 /// decoding; their return hooks unwind before protocol encoding.
-pub trait OperationAwareMiddleware: Send + Sync + 'static {
+pub trait OperationAwareMiddleware: MaybeSendSync + 'static {
     fn before<'a>(&'a self, job: &'a mut OperationJob<'_>) -> Hook<'a, Result<()>> {
         let _ = job;
         Hook::Ready(Ok(()))

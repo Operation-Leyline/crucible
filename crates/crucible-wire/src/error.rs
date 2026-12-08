@@ -14,14 +14,27 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// Maximum depth of error source traversal to protect against cycles.
 pub const MAX_SOURCE_DEPTH: usize = 64;
 
+#[cfg(not(target_arch = "wasm32"))]
+type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
+#[cfg(target_arch = "wasm32")]
+type BoxError = Box<dyn std::error::Error + 'static>;
+
 /// Any error. Like `anyhow::Error` it is not itself a `std::error::Error`,
 /// so every error type converts into it with `?`.
 pub struct Error {
-    inner: Box<dyn std::error::Error + Send + Sync + 'static>,
+    inner: BoxError,
 }
 
 impl Error {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new(error: impl std::error::Error + Send + Sync + 'static) -> Self {
+        Self {
+            inner: Box::new(error),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn new(error: impl std::error::Error + 'static) -> Self {
         Self {
             inner: Box::new(error),
         }
@@ -32,7 +45,13 @@ impl Error {
         Self::new(Internal(message.into()))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn get_ref(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+        &*self.inner
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn get_ref(&self) -> &(dyn std::error::Error + 'static) {
         &*self.inner
     }
 
@@ -55,7 +74,15 @@ impl Error {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl<E: std::error::Error + Send + Sync + 'static> From<E> for Error {
+    fn from(error: E) -> Self {
+        Self::new(error)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl<E: std::error::Error + 'static> From<E> for Error {
     fn from(error: E) -> Self {
         Self::new(error)
     }

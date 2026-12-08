@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
-use axum::body::Bytes;
-use axum::http::HeaderMap;
-use axum::http::request::Parts;
-use axum::response::Response;
+use bytes::Bytes;
+use http::HeaderMap;
+use http::request::Parts;
 use serde_json::Value;
 
-use crate::{Context, Error, Job, OperationInfo, Outcome, Resolution, Result, ServiceInfo};
+use crate::{
+    Context, Error, Job, OperationInfo, Outcome, Resolution, Response, Result, ServiceInfo,
+};
 
 /// The transport request after a protocol identified its operation. Decoded
 /// input is deliberately unavailable: use an interceptor for model values.

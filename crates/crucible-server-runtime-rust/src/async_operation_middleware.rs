@@ -1,9 +1,11 @@
-use crate::{Hook, OperationAwareMiddleware, OperationJob, Prepare, Result};
-use axum::response::Response;
+use crate::{
+    Hook, MaybeSendSync, OperationAwareMiddleware, OperationJob, Prepare, Response, Result,
+};
 
 /// Convenience for asynchronous hooks; each call boxes its future.
-#[async_trait::async_trait]
-pub trait AsyncOperationAwareMiddleware: Send + Sync + 'static {
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+pub trait AsyncOperationAwareMiddleware: MaybeSendSync + 'static {
     async fn before(&self, job: &mut OperationJob<'_>) -> Result<()> {
         let _ = job;
         Ok(())

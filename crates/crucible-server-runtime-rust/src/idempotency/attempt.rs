@@ -3,21 +3,33 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
+#[cfg(not(target_arch = "wasm32"))]
 use tracing::Instrument;
+#[cfg(not(target_arch = "wasm32"))]
 use tracing::instrument::WithSubscriber;
 
 use super::store_unavailable::StoreUnavailable;
 use super::{IdempotencyKey, IdempotencyRefusal, IdempotencyStore, Ownership, StoredResponse};
-use crate::{Context, Error, Result};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::Context;
+use crate::{Error, Result};
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type Clock = Arc<dyn Fn() -> SystemTime>;
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type RefusalFactory = Arc<dyn Fn(IdempotencyRefusal) -> Error + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type RefusalFactory = Arc<dyn Fn(IdempotencyRefusal) -> Error>;
 
 const TARGET: &str = "crucible_server_runtime_rust::idempotency";
 
 /// When a settlement could not be written, it is tried again in the
 /// background after each of these, as long as they add up to less than the
 /// claim's lease: so it lands before a retry could take the token over.
+#[cfg(not(target_arch = "wasm32"))]
 const SETTLE_RETRIES: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(5),
@@ -40,9 +52,12 @@ pub(crate) struct ClaimConfig {
     pub retention: Duration,
     /// The largest stored response, in bytes.
     pub max_stored: usize,
-    /// How long any one store call may take.
+    /// How long any one store call may take on native targets. On `wasm32`
+    /// there is no built-in timer, so store implementations enforce their own
+    /// timeouts.
     pub timeout: Duration,
     /// How long this request's claim stays in flight unsettled.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub lease: Duration,
     pub refusal: RefusalFactory,
     pub clock: Clock,
@@ -50,13 +65,15 @@ pub(crate) struct ClaimConfig {
 
 /// A claim this request holds in flight, or is claiming.
 ///
-/// It is also the request's drop guard: a request that ends without
-/// settling its claim (the client disconnected and the host dropped the
+/// It is also the request's drop guard: on native targets, a request that ends
+/// without settling its claim (the client disconnected and the host dropped the
 /// request's future, a deadline stopped the claim's own store call, or that
-/// call failed ambiguously) settles it when the last handle goes. A claim
-/// with no commit standing is released, so a retry runs at once instead of
-/// waiting out the lease; one past its point of no return is recorded as
-/// failed, as a failure after `commit` is.
+/// call failed ambiguously) settles it in the background when the last handle
+/// goes. A claim with no commit standing is released, so a retry runs at once
+/// instead of waiting out the lease; one past its point of no return is
+/// recorded as failed, as a failure after `commit` is. On `wasm32`, where there
+/// is no background task spawner, dropping an unsettled claim logs a warning
+/// and leaves the claim in flight until its lease ends.
 pub(crate) struct HeldClaim {
     config: ClaimConfig,
     key: IdempotencyKey,
@@ -75,7 +92,9 @@ pub(crate) struct HeldClaim {
     /// The request's span and subscriber, captured when it claimed: work in
     /// the background (the drop guard's settlement, retries) logs as the
     /// request's, without keeping its context alive.
+    #[cfg(not(target_arch = "wasm32"))]
     span: tracing::Span,
+    #[cfg(not(target_arch = "wasm32"))]
     dispatch: tracing::Dispatch,
 }
 
@@ -103,7 +122,9 @@ impl HeldClaim {
             api_version,
             commits: AtomicUsize::new(0),
             settled: AtomicBool::new(false),
+            #[cfg(not(target_arch = "wasm32"))]
             span: tracing::Span::current(),
+            #[cfg(not(target_arch = "wasm32"))]
             dispatch: tracing::dispatcher::get_default(Clone::clone),
         }
     }
@@ -184,24 +205,32 @@ impl HeldClaim {
     /// context current, so the store and the log see the request.
     pub async fn finish(self: Arc<Self>, output: Option<Value>, authorization: Option<Value>) {
         self.settled.store(true, Ordering::SeqCst);
-        let claim = self.clone();
-        let settle = async move { claim.settle(output, authorization).await };
-        let task = match Context::try_current() {
-            Some(context) => tokio::spawn(context.scope(settle)),
-            None => tokio::spawn(self.in_request(settle)),
-        };
-        if let Err(error) = task.await
-            && error.is_panic()
+        #[cfg(not(target_arch = "wasm32"))]
         {
-            tracing::error!(
-                target: TARGET,
-                operation = self.key.operation(),
-                "settling the idempotency claim panicked; retries are refused as in flight until its lease ends"
-            );
+            let claim = self.clone();
+            let settle = async move { claim.settle(output, authorization).await };
+            let task = match Context::try_current() {
+                Some(context) => tokio::spawn(context.scope(settle)),
+                None => tokio::spawn(self.in_request(settle)),
+            };
+            if let Err(error) = task.await
+                && error.is_panic()
+            {
+                tracing::error!(
+                    target: TARGET,
+                    operation = self.key.operation(),
+                    "settling the idempotency claim panicked; retries are refused as in flight until its lease ends"
+                );
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.settle(output, authorization).await;
         }
     }
 
     /// `future`, logging as the request's: in its span, to its subscriber.
+    #[cfg(not(target_arch = "wasm32"))]
     fn in_request<F: Future>(&self, future: F) -> impl Future<Output = F::Output> + use<F> {
         future
             .instrument(self.span.clone())
@@ -210,6 +239,7 @@ impl HeldClaim {
 
     /// The delays of background retries: [`SETTLE_RETRIES`] that fit in the
     /// lease.
+    #[cfg(not(target_arch = "wasm32"))]
     fn retry_delays(&self) -> Vec<Duration> {
         retry_delays(self.config.lease)
     }
@@ -326,31 +356,46 @@ impl HeldClaim {
     /// delays until it lands. Outside the request's context: a store must
     /// not need it.
     fn retry(self: &Arc<Self>, what: Retry) {
-        let claim = self.clone();
-        tokio::spawn(self.in_request(async move {
-            for delay in claim.retry_delays() {
-                tokio::time::sleep(delay).await;
-                let landed = match what {
-                    Retry::Unkept => claim.try_keep_unkept().await,
-                    Retry::Failed => claim.try_record_failed().await,
-                };
-                if landed {
-                    return;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let claim = self.clone();
+            tokio::spawn(self.in_request(async move {
+                for delay in claim.retry_delays() {
+                    tokio::time::sleep(delay).await;
+                    let landed = match what {
+                        Retry::Unkept => claim.try_keep_unkept().await,
+                        Retry::Failed => claim.try_record_failed().await,
+                    };
+                    if landed {
+                        return;
+                    }
                 }
-            }
+                match what {
+                    Retry::Unkept => claim.unsettled(),
+                    Retry::Failed => tracing::warn!(
+                        target: TARGET,
+                        operation = claim.key.operation(),
+                        "the failure was never recorded on the idempotency claim; retries are refused as in flight until the retention ends"
+                    ),
+                }
+            }));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
             match what {
-                Retry::Unkept => claim.unsettled(),
+                Retry::Unkept => self.unsettled(),
                 Retry::Failed => tracing::warn!(
                     target: TARGET,
-                    operation = claim.key.operation(),
+                    operation = self.key.operation(),
                     "the failure was never recorded on the idempotency claim; retries are refused as in flight until the retention ends"
                 ),
             }
-        }));
+        }
     }
 
     /// Whether the failure is now recorded, or is no longer this attempt's
     /// to record.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     async fn try_record_failed(&self) -> bool {
         self.complete(&StoredResponse::failed(self.api_version))
             .await
@@ -415,82 +460,97 @@ impl HeldClaim {
 }
 
 impl Drop for HeldClaim {
-    /// The request ended without settling its claim: settles it in the
-    /// background, conditional on this attempt as every settlement is, so a
-    /// claim another attempt took over is left alone.
+    /// The request ended without settling its claim. On native targets, settles
+    /// it in the background, conditional on this attempt as every settlement
+    /// is, so a claim another attempt took over is left alone. On `wasm32`,
+    /// where there is no background spawner, logs a warning and lets the claim
+    /// expire with its lease.
     fn drop(&mut self) {
         if *self.settled.get_mut() {
             return;
         }
-        let committed = *self.commits.get_mut() > 0;
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        #[cfg(target_arch = "wasm32")]
+        {
             tracing::warn!(
                 target: TARGET,
                 operation = self.key.operation(),
-                "a request ended without settling its idempotency claim, outside a runtime that could; retries are refused as in flight until its lease ends"
+                "a request ended without settling its idempotency claim on wasm32; retries are refused as in flight until its lease ends"
             );
-            return;
-        };
-        let store = self.config.store.clone();
-        let timeout = self.config.timeout;
-        let key = self.key.clone();
-        let attempt = self.attempt.clone();
-        let failed = committed.then(|| {
-            (
-                StoredResponse::failed(self.api_version),
-                after((self.config.clock)(), self.config.retention),
-            )
-        });
-        // A failure past a commit is retried, as `finish` retries it; a
-        // release is not: the claim lapses with its lease anyway, and during
-        // an outage every failed claim would multiply the store's load.
-        let mut delays = if committed {
-            self.retry_delays()
-        } else {
-            Vec::new()
         }
-        .into_iter();
-        let settle = async move {
-            let operation = key.operation();
-            loop {
-                let settled = match &failed {
-                    Some((response, expires)) => {
-                        bounded(timeout, store.complete(&key, &attempt, response, *expires)).await
-                    }
-                    None => bounded(timeout, store.release(&key, &attempt)).await,
-                };
-                let error = match settled {
-                    Ok(_) => {
-                        tracing::debug!(
-                            target: TARGET,
-                            operation,
-                            committed,
-                            "a request ended without settling its idempotency claim; released it, or recorded it as failed past its point of no return"
-                        );
-                        return;
-                    }
-                    Err(error) => error,
-                };
-                match delays.next() {
-                    Some(delay) => tokio::time::sleep(delay).await,
-                    None => {
-                        tracing::warn!(
-                            target: TARGET,
-                            operation,
-                            cause = %error.chain(),
-                            "a request ended without settling its idempotency claim, and settling it failed; retries are refused as in flight until it expires"
-                        );
-                        return;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let committed = *self.commits.get_mut() > 0;
+            let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+                tracing::warn!(
+                    target: TARGET,
+                    operation = self.key.operation(),
+                    "a request ended without settling its idempotency claim, outside a runtime that could; retries are refused as in flight until its lease ends"
+                );
+                return;
+            };
+            let store = self.config.store.clone();
+            let timeout = self.config.timeout;
+            let key = self.key.clone();
+            let attempt = self.attempt.clone();
+            let failed = committed.then(|| {
+                (
+                    StoredResponse::failed(self.api_version),
+                    after((self.config.clock)(), self.config.retention),
+                )
+            });
+            // A failure past a commit is retried, as `finish` retries it; a
+            // release is not: the claim lapses with its lease anyway, and during
+            // an outage every failed claim would multiply the store's load.
+            let mut delays = if committed {
+                self.retry_delays()
+            } else {
+                Vec::new()
+            }
+            .into_iter();
+            let settle = async move {
+                let operation = key.operation();
+                loop {
+                    let settled = match &failed {
+                        Some((response, expires)) => {
+                            bounded(timeout, store.complete(&key, &attempt, response, *expires))
+                                .await
+                        }
+                        None => bounded(timeout, store.release(&key, &attempt)).await,
+                    };
+                    let error = match settled {
+                        Ok(_) => {
+                            tracing::debug!(
+                                target: TARGET,
+                                operation,
+                                committed,
+                                "a request ended without settling its idempotency claim; released it, or recorded it as failed past its point of no return"
+                            );
+                            return;
+                        }
+                        Err(error) => error,
+                    };
+                    match delays.next() {
+                        Some(delay) => tokio::time::sleep(delay).await,
+                        None => {
+                            tracing::warn!(
+                                target: TARGET,
+                                operation,
+                                cause = %error.chain(),
+                                "a request ended without settling its idempotency claim, and settling it failed; retries are refused as in flight until it expires"
+                            );
+                            return;
+                        }
                     }
                 }
-            }
-        };
-        runtime.spawn(self.in_request(settle));
+            };
+            runtime.spawn(self.in_request(settle));
+        }
     }
 }
 
 /// The [`SETTLE_RETRIES`] that add up to less than `lease`: a retry later
 /// than that could find the token taken over, and could not help.
+#[cfg(not(target_arch = "wasm32"))]
 fn retry_delays(lease: Duration) -> Vec<Duration> {
     let mut waited = Duration::ZERO;
     SETTLE_RETRIES
@@ -502,18 +562,28 @@ fn retry_delays(lease: Duration) -> Vec<Duration> {
         .collect()
 }
 
-/// `call`, failing once it has taken longer than `timeout`: a store that
-/// stops answering must not hold a request, or its after phases, forever.
+/// `call`, failing on native targets once it has taken longer than `timeout`:
+/// a store that stops answering must not hold a request, or its after phases,
+/// forever. On `wasm32` the runtime has no built-in timer, so `call` is
+/// awaited directly and the store implementation must bound its own I/O.
 pub(crate) async fn bounded<T>(
     timeout: Duration,
     call: impl Future<Output = Result<T>>,
 ) -> Result<T> {
-    match tokio::time::timeout(timeout, call).await {
-        Ok(result) => result,
-        Err(_) => Err(Error::internal(format!(
-            "the idempotency store did not answer within {} ms",
-            timeout.as_millis()
-        ))),
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        match tokio::time::timeout(timeout, call).await {
+            Ok(result) => result,
+            Err(_) => Err(Error::internal(format!(
+                "the idempotency store did not answer within {} ms",
+                timeout.as_millis()
+            ))),
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = timeout;
+        call.await
     }
 }
 

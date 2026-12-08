@@ -1,4 +1,3 @@
-use crate::OperationMetadata;
 use crate::error::{Error, Result};
 use crate::operation::{Input, Operation, Output, Segment, ServiceInfo};
 use crate::operations::{
@@ -9,6 +8,7 @@ use crate::validate::Validator;
 use crate::versioning::{
     self, ApiVersion, Conversion, Downgrade, DowngradeError, HookFn, Hooks, Upgrade,
 };
+use crate::{MaybeSend, MaybeSendSync, OperationMetadata};
 use futures_util::StreamExt;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -42,17 +42,20 @@ pub(crate) struct Versioned {
 }
 
 /// Builds an older version's entry from the entry that serves it.
+#[cfg(not(target_arch = "wasm32"))]
 type BuildEntry = Box<dyn Fn(&Entry, &'static ServiceInfo, &Arc<Hooks>) -> Entry + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+type BuildEntry = Box<dyn Fn(&Entry, &'static ServiceInfo, &Arc<Hooks>) -> Entry>;
 
 fn stream_entry<O, S, Fut>(
     implementation: Arc<S>,
-    call: impl Fn(Arc<S>, O::Input) -> Fut + Send + Sync + 'static,
+    call: impl Fn(Arc<S>, O::Input) -> Fut + MaybeSendSync + 'static,
 ) -> Entry
 where
     O: Operation,
     O::Output: crate::validate::Validate,
-    S: Send + Sync + 'static,
-    Fut: Future<Output = Result<crate::EventStream<O::Output>>> + Send + 'static,
+    S: MaybeSendSync + 'static,
+    Fut: Future<Output = Result<crate::EventStream<O::Output>>> + MaybeSend + 'static,
 {
     let mut registered = entry::<O, S, _>(implementation.clone(), |_, _| async {
         Err(Error::internal("stream registered as a unary operation"))
@@ -77,12 +80,12 @@ where
 /// The entry for `O`, served by `call` on `implementation`.
 fn entry<O, S, Fut>(
     implementation: Arc<S>,
-    call: impl Fn(Arc<S>, O::Input) -> Fut + Send + Sync + 'static,
+    call: impl Fn(Arc<S>, O::Input) -> Fut + MaybeSendSync + 'static,
 ) -> Entry
 where
     O: Operation,
-    S: Send + Sync + 'static,
-    Fut: Future<Output = Result<O::Output>> + Send + 'static,
+    S: MaybeSendSync + 'static,
+    Fut: Future<Output = Result<O::Output>> + MaybeSend + 'static,
 {
     let invoke: Invoke = Arc::new(move |input: Box<dyn Input>| {
         let input = match input.into_any().downcast::<O::Input>() {
@@ -120,13 +123,13 @@ impl OperationsBuilder {
     pub fn add_stream<O, S, Fut>(
         mut self,
         implementation: Arc<S>,
-        call: impl Fn(Arc<S>, O::Input) -> Fut + Send + Sync + 'static,
+        call: impl Fn(Arc<S>, O::Input) -> Fut + MaybeSendSync + 'static,
     ) -> Self
     where
         O: Operation,
         O::Output: crate::validate::Validate,
-        S: Send + Sync + 'static,
-        Fut: Future<Output = Result<crate::EventStream<O::Output>>> + Send + 'static,
+        S: MaybeSendSync + 'static,
+        Fut: Future<Output = Result<crate::EventStream<O::Output>>> + MaybeSend + 'static,
     {
         self.operations.entries.insert(
             O::INFO.name,
@@ -142,12 +145,12 @@ impl OperationsBuilder {
     pub fn add<O, S, Fut>(
         mut self,
         implementation: Arc<S>,
-        call: impl Fn(Arc<S>, O::Input) -> Fut + Send + Sync + 'static,
+        call: impl Fn(Arc<S>, O::Input) -> Fut + MaybeSendSync + 'static,
     ) -> Self
     where
         O: Operation,
-        S: Send + Sync + 'static,
-        Fut: Future<Output = Result<O::Output>> + Send + 'static,
+        S: MaybeSendSync + 'static,
+        Fut: Future<Output = Result<O::Output>> + MaybeSend + 'static,
     {
         self.operations
             .entries
@@ -165,10 +168,10 @@ impl OperationsBuilder {
         disconnect: D,
     ) -> Self
     where
-        M: Fn(crate::channels::Connection, String) -> MF + Send + Sync + 'static,
-        MF: Future<Output = std::result::Result<(), crate::channels::Fault>> + Send + 'static,
-        D: Fn(crate::channels::Connection) -> DF + Send + Sync + 'static,
-        DF: Future<Output = ()> + Send + 'static,
+        M: Fn(crate::channels::Connection, String) -> MF + MaybeSendSync + 'static,
+        MF: Future<Output = std::result::Result<(), crate::channels::Fault>> + MaybeSend + 'static,
+        D: Fn(crate::channels::Connection) -> DF + MaybeSendSync + 'static,
+        DF: Future<Output = ()> + MaybeSend + 'static,
     {
         self.operations
             .channels
@@ -207,12 +210,12 @@ impl OperationsBuilder {
         version: ApiVersion,
         release: &'static ServiceInfo,
         implementation: Arc<S>,
-        call: impl Fn(Arc<S>, O::Input) -> Fut + Send + Sync + 'static,
+        call: impl Fn(Arc<S>, O::Input) -> Fut + MaybeSendSync + 'static,
     ) -> Self
     where
         O: Operation,
-        S: Send + Sync + 'static,
-        Fut: Future<Output = Result<O::Output>> + Send + 'static,
+        S: MaybeSendSync + 'static,
+        Fut: Future<Output = Result<O::Output>> + MaybeSend + 'static,
     {
         let mut entry = entry::<O, S, Fut>(implementation, call);
         // It returns its own release's errors.
@@ -228,13 +231,13 @@ impl OperationsBuilder {
         version: ApiVersion,
         release: &'static ServiceInfo,
         implementation: Arc<S>,
-        call: impl Fn(Arc<S>, O::Input) -> Fut + Send + Sync + 'static,
+        call: impl Fn(Arc<S>, O::Input) -> Fut + MaybeSendSync + 'static,
     ) -> Self
     where
         O: Operation,
         O::Output: crate::validate::Validate,
-        S: Send + Sync + 'static,
-        Fut: Future<Output = Result<crate::EventStream<O::Output>>> + Send + 'static,
+        S: MaybeSendSync + 'static,
+        Fut: Future<Output = Result<crate::EventStream<O::Output>>> + MaybeSend + 'static,
     {
         let mut entry = stream_entry::<O, S, Fut>(implementation, call);
         entry.errors = Some(release);
@@ -413,7 +416,7 @@ impl OperationsBuilder {
                 version,
                 sunset: sunset
                     .and_then(versioning::http_date)
-                    .and_then(|date| axum::http::HeaderValue::from_str(&date).ok()),
+                    .and_then(|date| http::HeaderValue::from_str(&date).ok()),
                 operations,
             });
         }

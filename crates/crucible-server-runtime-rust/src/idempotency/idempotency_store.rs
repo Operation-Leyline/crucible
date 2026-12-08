@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use super::{Claim, Fingerprint, IdempotencyKey, Ownership, StoredResponse};
-use crate::Result;
+use crate::{MaybeSendSync, Result};
 
 /// Where a service keeps its idempotency records: a database table with
 /// conditional writes (DynamoDB, a SQL row with a unique key), or
@@ -44,8 +44,9 @@ use crate::Result;
 /// An `Err` from any method is an outage: the request fails with the
 /// service's sanitized internal error, never as if the claim had succeeded.
 /// Errors reach the service log, so they must not carry the token.
-#[async_trait::async_trait]
-pub trait IdempotencyStore: Send + Sync + 'static {
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+pub trait IdempotencyStore: MaybeSendSync + 'static {
     /// Atomically: when no record of `key` is unexpired at `now`, writes an
     /// in-flight record for `attempt` with `fingerprint`, expiring at
     /// `expires`, and answers [`Claim::Fresh`]; otherwise answers what the
@@ -88,7 +89,8 @@ pub trait IdempotencyStore: Send + Sync + 'static {
 }
 
 /// Lets a service keep a handle on the store it gives the interceptor.
-#[async_trait::async_trait]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 impl<T: IdempotencyStore + ?Sized> IdempotencyStore for Arc<T> {
     async fn claim(
         &self,

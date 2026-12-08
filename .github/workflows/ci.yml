@@ -656,7 +656,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
-        with: { toolchain: stable, components: "rustfmt, clippy" }
+        with: { toolchain: stable, components: "rustfmt, clippy", targets: "wasm32-unknown-unknown" }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - run: cargo fmt --all --check
@@ -680,6 +680,11 @@ jobs:
           cargo check -p crucible-codegen --no-default-features --locked
           cargo check -p crucible-build --no-default-features --features java --locked
           cargo tree -p crucible-build --no-default-features --features java --edges normal,build | (! grep crucible-codegen-rust)
+      - name: wasm32-unknown-unknown server runtime and generated !Send fixture
+        run: |
+          cargo check -p crucible-wire -p crucible-server-runtime-rust --no-default-features --target wasm32-unknown-unknown --locked
+          cargo check -p crucible-server-runtime-rust --no-default-features --features permissions,roles,page-tokens --target wasm32-unknown-unknown --locked
+          CARGO_TARGET_DIR="${{ github.workspace }}/target/consumer-tests" cargo check --manifest-path tests/consumers/wasm32-server/Cargo.toml --target wasm32-unknown-unknown --locked
       - run: python tools/test-api-policy.py
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/consumer-tests

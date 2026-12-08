@@ -21,7 +21,7 @@ jsonschema = { version = "0.26.2", default-features = false, optional = true }
 base64 = "0.22"
 bytes = "1"
 bigdecimal.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_path_to_error = "0.1"

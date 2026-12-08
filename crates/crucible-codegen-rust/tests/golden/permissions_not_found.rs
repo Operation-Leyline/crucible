@@ -554,8 +554,8 @@ pub mod desk {
         type Output = model::GetRoomOutput;
     }
 
-    pub trait GetRoomOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn get_room(&self, input: GetRoomInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetRoomOutput>> + Send;
+    pub trait GetRoomOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn get_room(&self, input: GetRoomInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetRoomOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct GetWorkspace;
@@ -601,8 +601,8 @@ pub mod desk {
         type Output = model::GetWorkspaceOutput;
     }
 
-    pub trait GetWorkspaceOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn get_workspace(&self, input: GetWorkspaceInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetWorkspaceOutput>> + Send;
+    pub trait GetWorkspaceOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn get_workspace(&self, input: GetWorkspaceInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetWorkspaceOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     /// Only the rooms the caller holds `room:read` on.
@@ -650,8 +650,8 @@ pub mod desk {
     }
 
     /// Only the rooms the caller holds `room:read` on.
-    pub trait ListRoomsOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn list_rooms(&self, input: ListRoomsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListRoomsOutput>> + Send;
+    pub trait ListRoomsOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn list_rooms(&self, input: ListRoomsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListRoomsOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     /// Not converted yet: its handler checks, and a hidden room is still the
@@ -693,8 +693,8 @@ pub mod desk {
 
     /// Not converted yet: its handler checks, and a hidden room is still the
     /// service's 404, which the designation attaches here too.
-    pub trait RenameRoomOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn rename_room(&self, input: RenameRoomInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<RenameRoomOutput>> + Send;
+    pub trait RenameRoomOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn rename_room(&self, input: RenameRoomInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<RenameRoomOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     /// The caller's home workspace, which the handler checks it may read.
@@ -733,8 +733,8 @@ pub mod desk {
     }
 
     /// The caller's home workspace, which the handler checks it may read.
-    pub trait WhoamiOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn whoami(&self, input: WhoamiInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<WhoamiOutput>> + Send;
+    pub trait WhoamiOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn whoami(&self, input: WhoamiInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<WhoamiOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     fn classify<'a>(error: &'a (dyn ::std::error::Error + 'static)) -> ::std::option::Option<&'a dyn ::crucible_server_runtime_rust::__generated::ModelledError> {

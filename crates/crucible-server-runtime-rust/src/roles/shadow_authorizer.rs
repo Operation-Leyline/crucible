@@ -124,7 +124,8 @@ impl<P: Authorizer, C: Authorizer> ShadowAuthorizer<P, C> {
     }
 }
 
-#[async_trait::async_trait]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 impl<P: Authorizer, C: Authorizer> Authorizer for ShadowAuthorizer<P, C> {
     async fn decide(
         &self,

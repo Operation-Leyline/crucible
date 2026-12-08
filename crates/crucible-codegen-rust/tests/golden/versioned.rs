@@ -664,8 +664,8 @@ pub mod shop {
         type Output = model::DeleteItemOutput;
     }
 
-    pub trait DeleteItemOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn delete_item(&self, input: DeleteItemInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<DeleteItemOutput>> + Send;
+    pub trait DeleteItemOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn delete_item(&self, input: DeleteItemInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<DeleteItemOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct GetItem;
@@ -702,8 +702,8 @@ pub mod shop {
         type Output = model::GetItemOutput;
     }
 
-    pub trait GetItemOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn get_item(&self, input: GetItemInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetItemOutput>> + Send;
+    pub trait GetItemOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn get_item(&self, input: GetItemInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetItemOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     /// One label. Added in v4, and served at every release.
@@ -741,8 +741,8 @@ pub mod shop {
     }
 
     /// One label. Added in v4, and served at every release.
-    pub trait GetLabelOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn get_label(&self, input: GetLabelInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetLabelOutput>> + Send;
+    pub trait GetLabelOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn get_label(&self, input: GetLabelInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetLabelOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct ListItems;
@@ -780,8 +780,8 @@ pub mod shop {
         type Output = model::ListItemsOutput;
     }
 
-    pub trait ListItemsOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn list_items(&self, input: ListItemsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListItemsOutput>> + Send;
+    pub trait ListItemsOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn list_items(&self, input: ListItemsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListItemsOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     /// Every label on the shelf, and the kinds of item they mark. Added in v3,
@@ -823,8 +823,8 @@ pub mod shop {
     /// Every label on the shelf, and the kinds of item they mark. Added in v3,
     /// it reaches v1 and v2 clients too (decision 51), its kinds as they know
     /// them.
-    pub trait ListLabelsOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn list_labels(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListLabelsOutput>> + Send;
+    pub trait ListLabelsOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn list_labels(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListLabelsOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     /// Replaces a label. Added in v4: its input reaches `Label`, so the
@@ -867,8 +867,8 @@ pub mod shop {
     /// Replaces a label. Added in v4: its input reaches `Label`, so the
     /// migration to v4 converts a size older clients send, as well as one
     /// they receive.
-    pub trait PutLabelOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn put_label(&self, input: PutLabelInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<PutLabelOutput>> + Send;
+    pub trait PutLabelOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn put_label(&self, input: PutLabelInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<PutLabelOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     /// A payment processor's delivery (decision 81). The processor names no
@@ -911,8 +911,8 @@ pub mod shop {
     /// A payment processor's delivery (decision 81). The processor names no
     /// release of the shop: it is served at the current one, v4, whatever the
     /// service does with a client's request that names none.
-    pub trait RecordPaymentOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn record_payment(&self, input: RecordPaymentInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<RecordPaymentOutput>> + Send;
+    pub trait RecordPaymentOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn record_payment(&self, input: RecordPaymentInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<RecordPaymentOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     fn classify<'a>(error: &'a (dyn ::std::error::Error + 'static)) -> ::std::option::Option<&'a dyn ::crucible_server_runtime_rust::__generated::ModelledError> {
@@ -1749,8 +1749,8 @@ pub mod shop {
                 type Output = model::CountItemsOutput;
             }
 
-            pub trait CountItemsOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn count_items(&self, input: CountItemsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<CountItemsOutput>> + Send;
+            pub trait CountItemsOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn count_items(&self, input: CountItemsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<CountItemsOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             pub struct DeleteItem;
@@ -1786,8 +1786,8 @@ pub mod shop {
                 type Output = model::DeleteItemOutput;
             }
 
-            pub trait DeleteItemOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn delete_item(&self, input: DeleteItemInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<DeleteItemOutput>> + Send;
+            pub trait DeleteItemOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn delete_item(&self, input: DeleteItemInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<DeleteItemOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             pub struct GetItem;
@@ -1824,8 +1824,8 @@ pub mod shop {
                 type Output = model::GetItemOutput;
             }
 
-            pub trait GetItemOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn get_item(&self, input: GetItemInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetItemOutput>> + Send;
+            pub trait GetItemOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn get_item(&self, input: GetItemInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetItemOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             /// One label. Added in v4, and served at every release.
@@ -1862,8 +1862,8 @@ pub mod shop {
             }
 
             /// One label. Added in v4, and served at every release.
-            pub trait GetLabelOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn get_label(&self, input: GetLabelInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetLabelOutput>> + Send;
+            pub trait GetLabelOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn get_label(&self, input: GetLabelInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetLabelOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             pub struct ListItems;
@@ -1900,8 +1900,8 @@ pub mod shop {
                 type Output = model::ListItemsOutput;
             }
 
-            pub trait ListItemsOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn list_items(&self, input: ListItemsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListItemsOutput>> + Send;
+            pub trait ListItemsOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn list_items(&self, input: ListItemsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListItemsOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             /// Every label on the shelf, and the kinds of item they mark. Added in v3,
@@ -1942,8 +1942,8 @@ pub mod shop {
             /// Every label on the shelf, and the kinds of item they mark. Added in v3,
             /// it reaches v1 and v2 clients too (decision 51), its kinds as they know
             /// them.
-            pub trait ListLabelsOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn list_labels(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListLabelsOutput>> + Send;
+            pub trait ListLabelsOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn list_labels(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListLabelsOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             /// Replaces a label. Added in v4: its input reaches `Label`, so the
@@ -1985,8 +1985,8 @@ pub mod shop {
             /// Replaces a label. Added in v4: its input reaches `Label`, so the
             /// migration to v4 converts a size older clients send, as well as one
             /// they receive.
-            pub trait PutLabelOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn put_label(&self, input: PutLabelInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<PutLabelOutput>> + Send;
+            pub trait PutLabelOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn put_label(&self, input: PutLabelInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<PutLabelOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             /// A payment processor's delivery (decision 81). The processor names no
@@ -2028,8 +2028,8 @@ pub mod shop {
             /// A payment processor's delivery (decision 81). The processor names no
             /// release of the shop: it is served at the current one, v4, whatever the
             /// service does with a client's request that names none.
-            pub trait RecordPaymentOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn record_payment(&self, input: RecordPaymentInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<RecordPaymentOutput>> + Send;
+            pub trait RecordPaymentOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn record_payment(&self, input: RecordPaymentInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<RecordPaymentOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             fn classify<'a>(error: &'a (dyn ::std::error::Error + 'static)) -> ::std::option::Option<&'a dyn ::crucible_server_runtime_rust::__generated::ModelledError> {
@@ -2168,11 +2168,11 @@ pub mod shop {
             /// The hooks the migration from `v1` to `v2` declares: the
             /// conversions the framework cannot write itself. `operations(..)`
             /// requires them; a split builder registers them with `v1_migration`.
-            pub trait Migration: Send + Sync + 'static {
+            pub trait Migration: ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
                 /// `require ListItemsInput.sort by hook`: the value an older request could not send, from the rest of it.
                 ///
                 /// Needed by `ListItems`.
-                fn require_list_items_input_sort(&self, value: super::v1::ListItemsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<::std::string::String>> + Send;
+                fn require_list_items_input_sort(&self, value: super::v1::ListItemsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<::std::string::String>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
         }
 
@@ -2873,8 +2873,8 @@ pub mod shop {
                 type Output = model::CountItemsOutput;
             }
 
-            pub trait CountItemsOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn count_items(&self, input: CountItemsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<CountItemsOutput>> + Send;
+            pub trait CountItemsOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn count_items(&self, input: CountItemsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<CountItemsOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             pub struct DeleteItem;
@@ -2910,8 +2910,8 @@ pub mod shop {
                 type Output = model::DeleteItemOutput;
             }
 
-            pub trait DeleteItemOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn delete_item(&self, input: DeleteItemInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<DeleteItemOutput>> + Send;
+            pub trait DeleteItemOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn delete_item(&self, input: DeleteItemInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<DeleteItemOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             pub struct GetItem;
@@ -2948,8 +2948,8 @@ pub mod shop {
                 type Output = model::GetItemOutput;
             }
 
-            pub trait GetItemOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn get_item(&self, input: GetItemInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetItemOutput>> + Send;
+            pub trait GetItemOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn get_item(&self, input: GetItemInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetItemOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             /// One label. Added in v4, and served at every release.
@@ -2986,8 +2986,8 @@ pub mod shop {
             }
 
             /// One label. Added in v4, and served at every release.
-            pub trait GetLabelOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn get_label(&self, input: GetLabelInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetLabelOutput>> + Send;
+            pub trait GetLabelOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn get_label(&self, input: GetLabelInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetLabelOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             pub struct ListItems;
@@ -3024,8 +3024,8 @@ pub mod shop {
                 type Output = model::ListItemsOutput;
             }
 
-            pub trait ListItemsOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn list_items(&self, input: ListItemsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListItemsOutput>> + Send;
+            pub trait ListItemsOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn list_items(&self, input: ListItemsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListItemsOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             /// Every label on the shelf, and the kinds of item they mark. Added in v3,
@@ -3066,8 +3066,8 @@ pub mod shop {
             /// Every label on the shelf, and the kinds of item they mark. Added in v3,
             /// it reaches v1 and v2 clients too (decision 51), its kinds as they know
             /// them.
-            pub trait ListLabelsOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn list_labels(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListLabelsOutput>> + Send;
+            pub trait ListLabelsOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn list_labels(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListLabelsOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             /// Replaces a label. Added in v4: its input reaches `Label`, so the
@@ -3109,8 +3109,8 @@ pub mod shop {
             /// Replaces a label. Added in v4: its input reaches `Label`, so the
             /// migration to v4 converts a size older clients send, as well as one
             /// they receive.
-            pub trait PutLabelOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn put_label(&self, input: PutLabelInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<PutLabelOutput>> + Send;
+            pub trait PutLabelOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn put_label(&self, input: PutLabelInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<PutLabelOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             /// A payment processor's delivery (decision 81). The processor names no
@@ -3152,8 +3152,8 @@ pub mod shop {
             /// A payment processor's delivery (decision 81). The processor names no
             /// release of the shop: it is served at the current one, v4, whatever the
             /// service does with a client's request that names none.
-            pub trait RecordPaymentOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn record_payment(&self, input: RecordPaymentInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<RecordPaymentOutput>> + Send;
+            pub trait RecordPaymentOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn record_payment(&self, input: RecordPaymentInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<RecordPaymentOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             fn classify<'a>(error: &'a (dyn ::std::error::Error + 'static)) -> ::std::option::Option<&'a dyn ::crucible_server_runtime_rust::__generated::ModelledError> {
@@ -3292,9 +3292,9 @@ pub mod shop {
             /// The hooks the migration from `v2` to `v3` declares: the
             /// conversions the framework cannot write itself. `operations(..)`
             /// requires them; a split builder registers them with `v2_migration`.
-            pub trait Migration: Send + Sync + 'static {
+            pub trait Migration: ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
                 /// Serves `CountItems`, which the next version removed, for this version and older.
-                fn count_items(&self, input: super::v2::CountItemsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<super::v2::CountItemsOutput>> + Send;
+                fn count_items(&self, input: super::v2::CountItemsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<super::v2::CountItemsOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
 
                 /// `retype DeleteItemOutput.deleted`: a response's value, as this version's clients read it.
                 ///
@@ -3973,8 +3973,8 @@ pub mod shop {
                 type Output = model::DeleteItemOutput;
             }
 
-            pub trait DeleteItemOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn delete_item(&self, input: DeleteItemInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<DeleteItemOutput>> + Send;
+            pub trait DeleteItemOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn delete_item(&self, input: DeleteItemInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<DeleteItemOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             pub struct GetItem;
@@ -4010,8 +4010,8 @@ pub mod shop {
                 type Output = model::GetItemOutput;
             }
 
-            pub trait GetItemOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn get_item(&self, input: GetItemInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetItemOutput>> + Send;
+            pub trait GetItemOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn get_item(&self, input: GetItemInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetItemOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             /// One label. Added in v4, and served at every release.
@@ -4048,8 +4048,8 @@ pub mod shop {
             }
 
             /// One label. Added in v4, and served at every release.
-            pub trait GetLabelOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn get_label(&self, input: GetLabelInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetLabelOutput>> + Send;
+            pub trait GetLabelOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn get_label(&self, input: GetLabelInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetLabelOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             pub struct ListItems;
@@ -4086,8 +4086,8 @@ pub mod shop {
                 type Output = model::ListItemsOutput;
             }
 
-            pub trait ListItemsOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn list_items(&self, input: ListItemsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListItemsOutput>> + Send;
+            pub trait ListItemsOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn list_items(&self, input: ListItemsInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListItemsOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             /// Every label on the shelf, and the kinds of item they mark. Added in v3,
@@ -4128,8 +4128,8 @@ pub mod shop {
             /// Every label on the shelf, and the kinds of item they mark. Added in v3,
             /// it reaches v1 and v2 clients too (decision 51), its kinds as they know
             /// them.
-            pub trait ListLabelsOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn list_labels(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListLabelsOutput>> + Send;
+            pub trait ListLabelsOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn list_labels(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListLabelsOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             /// Replaces a label. Added in v4: its input reaches `Label`, so the
@@ -4171,8 +4171,8 @@ pub mod shop {
             /// Replaces a label. Added in v4: its input reaches `Label`, so the
             /// migration to v4 converts a size older clients send, as well as one
             /// they receive.
-            pub trait PutLabelOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn put_label(&self, input: PutLabelInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<PutLabelOutput>> + Send;
+            pub trait PutLabelOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn put_label(&self, input: PutLabelInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<PutLabelOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             /// A payment processor's delivery (decision 81). The processor names no
@@ -4214,8 +4214,8 @@ pub mod shop {
             /// A payment processor's delivery (decision 81). The processor names no
             /// release of the shop: it is served at the current one, v4, whatever the
             /// service does with a client's request that names none.
-            pub trait RecordPaymentOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-                fn record_payment(&self, input: RecordPaymentInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<RecordPaymentOutput>> + Send;
+            pub trait RecordPaymentOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+                fn record_payment(&self, input: RecordPaymentInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<RecordPaymentOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
             }
 
             fn classify<'a>(error: &'a (dyn ::std::error::Error + 'static)) -> ::std::option::Option<&'a dyn ::crucible_server_runtime_rust::__generated::ModelledError> {
@@ -4347,7 +4347,7 @@ pub mod shop {
             /// The hooks the migration from `v3` to `v4` declares: the
             /// conversions the framework cannot write itself. `operations(..)`
             /// requires them; a split builder registers them with `v3_migration`.
-            pub trait Migration: Send + Sync + 'static {
+            pub trait Migration: ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
                 /// `retype Label.size`: a response's value, as this version's clients read it.
                 ///
                 /// Needed by `GetItem`, `GetLabel`, `ListLabels` and `PutLabel`.
@@ -4540,13 +4540,13 @@ pub mod shop {
         }
 
         #[allow(unused_variables)]
-        fn hooks<S: Migrations + Send + Sync + 'static>(builder: ::crucible_server_runtime_rust::__generated::OperationsBuilder, implementation: ::std::sync::Arc<S>) -> ::crucible_server_runtime_rust::__generated::OperationsBuilder {
+        fn hooks<S: Migrations + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static>(builder: ::crucible_server_runtime_rust::__generated::OperationsBuilder, implementation: ::std::sync::Arc<S>) -> ::crucible_server_runtime_rust::__generated::OperationsBuilder {
             v3_hooks(v2_hooks(v1_hooks(builder, implementation.clone()), implementation.clone()), implementation.clone())
         }
 
         impl super::OperationsBuilder {
             /// Serves every migration's hooks with one implementation.
-            pub fn migrations<S: Migrations + Send + Sync + 'static>(self, implementation: ::std::sync::Arc<S>) -> Self {
+            pub fn migrations<S: Migrations + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static>(self, implementation: ::std::sync::Arc<S>) -> Self {
                 Self(hooks(self.0, implementation))
             }
 

@@ -96,8 +96,13 @@ documents.
 `Crucible::builder` takes the operation registry produced by the generated
 service module. `Crucible::{invoke, invoke_json, invoke_json_with}` support
 direct calls, `handle` serves an HTTP request, and `into_router` integrates with
-Axum. Generated `operations` and per-operation registration setters remain the
-service's entry points for registering implementations.
+Axum (on native targets). `Body` and `Response` alias `axum::body::Body` and
+`axum::response::Response` on native targets and provide an unsync boxed HTTP
+body (`http::Response<Body>`) on `wasm32`. `MaybeSend` and `MaybeSendSync`
+capture the target-conditional thread-safety bounds (`Send` / `Send + Sync` on
+native targets; unrestricted on single-threaded `wasm32`). Generated
+`operations` and per-operation registration setters remain the service's entry
+points for registering implementations.
 
 `Builder` provides the following configuration methods:
 
@@ -107,10 +112,10 @@ service's entry points for registering implementations.
 | Operation-aware extensions | `operation_middleware`, `operation_middlewares` |
 | Decoded invocation extensions | `interceptor`, `interceptors` |
 | Wire protocol selection | `protocol`, `protocols`, `defaults` |
-| MCP serving | `mcp` |
-| Local API explorer (optional `explorer` feature) | `explorer` |
+| MCP serving (unconditional on native; optional `mcp` feature on `wasm32`) | `mcp` |
+| Local API explorer (optional `explorer` feature, native) | `explorer` |
 | Error normalization | `exception_translator`, `on_rejection` |
-| Hosting integration | `tower_layer`, `request_id` |
+| Hosting integration | `tower_layer` (native), `request_id`, `request_id_generator`, `clock` (`wasm32`) |
 | API versions ([docs](api-versions.md)) | `api_version` |
 | Request limits | `body_limit`, `operation_body_limit`, `body_limits` |
 | Response streams ([guide](streaming.md)) | `stream_options` |

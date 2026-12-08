@@ -251,8 +251,8 @@ pub mod desk {
         type Output = ();
     }
 
-    pub trait CloseWorkspaceOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn close_workspace(&self, input: CloseWorkspaceInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<()>> + Send;
+    pub trait CloseWorkspaceOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn close_workspace(&self, input: CloseWorkspaceInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<()>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct EditNote;
@@ -298,8 +298,8 @@ pub mod desk {
         type Output = ();
     }
 
-    pub trait EditNoteOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn edit_note(&self, input: EditNoteInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<()>> + Send;
+    pub trait EditNoteOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn edit_note(&self, input: EditNoteInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<()>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct GetNote;
@@ -345,8 +345,8 @@ pub mod desk {
         type Output = ();
     }
 
-    pub trait GetNoteOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn get_note(&self, input: GetNoteInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<()>> + Send;
+    pub trait GetNoteOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn get_note(&self, input: GetNoteInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<()>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct GetWorkspace;
@@ -391,8 +391,8 @@ pub mod desk {
         type Output = ();
     }
 
-    pub trait GetWorkspaceOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn get_workspace(&self, input: GetWorkspaceInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<()>> + Send;
+    pub trait GetWorkspaceOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn get_workspace(&self, input: GetWorkspaceInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<()>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     fn classify<'a>(error: &'a (dyn ::std::error::Error + 'static)) -> ::std::option::Option<&'a dyn ::crucible_server_runtime_rust::__generated::ModelledError> {

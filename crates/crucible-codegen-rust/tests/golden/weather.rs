@@ -812,8 +812,8 @@ pub mod weather {
         type Output = model::CreateCityOutput;
     }
 
-    pub trait CreateCityOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn create_city(&self, input: CreateCityInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<CreateCityOutput>> + Send;
+    pub trait CreateCityOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn create_city(&self, input: CreateCityInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<CreateCityOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct GetCity;
@@ -852,8 +852,8 @@ pub mod weather {
         type Output = model::GetCityOutput;
     }
 
-    pub trait GetCityOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn get_city(&self, input: GetCityInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetCityOutput>> + Send;
+    pub trait GetCityOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn get_city(&self, input: GetCityInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetCityOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct GetCityPhoto;
@@ -890,8 +890,8 @@ pub mod weather {
         type Output = model::GetCityPhotoOutput;
     }
 
-    pub trait GetCityPhotoOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn get_city_photo(&self, input: GetCityPhotoInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetCityPhotoOutput>> + Send;
+    pub trait GetCityPhotoOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn get_city_photo(&self, input: GetCityPhotoInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<GetCityPhotoOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct ListCities;
@@ -931,8 +931,8 @@ pub mod weather {
         type Output = model::ListCitiesOutput;
     }
 
-    pub trait ListCitiesOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn list_cities(&self, input: ListCitiesInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListCitiesOutput>> + Send;
+    pub trait ListCitiesOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn list_cities(&self, input: ListCitiesInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<ListCitiesOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     #[allow(clippy::deprecated_semver)]
@@ -969,8 +969,8 @@ pub mod weather {
         type Output = ();
     }
 
-    pub trait PingOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn ping(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<()>> + Send;
+    pub trait PingOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn ping(&self) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<()>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     /// Stores a city's photo exactly as sent.
@@ -1010,8 +1010,8 @@ pub mod weather {
     }
 
     /// Stores a city's photo exactly as sent.
-    pub trait PutCityPhotoOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn put_city_photo(&self, input: PutCityPhotoInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<PutCityPhotoOutput>> + Send;
+    pub trait PutCityPhotoOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn put_city_photo(&self, input: PutCityPhotoInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<PutCityPhotoOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     pub struct Status;
@@ -1043,8 +1043,8 @@ pub mod weather {
         type Output = model::StatusOutput;
     }
 
-    pub trait StatusOperation: ::crucible_server_runtime_rust::__generated::WithContext + Send + Sync + 'static {
-        fn status(&self, input: StatusInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<StatusOutput>> + Send;
+    pub trait StatusOperation: ::crucible_server_runtime_rust::__generated::WithContext + ::crucible_server_runtime_rust::__generated::MaybeSendSync + 'static {
+        fn status(&self, input: StatusInput) -> impl ::std::future::Future<Output = ::crucible_server_runtime_rust::__generated::Result<StatusOutput>> + ::crucible_server_runtime_rust::__generated::MaybeSend;
     }
 
     fn classify<'a>(error: &'a (dyn ::std::error::Error + 'static)) -> ::std::option::Option<&'a dyn ::crucible_server_runtime_rust::__generated::ModelledError> {

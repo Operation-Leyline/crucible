@@ -1,14 +1,19 @@
 //! Scopes prepare and request hooks without moving extensions between stages.
 use crate::operation::OperationInfo;
 use crate::operations::Operations;
-use crate::protocol::{Answers, Protocol, ProtocolMatch, Route};
+use crate::protocol::{Answers, OperationPredicate, Protocol, ProtocolMatch, Route};
 use crate::{
-    DecodedJob, Hook, Interceptor, Job, OperationAwareMiddleware, OperationJob, Prepare, Result,
+    DecodedJob, Hook, Interceptor, Job, MaybeSendSync, OperationAwareMiddleware, OperationJob,
+    Prepare, Response, Result,
 };
-use axum::response::Response;
+use bytes::Bytes;
+use http::request::Parts;
 use std::sync::Arc;
 
+#[cfg(not(target_arch = "wasm32"))]
 type Predicate = Arc<dyn Fn(&OperationInfo) -> bool + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+type Predicate = Arc<dyn Fn(&OperationInfo) -> bool>;
 pub struct Scoped<T> {
     inner: T,
     applies: Predicate,
@@ -50,7 +55,7 @@ macro_rules! scope_extension {
             }
             fn when(
                 self,
-                predicate: impl Fn(&OperationInfo) -> bool + Send + Sync + 'static,
+                predicate: impl Fn(&OperationInfo) -> bool + MaybeSendSync + 'static,
             ) -> Scoped<Self> {
                 Scoped {
                     inner: self,
@@ -140,44 +145,31 @@ impl<T: Protocol> Protocol for Scoped<T> {
     fn write_stream(&self, job: &Job, answers: &Answers<'_>) -> Response {
         self.inner.write_stream(job, answers)
     }
-    fn stream_item(
-        &self,
-        item: &dyn crate::operation::Output,
-        limit: usize,
-    ) -> Result<axum::body::Bytes> {
+    fn stream_item(&self, item: &dyn crate::operation::Output, limit: usize) -> Result<Bytes> {
         self.inner.stream_item(item, limit)
     }
-    fn stream_end(
-        &self,
-        job: &Job,
-        answers: &Answers<'_>,
-        limit: usize,
-    ) -> Result<axum::body::Bytes> {
+    fn stream_end(&self, job: &Job, answers: &Answers<'_>, limit: usize) -> Result<Bytes> {
         self.inner.stream_end(job, answers, limit)
     }
-    fn stream_heartbeat(&self) -> Option<axum::body::Bytes> {
+    fn stream_heartbeat(&self) -> Option<Bytes> {
         self.inner.stream_heartbeat()
     }
     fn fallback(&self) -> bool {
         self.inner.fallback()
     }
-    fn current_version_only(&self, request: &axum::http::request::Parts) -> bool {
+    fn current_version_only(&self, request: &Parts) -> bool {
         self.inner.current_version_only(request)
     }
     fn admit<'a>(&'a self, job: &'a mut Job) -> Hook<'a, Result<()>> {
         self.inner.admit(job)
     }
 
-    fn route(
-        &self,
-        request: &axum::http::request::Parts,
-        operations: &Operations,
-    ) -> Option<Route> {
+    fn route(&self, request: &Parts, operations: &Operations) -> Option<Route> {
         self.inner.route_scoped(request, operations, &*self.applies)
     }
     fn route_scoped(
         &self,
-        request: &axum::http::request::Parts,
+        request: &Parts,
         operations: &Operations,
         applies: &dyn Fn(&OperationInfo) -> bool,
     ) -> Option<Route> {
@@ -188,7 +180,7 @@ impl<T: Protocol> Protocol for Scoped<T> {
         &'a self,
         job: &'a mut Job,
         operations: &'a Operations,
-        applies: &'a (dyn Fn(&OperationInfo) -> bool + Send + Sync),
+        applies: &'a OperationPredicate<'a>,
     ) -> Hook<'a, Result<ProtocolMatch>> {
         Hook::wait(async move {
             self.inner
@@ -197,7 +189,7 @@ impl<T: Protocol> Protocol for Scoped<T> {
                 .await
         })
     }
-    fn owns(&self, request: &axum::http::request::Parts) -> bool {
+    fn owns(&self, request: &Parts) -> bool {
         self.inner.owns(request)
     }
     fn decode<'a>(&'a self, job: &'a mut Job) -> Hook<'a, Result<()>> {

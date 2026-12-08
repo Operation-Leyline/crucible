@@ -11,8 +11,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use axum::http::HeaderValue;
-use axum::http::request::Parts;
+use http::HeaderValue;
+use http::request::Parts;
 use serde_json::Value;
 
 use crate::error::Error;
@@ -127,9 +127,18 @@ pub enum Transform {
 
 /// A hook the service wrote, between one version's JSON and the next's.
 #[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
 pub type HookFn = Arc<dyn Fn(Value) -> HookFuture + Send + Sync>;
 #[doc(hidden)]
+#[cfg(target_arch = "wasm32")]
+pub type HookFn = Arc<dyn Fn(Value) -> HookFuture>;
+
+#[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
 pub type HookFuture = Pin<Box<dyn Future<Output = crate::Result<Value>> + Send>>;
+#[doc(hidden)]
+#[cfg(target_arch = "wasm32")]
+pub type HookFuture = Pin<Box<dyn Future<Output = crate::Result<Value>>>>;
 
 /// The hooks a service registered, by name.
 pub(crate) type Hooks = BTreeMap<&'static str, HookFn>;
@@ -187,7 +196,7 @@ pub struct Conversion {
 #[doc(hidden)]
 pub fn downgrade_to<E>(members: Value) -> Option<Error>
 where
-    E: serde::de::DeserializeOwned + std::error::Error + Send + Sync + 'static,
+    E: serde::de::DeserializeOwned + std::error::Error + crate::MaybeSendSync + 'static,
 {
     serde_json::from_value::<E>(members).ok().map(Error::new)
 }
@@ -412,26 +421,48 @@ fn visit(value: &mut Value, path: &[Seg], f: &mut dyn FnMut(&mut Value)) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 type Boxed<T> = Pin<Box<dyn Future<Output = crate::Result<T>> + Send>>;
+#[cfg(target_arch = "wasm32")]
+type Boxed<T> = Pin<Box<dyn Future<Output = crate::Result<T>>>>;
+
 /// The input of an older version, read as the current version's.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type Upgrade = Arc<dyn Fn(Box<dyn Input>) -> Boxed<Box<dyn Input>> + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type Upgrade = Arc<dyn Fn(Box<dyn Input>) -> Boxed<Box<dyn Input>>>;
+
 /// The current version's output, read as an older version's.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type Downgrade = Arc<
     dyn Fn(Box<dyn crate::operation::Output>) -> Boxed<Box<dyn crate::operation::Output>>
         + Send
         + Sync,
 >;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type Downgrade =
+    Arc<dyn Fn(Box<dyn crate::operation::Output>) -> Boxed<Box<dyn crate::operation::Output>>>;
+
+#[cfg(not(target_arch = "wasm32"))]
+type ErrorDowngradeFn = Arc<dyn Fn(Error) -> Error + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+type ErrorDowngradeFn = Arc<dyn Fn(Error) -> Error>;
+
 /// The current version's error, as an older version knows it.
 #[derive(Clone)]
 pub(crate) struct DowngradeError {
-    pub(crate) apply: Arc<dyn Fn(Error) -> Error + Send + Sync>,
+    pub(crate) apply: ErrorDowngradeFn,
     /// Streaming hooks and exception rules see the serving operation's
     /// declarations until the failure is converted for the requested one.
     pub(crate) stream_handler: Option<&'static crate::OperationInfo>,
 }
 
 /// Picks the version of a request that names none.
+#[cfg(not(target_arch = "wasm32"))]
 pub type Resolver = Arc<dyn Fn(&Parts) -> Option<String> + Send + Sync>;
+/// Picks the version of a request that names none.
+#[cfg(target_arch = "wasm32")]
+pub type Resolver = Arc<dyn Fn(&Parts) -> Option<String>>;
 
 /// How a request's version is settled when it names none.
 #[derive(Clone, Default)]

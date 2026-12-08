@@ -1,8 +1,8 @@
-use crate::{Hook, Job, Middleware, Prepare, Result};
-use axum::response::Response;
+use crate::{Hook, Job, MaybeSendSync, Middleware, Prepare, Response, Result};
 
-#[async_trait::async_trait]
-pub trait AsyncMiddleware: Send + Sync + 'static {
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+pub trait AsyncMiddleware: MaybeSendSync + 'static {
     async fn before(&self, request: &mut Job) -> Result<()> {
         let _ = request;
         Ok(())

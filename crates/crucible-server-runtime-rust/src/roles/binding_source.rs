@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::{Refusal, RoleBinding, Root, Unavailable};
-use crate::Context;
+use crate::{Context, MaybeSend, MaybeSendSync};
 
 /// What only the service knows, for [`RoleAuthorizer`](super::RoleAuthorizer):
 /// who the caller is and the role bindings it holds (docs/roles.md §7.2).
@@ -19,9 +19,9 @@ use crate::Context;
 /// Its methods are `async fn`s in the implementation (no `async_trait`):
 /// `RoleAuthorizer` is generic over the source, so their futures are not
 /// boxed per request. Each must be `Send`.
-pub trait BindingSource: Send + Sync + 'static {
+pub trait BindingSource: MaybeSendSync + 'static {
     /// The caller, as the service's authentication leaves it on the request.
-    type Principal: Clone + Send + Sync + 'static;
+    type Principal: Clone + MaybeSendSync + 'static;
 
     /// The caller of the request: by default the context's
     /// `Self::Principal` attribute. `None` is a wiring error (an
@@ -56,7 +56,7 @@ pub trait BindingSource: Send + Sync + 'static {
         principal: &Self::Principal,
         root: Root<'_>,
         fresh: bool,
-    ) -> impl Future<Output = Result<Arc<[RoleBinding]>, Unavailable>> + Send;
+    ) -> impl Future<Output = Result<Arc<[RoleBinding]>, Unavailable>> + MaybeSend;
 
     /// How a check no binding allows is refused, and a `filters` listing
     /// no binding shows anything of. `covered`: some binding whose role is

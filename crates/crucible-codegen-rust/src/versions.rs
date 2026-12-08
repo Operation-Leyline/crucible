@@ -369,7 +369,7 @@ pub(crate) fn emit(
                 .collect::<Vec<_>>()
                 .join("\n");
             body.push_str(&format!(
-                "\n/// The hooks the migration from `{}` to `{}` declares: the\n/// conversions the framework cannot write itself. `operations(..)`\n/// requires them; a split builder registers them with `{}_migration`.\npub trait Migration: Send + Sync + 'static {{\n{decls}}}\n",
+                "\n/// The hooks the migration from `{}` to `{}` declares: the\n/// conversions the framework cannot write itself. `operations(..)`\n/// requires them; a split builder registers them with `{}_migration`.\npub trait Migration: {RT}::MaybeSendSync + 'static {{\n{decls}}}\n",
                 version.name,
                 names[index + 1],
                 version_module(&version.name),
@@ -568,7 +568,7 @@ fn registration(service: &Service, methods: &Methods, diagnostics: &mut Diagnost
         ));
     }
     out.push_str(&format!(
-        "\n    #[allow(unused_variables)]\n    fn hooks<S: Migrations + Send + Sync + 'static>(builder: {RT}::OperationsBuilder, implementation: ::std::sync::Arc<S>) -> {RT}::OperationsBuilder {{\n        {register_all}\n    }}\n\n    impl super::OperationsBuilder {{\n        /// Serves every migration's hooks with one implementation.\n        pub fn migrations<S: Migrations + Send + Sync + 'static>(self, implementation: ::std::sync::Arc<S>) -> Self {{\n            Self(hooks(self.0, implementation))\n        }}\n{builder_methods}    }}\n"
+        "\n    #[allow(unused_variables)]\n    fn hooks<S: Migrations + {RT}::MaybeSendSync + 'static>(builder: {RT}::OperationsBuilder, implementation: ::std::sync::Arc<S>) -> {RT}::OperationsBuilder {{\n        {register_all}\n    }}\n\n    impl super::OperationsBuilder {{\n        /// Serves every migration's hooks with one implementation.\n        pub fn migrations<S: Migrations + {RT}::MaybeSendSync + 'static>(self, implementation: ::std::sync::Arc<S>) -> Self {{\n            Self(hooks(self.0, implementation))\n        }}\n{builder_methods}    }}\n"
     ));
     out
 }
@@ -630,7 +630,9 @@ fn hook_method(
     let (_, output_inner) = type_paths(models, current, output.0, output.1);
     let (returns, wait) = if is_async {
         (
-            format!("impl ::std::future::Future<Output = {RT}::Result<{output_inner}>> + Send"),
+            format!(
+                "impl ::std::future::Future<Output = {RT}::Result<{output_inner}>> + {RT}::MaybeSend"
+            ),
             ".await",
         )
     } else {
@@ -716,7 +718,7 @@ fn legacy(
         operation.name()
     );
     let signature = format!(
-        "    fn {method}(&self{param}) -> impl ::std::future::Future<Output = {RT}::Result<{output}>> + Send;\n"
+        "    fn {method}(&self{param}) -> impl ::std::future::Future<Output = {RT}::Result<{output}>> + {RT}::MaybeSend;\n"
     );
     let register = format!(
         "\n            .{add}::<{module}::{name}, S, _>({constant}, &{module}::SERVICE, implementation.clone(), {call})",

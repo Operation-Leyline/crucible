@@ -1,5 +1,5 @@
-use std::future::Future;
-use std::pin::Pin;
+use crate::MaybeSendSync;
+use crate::maybe_send::BoxFuture;
 
 use super::{PushError, Pusher};
 
@@ -7,17 +7,17 @@ use super::{PushError, Pusher};
 /// needs it. Implement it over the AWS SDK's `apigatewaymanagement` client:
 /// `post_to_connection` is `PostToConnection` and answers [`PushError::Gone`]
 /// for a `GoneException`; `delete_connection` is `DeleteConnection`.
-pub trait ManagementApi: Send + Sync + 'static {
+pub trait ManagementApi: MaybeSendSync + 'static {
     fn post_to_connection<'a>(
         &'a self,
         connection_id: &'a str,
         data: Vec<u8>,
-    ) -> Pin<Box<dyn Future<Output = Result<(), PushError>> + Send + 'a>>;
+    ) -> BoxFuture<'a, Result<(), PushError>>;
 
     fn delete_connection<'a>(
         &'a self,
         connection_id: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<(), PushError>> + Send + 'a>>;
+    ) -> BoxFuture<'a, Result<(), PushError>>;
 }
 
 /// A [`Pusher`] over the Management API: the typed sender's way to a
@@ -29,7 +29,7 @@ impl<M: ManagementApi> Pusher for ManagementApiPusher<M> {
         &'a self,
         connection_id: &'a str,
         text: String,
-    ) -> Pin<Box<dyn Future<Output = Result<(), PushError>> + Send + 'a>> {
+    ) -> BoxFuture<'a, Result<(), PushError>> {
         Box::pin(async move {
             // The API takes 128 KB and splits it into 32 KB frames itself.
             if text.len() > crucible_wire::channel::MAX_MESSAGE_BYTES {
@@ -43,10 +43,7 @@ impl<M: ManagementApi> Pusher for ManagementApiPusher<M> {
         })
     }
 
-    fn close<'a>(
-        &'a self,
-        connection_id: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<(), PushError>> + Send + 'a>> {
+    fn close<'a>(&'a self, connection_id: &'a str) -> BoxFuture<'a, Result<(), PushError>> {
         self.0.delete_connection(connection_id)
     }
 }
