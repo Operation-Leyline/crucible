@@ -56,6 +56,8 @@ version's section when it is prepared.
 
 ### Fixed
 
+- Fix TypeScript SDK content SHA-256 middleware on Firefox 128 ESR, including
+  bodiless requests and requests with payloads.
 - Ruby stream clients reject duplicate JSON keys with the strict parser from
   `json` 2.19.2 or later in the 2.x series. (#389)
 - Send JSON `null` with the payload `Content-Type` from C# SDKs when an unmarked document payload is explicitly null. (#537)
