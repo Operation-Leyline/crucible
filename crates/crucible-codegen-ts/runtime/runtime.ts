@@ -1415,16 +1415,22 @@ function stringField(body: Record<string, unknown>, name: string): string | unde
 }
 
 /**
- * Adds `x-amz-content-sha256` to a request with a body, and to every POST,
+ * Adds `x-amz-content-sha256` to a request with a nonempty body, and to every POST,
  * PUT and PATCH even without one (the empty body's digest): a front door
  * that signs requests to its origin needs the digest from the caller, and
  * may refuse a write method that arrives without it.
  */
 export const contentSha256: Middleware = async (request, next) => {
+  if (request.method === "GET" || request.method === "HEAD") return next(request);
   if (request.headers.has("x-amz-content-sha256")) return next(request);
   const writes = request.method === "POST" || request.method === "PUT" || request.method === "PATCH";
   if (request.body === null && !writes) return next(request);
-  const body = request.body === null ? null : await request.arrayBuffer();
+  // Older Firefox lacks Request.body even when arrayBuffer() can read a payload.
+  const bytes = request.body === null ? null : await request.arrayBuffer();
+  const hasBytes = bytes !== null && bytes.byteLength > 0;
+  // A null body would inherit the original body, which may be a consumed empty stream.
+  const body = hasBytes || request.bodyUsed ? bytes : null;
+  if (!hasBytes && !writes) return next(body === null ? request : new Request(request, { body }));
   const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", body ?? new ArrayBuffer(0)));
   const headers = new Headers(request.headers);
   headers.set("x-amz-content-sha256", Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join(""));
