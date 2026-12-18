@@ -17,6 +17,14 @@ version's section when it is prepared.
 
 ### Added
 
+- `crucible-test`, a dev-dependency crate of test helpers for services:
+  `conformance` holds every response to the compiled model (`Contract::check`,
+  `Contract::check_input`, and `ConformanceLayer`/`enforce` for an Axum router
+  or any Tower service); `auth` mints deterministic RS256/ES256/EdDSA test
+  tokens and negative cases and wraps `crucible-auth`'s API keys and
+  authenticators; `parity` runs an authorization matrix over every modelled
+  operation; `contracts` checks the `PageTokens` and `Idempotency` promises
+  through caller closures. Outside the stable surface while `0.x`.
 - Support `wasm32-unknown-unknown` (`?Send`) builds for `crucible-wire`,
   `crucible-server-runtime-rust`, and generated Rust server bindings
   (`crucible-codegen-rust`), with zero API or behavior changes on native

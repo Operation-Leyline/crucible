@@ -58,6 +58,7 @@ crucible-codegen-r = { version = "=0.10.1", path = "crates/crucible-codegen-r" }
 crucible-codegen-ruby = { version = "=0.10.1", path = "crates/crucible-codegen-ruby" }
 crucible-codegen-php = { version = "=0.10.1", path = "crates/crucible-codegen-php" }
 crucible-codegen-dart = { version = "=0.10.1", path = "crates/crucible-codegen-dart" }
+crucible-test = { version = "=0.10.1", path = "crates/crucible-test" }
 # Exact model numbers: the server's `DecimalValue` (crucible-wire) and the
 # IR's checks against it (crucible-ir) must be the same type.
 bigdecimal = "0.4.10"

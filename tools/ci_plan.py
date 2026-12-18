@@ -167,6 +167,11 @@ def affected_groups(paths):
             elif crate == "crucible-lsp":
                 # Editors only: its unit and protocol tests run in the Rust job.
                 selected.add("rust")
+            elif crate == "crucible-test":
+                # Test helpers a service takes as a dev-dependency: no runtime,
+                # generator or published output depends on it, and its own
+                # suites run in the Rust job.
+                selected.add("rust")
             elif crate in {"crucible-ir", "crucible-codegen-common"}:
                 selected.update(MODEL_GROUPS)
                 if path in {

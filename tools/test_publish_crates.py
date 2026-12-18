@@ -26,7 +26,7 @@ class PublishTests(TestCase):
     def test_workspace_order(self):
         plan = publish.build_plan(self.packages)
         names = [package["name"] for package in plan]
-        self.assertEqual(len(names), 36)
+        self.assertEqual(len(names), 37)
         self.assertEqual(names[:2], list(publish.FIRST))
         for name in ("crucible-cli", "crucible-lsp", "weather-service", "leyline-sdk-consumer"):
             self.assertNotIn(name, names)

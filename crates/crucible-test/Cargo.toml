@@ -1,0 +1,57 @@
+[package]
+name = "crucible-test"
+description = "Test helpers for Crucible services: model conformance, auth fixtures, authorization parity and pagination/idempotency contracts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+license-file.workspace = true
+# crucible-auth (jsonwebtoken 11) needs 1.88.
+rust-version = "1.88"
+publish.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+exclude.workspace = true
+
+[features]
+default = []
+# `Contract::from_package`: compile a `.cru` package directory in the test
+# itself. Off by default: a service usually has its compiled model already
+# (`crucible-model.json`), and the compiler is a large dependency.
+package = ["dep:crucible-lang"]
+
+[dependencies]
+crucible-ir = { workspace = true }
+crucible-lang = { workspace = true, optional = true }
+# test-support: the in-memory API-key store the auth fixtures wrap.
+crucible-auth = { version = "=0.10.1", path = "../crucible-auth", features = ["test-support"] }
+# Only for `FrameworkError`'s names and statuses, so the conformance check
+# accepts exactly what the framework answers outside a model.
+crucible-server-runtime-rust = { version = "=0.10.1", path = "../crucible-server-runtime-rust", default-features = false }
+# The runtime's header list framing, so a list header splits as it was written.
+crucible-wire = { workspace = true }
+axum = { version = "0.8", default-features = false }
+tower = { version = "0.5", default-features = false }
+http = "1"
+serde_json.workspace = true
+thiserror.workspace = true
+regex = "1"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+# Signing test tokens, with the backend crucible-auth verifies them with.
+jsonwebtoken = { version = "11.1", default-features = false, features = ["rust_crypto"] }
+# Seeded key generation, so a test's keys are the same on every run.
+rand = "0.8"
+rsa = "0.9"
+p256 = { version = "0.13", features = ["pkcs8"] }
+ed25519-dalek = { version = "2", features = ["pkcs8", "alloc"] }
+
+[dev-dependencies]
+crucible-lang = { path = "../crucible-lang" }
+tokio = { version = "1", features = ["rt", "macros"] }
+axum = { version = "0.8", default-features = false, features = ["json", "query"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+
+[lints]
+workspace = true

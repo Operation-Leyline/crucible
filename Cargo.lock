@@ -1076,6 +1076,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "crucible-test"
+version = "0.10.1"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "crucible-auth",
+ "crucible-ir",
+ "crucible-lang",
+ "crucible-server-runtime-rust",
+ "crucible-wire",
+ "ed25519-dalek",
+ "http",
+ "jsonwebtoken",
+ "p256",
+ "rand 0.8.8",
+ "regex",
+ "rsa",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "crucible-wire"
 version = "0.10.1"
 dependencies = [
