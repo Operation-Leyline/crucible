@@ -283,10 +283,10 @@ fn sample_snippets_name_the_generated_declarations() {
     let surface = assert_declared(&load("samples"), &options());
     let put = &surface.operations["example.samples#PutGraph"].snippet;
     assert!(put.contains("weather_json_parse(documents, "), "{put}");
-    assert!(put.contains("/* Sample values generated from the model's types and constraints. */"));
+    assert!(put.contains("/* Placeholder values generated from the model's types and constraints: replace them with your own before running. */"));
     let weather = assert_declared(&load("weather"), &options());
     let get = &weather.operations["example.weather#GetCity"].snippet;
-    assert!(get.contains("/* Values from the model's example \"Read a city\". */"));
+    assert!(get.contains("/* Placeholder values from the model's example \"Read a city\": replace them with your own before running. */"));
     assert!(get.contains("getenv(\"WEATHER_TOKEN\")"));
     assert!(get.contains("weather_error_as_not_found_error(&result.base)"));
 }

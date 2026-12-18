@@ -318,7 +318,7 @@ fn weather_snippets_spell_r_values() {
     let get = &weather.operations["example.weather#GetCity"].snippet;
     assert!(get.contains("token = function() Sys.getenv(\"WEATHER_TOKEN\")"));
     assert!(get.contains("endpoint = Sys.getenv(\"WEATHER_ENDPOINT\")"));
-    assert!(get.contains("# Values from the model's example \"Read a city\".\n"));
+    assert!(get.contains("# Placeholder values from the model's example \"Read a city\": replace them with your own before running.\n"));
     assert!(get.contains("  at = timestamp(1767323045)\n"));
     assert!(get.contains("  NotFoundError = function(error) {\n"));
     assert!(get.contains("error$metadata$status"));

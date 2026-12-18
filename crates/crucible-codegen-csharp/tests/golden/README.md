@@ -34,7 +34,7 @@ using var client = new WeatherClient(new ClientConfig
 
 ## Call an operation
 
-`GetCity` calls `GetCity`. Every operation has a method like it.
+`GetCity` calls `GetCity`. Every operation has a method like it. The call's input values are placeholders: replace them with your own, such as the IDs of your own resources, before running it.
 
 ```csharp
 using System;
@@ -48,7 +48,7 @@ using var client = new WeatherClient(new ClientConfig
     Token = _ => ValueTask.FromResult(Environment.GetEnvironmentVariable("WEATHER_TOKEN")),
 });
 
-// Values from the model's example "Read a city".
+// Placeholder values from the model's example "Read a city": replace them with your own before running.
 var input = new GetCityInput
 {
     CityId = "c-0a1b2c3d",
@@ -84,7 +84,7 @@ using var client = new WeatherClient(new ClientConfig
     Token = _ => ValueTask.FromResult(Environment.GetEnvironmentVariable("WEATHER_TOKEN")),
 });
 
-// Values from the model's example "List the first page".
+// Placeholder values from the model's example "List the first page": replace them with your own before running.
 var input = new ListCitiesInput
 {
     MaxResults = 2,

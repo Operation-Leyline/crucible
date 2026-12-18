@@ -630,6 +630,117 @@ fn an_sdk_guide_is_the_generated_readme_section_by_section() {
     }
 }
 
+/// A guide's call sends the model example's values, which read like real
+/// ones (an opaque resource ID): in every language, the guide's prose and
+/// the snippet's comment say they are placeholders to replace before
+/// running, as the token is read from the environment rather than written.
+#[cfg(feature = "all-clients")]
+#[test]
+fn a_guide_says_its_calls_values_are_placeholders() {
+    use crucible_codegen_common::snippet::PLACEHOLDER_SENTENCE;
+    let comment = "Placeholder values from the model's example \"Read a city\": replace them with your own before running.";
+    let service = common::load("weather");
+    for (language, client) in clients::clients() {
+        let surface = client.surface(&service, Audience::External).unwrap();
+        let guide = surface.guide.as_ref().unwrap();
+        let call = &guide
+            .sections
+            .iter()
+            .find(|section| section.id == "call")
+            .unwrap_or_else(|| panic!("{language}: no call section"))
+            .markdown;
+        assert!(call.contains(PLACEHOLDER_SENTENCE), "{language}: {call}");
+        assert!(call.contains(comment), "{language}: {call}");
+        // The comment is the language's own, on the line above the input.
+        let line = match language {
+            "python" => Some(format!("\n# {comment}\n")),
+            "ts" => Some(format!("\n// {comment}\n")),
+            "rust" => Some(format!("\n    // {comment}\n")),
+            _ => None,
+        };
+        if let Some(line) = line {
+            assert!(call.contains(&line), "{language}: {call}");
+        }
+    }
+    // An operation without input sets no value: nothing to replace.
+    let service = common::load("extended-types");
+    for (language, client) in clients::clients() {
+        let surface = client.surface(&service, Audience::External).unwrap();
+        let guide = surface.guide.as_ref().unwrap();
+        for section in &guide.sections {
+            assert!(
+                !section.markdown.contains("placeholder")
+                    && !section.markdown.contains("Placeholder"),
+                "{language}: {}",
+                section.markdown
+            );
+        }
+    }
+}
+
+/// The raw request's guide says the same of its command's values.
+#[test]
+fn the_raw_requests_call_says_its_values_are_placeholders() {
+    use crucible_codegen_common::snippet::PLACEHOLDER_SENTENCE;
+    let call = http_guide_section("weather", TS_AND_RUST, "call");
+    assert!(call.contains(PLACEHOLDER_SENTENCE), "{call}");
+    let call = http_guide_section("extended-types", TS_AND_RUST, "call");
+    assert!(!call.contains(PLACEHOLDER_SENTENCE), "{call}");
+
+    // `extended-types` with `operation` as its only operation: whether the
+    // SDK snippet sets a value, and the raw request's call section.
+    let raw_call = |operation: &str| {
+        let (_directory, path) = repository("extended-types", TS_AND_RUST);
+        let model = path.parent().unwrap().join("model");
+        fs::write(model.join("operations/service/Read.cru"), operation).unwrap();
+        let service = crucible_lang::load_service(&model).unwrap();
+        let sets =
+            crucible_codegen_common::snippet::call(&service, &service.operations[0]).sets_values();
+        let text = sdks::file(&sdk::load(&path).unwrap(), &service, Audience::External)
+            .unwrap()
+            .contents;
+        let document: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let call = document["http"]["guide"]["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|section| section["id"] == "call")
+            .unwrap()["markdown"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        (sets, call)
+    };
+
+    // Without an example, the command sends the whole sample, a long
+    // optional value too, which the SDK snippet leaves out: the command's
+    // own values decide.
+    let (sets, call) = raw_call(
+        "readonly operation Read {\n    http GET \"/types\"\n    input {\n        @query\n        \
+         note?: string { length 200..400 }\n    }\n    output {\n        mode?: Mode\n    }\n}\n",
+    );
+    assert!(!sets);
+    assert!(call.contains("note="), "{call}");
+    assert!(call.contains(PLACEHOLDER_SENTENCE), "{call}");
+
+    // An idempotency token is the client's to fill and is left out of the
+    // command, sampled or from an example: an input of only the token
+    // leaves nothing to replace.
+    let token = "operation Read {\n    http POST \"/types\"\n    input {\n        @token\n        \
+                 token?: string\n    }\n    output {\n        mode?: Mode\n    }\n";
+    for operation in [
+        format!("{token}}}\n"),
+        format!(
+            "{token}    example \"Only a token\" {{\n        input {{ token: \"t-1\" }}\n        \
+             output {{ }}\n    }}\n}}\n"
+        ),
+    ] {
+        let (sets, call) = raw_call(&operation);
+        assert!(!sets, "{operation}");
+        assert!(!call.contains(PLACEHOLDER_SENTENCE), "{operation}\n{call}");
+    }
+}
+
 /// A caller without an SDK gets a guide of the SDK guides' shape, written
 /// from the model: the headers the commands send, the call the SDK guides
 /// make with its response, the JSON of each type, and the wire's rules.

@@ -26,7 +26,7 @@ val client = WeatherClient(ClientConfig(token = { System.getenv("WEATHER_TOKEN")
 
 ## Call an operation
 
-`getCity` calls `GetCity`. Every operation has a method like it.
+`getCity` calls `GetCity`. Every operation has a method like it. The call's input values are placeholders: replace them with your own, such as the IDs of your own resources, before running it.
 
 ```kotlin
 import example.weather.ClientConfig
@@ -40,7 +40,7 @@ suspend fun main() {
     // The client sends Authorization: Bearer <token> and Crucible-Version: 2026-10-01 on every request.
     val client = WeatherClient(ClientConfig(token = { System.getenv("WEATHER_TOKEN") }))
 
-    // Values from the model's example "Read a city".
+    // Placeholder values from the model's example "Read a city": replace them with your own before running.
     val input = GetCityInput {
         cityId = "c-0a1b2c3d"
         at = Instant.parse("2026-01-02T03:04:05Z")
@@ -70,7 +70,7 @@ suspend fun main() {
     // The client sends Authorization: Bearer <token> and Crucible-Version: 2026-10-01 on every request.
     val client = WeatherClient(ClientConfig(token = { System.getenv("WEATHER_TOKEN") }))
 
-    // Values from the model's example "List the first page".
+    // Placeholder values from the model's example "List the first page": replace them with your own before running.
     val input = ListCitiesInput {
         maxResults = 2
         tags = listOf("coastal", "capital")

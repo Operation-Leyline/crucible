@@ -433,7 +433,7 @@ fn snippets_call_what_the_package_declares() {
     let get = &weather.operations["example.weather#GetCity"].snippet;
     assert!(get.contains("environment[\"WEATHER_TOKEN\"]"), "{get}");
     assert!(get.contains("environment[\"WEATHER_ENDPOINT\"]"), "{get}");
-    assert!(get.contains("// Values from the model's example \"Read a city\"."));
+    assert!(get.contains("// Placeholder values from the model's example \"Read a city\": replace them with your own before running."));
     assert!(get.contains("} catch let error as NotFoundError {"));
     // A generated-in endpoint is not read from the environment.
     let fixed = surface(

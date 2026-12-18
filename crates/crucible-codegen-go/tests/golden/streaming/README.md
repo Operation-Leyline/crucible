@@ -30,7 +30,7 @@ if err != nil {
 
 ## Call an operation
 
-`Publish` calls `Publish`. Every operation has a method like it.
+`Publish` calls `Publish`. Every operation has a method like it. The call's input values are placeholders: replace them with your own, such as the IDs of your own resources, before running it.
 
 ```go
 package main
@@ -56,7 +56,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// Sample values generated from the model's types and constraints.
+	// Placeholder values generated from the model's types and constraints: replace them with your own before running.
 	input := &streams.PublishInput{
 		Topic: "topic",
 	}

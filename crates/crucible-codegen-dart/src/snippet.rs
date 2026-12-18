@@ -211,20 +211,13 @@ fn imports(service: &Service, options: &Options, needs: &Needs) -> String {
     out
 }
 
-/// A comment introducing the input: which example it comes from.
+/// A comment introducing the input: which example it comes from, and that
+/// its values are placeholders to replace.
 fn provenance(call: &Call<'_>, input: &Node<'_>) -> String {
     if matches!(&input.kind, Kind::Structure(members) if members.is_empty()) {
         return String::new();
     }
-    match call.example {
-        Some(title) => format!(
-            "{INDENT}// Values from the model's example {}.\n",
-            comment_line(&format!("\"{title}\""))
-        ),
-        None => {
-            format!("{INDENT}// Sample values generated from the model's types and constraints.\n")
-        }
-    }
+    format!("{INDENT}// {}\n", comment_line(&call.provenance()))
 }
 
 /// The opening of `main`: the client, then the input, when there is one.

@@ -25,7 +25,7 @@ The service declares no authentication. `endpoint` is the service's base URL. Th
 
 ## Call an operation
 
-`countItems` calls `CountItems`. Every operation has a method like it.
+`countItems` calls `CountItems`. Every operation has a method like it. The call's input values are placeholders: replace them with your own, such as the IDs of your own resources, before running it.
 
 ```ts
 import { CountUnavailableException, ShopClient } from "@example/shop-v1";
@@ -34,7 +34,7 @@ import type * as models from "@example/shop-v1";
 // The client sends Crucible-Version: v1 on every request.
 const client = new ShopClient({ endpoint: process.env.SHOP_ENDPOINT });
 
-// Sample values generated from the model's types and constraints.
+// Placeholder values generated from the model's types and constraints: replace them with your own before running.
 const input: models.CountItemsInput = {
   shelf: "shelf",
 };

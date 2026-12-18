@@ -26,7 +26,7 @@ client = weather_client.WeatherClient(token=os.environ["WEATHER_TOKEN"])
 
 ## Call an operation
 
-`get_city` calls `GetCity`. Every operation has a method like it.
+`get_city` calls `GetCity`. Every operation has a method like it. The call's input values are placeholders: replace them with your own, such as the IDs of your own resources, before running it.
 
 ```python
 import os
@@ -37,7 +37,7 @@ import weather_client
 # The client sends Authorization: Bearer <token> and Crucible-Version: 2026-10-01 on every request.
 client = weather_client.WeatherClient(token=os.environ["WEATHER_TOKEN"])
 
-# Values from the model's example "Read a city".
+# Placeholder values from the model's example "Read a city": replace them with your own before running.
 request = weather_client.GetCityInput(
     city_id="c-0a1b2c3d",
     at=datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc),
@@ -64,7 +64,7 @@ import weather_client
 # The client sends Authorization: Bearer <token> and Crucible-Version: 2026-10-01 on every request.
 client = weather_client.WeatherClient(token=os.environ["WEATHER_TOKEN"])
 
-# Values from the model's example "List the first page".
+# Placeholder values from the model's example "List the first page": replace them with your own before running.
 request = weather_client.ListCitiesInput(
     max_results=2,
     tags=[

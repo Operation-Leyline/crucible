@@ -521,18 +521,12 @@ pub(crate) fn construct(service: &Service, options: &Options) -> String {
 }
 
 /// A comment introducing an input that sets members: which example its
-/// values come from.
+/// values come from, and that they are placeholders to replace.
 fn provenance(call: &Call<'_>, empty: bool) -> Option<String> {
     if empty {
         return None;
     }
-    Some(match call.example {
-        Some(title) => format!(
-            "/* Values from the model's example {}. */",
-            comment(&format!("\"{title}\""))
-        ),
-        None => "/* Sample values generated from the model's types and constraints. */".to_owned(),
-    })
+    Some(format!("/* {} */", comment(&call.provenance())))
 }
 
 /// Text inside a `/* */` comment: one line, which cannot close it.

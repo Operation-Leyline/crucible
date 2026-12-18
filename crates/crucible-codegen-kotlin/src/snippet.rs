@@ -315,7 +315,8 @@ pub(crate) fn construct(service: &Service, options: &Options, indent: &str) -> S
     }
 }
 
-/// A comment introducing the input: which example it comes from.
+/// A comment introducing the input: which example it comes from, and that
+/// its values are placeholders to replace.
 fn provenance(call: &Call<'_>) -> String {
     let empty = call
         .input
@@ -324,15 +325,10 @@ fn provenance(call: &Call<'_>) -> String {
     if empty {
         return String::new();
     }
-    match call.example {
-        Some(title) => format!(
-            "{INDENT}// Values from the model's example {}.\n",
-            crucible_codegen_common::docs::comment_line(&format!("\"{title}\""))
-        ),
-        None => {
-            format!("{INDENT}// Sample values generated from the model's types and constraints.\n")
-        }
-    }
+    format!(
+        "{INDENT}// {}\n",
+        crucible_codegen_common::docs::comment_line(&call.provenance())
+    )
 }
 
 /// Declares `input` in `body` and returns the call's argument.

@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use crucible_codegen_common::describe::Description;
 use crucible_codegen_common::docs::IDEMPOTENCY_TOKEN_NOTE;
 use crucible_codegen_common::guide::{Section, code_span, used_kinds};
-use crucible_codegen_common::snippet::{paginated, showcase};
+use crucible_codegen_common::snippet::{PLACEHOLDER_SENTENCE, paginated, showcase};
 use crucible_codegen_common::surface::Middleware;
 use crucible_ir::Protocol;
 use crucible_ir::ir::{
@@ -286,6 +286,11 @@ fn call(facts: &Facts) -> Option<Draft> {
         code_span(&format!("{} {}", operation.method, operation.uri)),
         fenced("sh", request["snippet"].as_str().unwrap_or_default()),
     );
+    // The command's values read like real ones; the SDK guides say the
+    // same of their snippets.
+    if sends_values(facts.service, operation) {
+        out.push_str(&format!("\n{}\n", PLACEHOLDER_SENTENCE));
+    }
     // The response of the example the command sends, else the sample's.
     let example = described["examples"]
         .as_array()
@@ -309,6 +314,34 @@ fn call(facts: &Facts) -> Option<Draft> {
         "\nEvery operation's page has its request, its response and a command like this one.",
     );
     Some(("call", "Call an operation", out))
+}
+
+/// Whether the operation's command sends an input value the reader
+/// supplies: a member its example sets, else any member of its input
+/// (the description's sample sets every one), less the idempotency and
+/// page tokens the command leaves out. Not the SDK snippet's input, which
+/// drops a long optional sampled value the command still sends.
+fn sends_values(service: &Service, operation: &Operation) -> bool {
+    let token = |name: &str| {
+        operation.idempotency_token.as_deref() == Some(name)
+            || operation
+                .paginated
+                .as_ref()
+                .is_some_and(|p| p.input_token == name)
+    };
+    match operation.examples.iter().find_map(|e| e.input.as_ref()) {
+        Some(input) => input
+            .as_object()
+            .is_some_and(|members| members.keys().any(|name| !token(name))),
+        None => operation
+            .input
+            .as_ref()
+            .and_then(|id| match service.shape(id) {
+                Some(Shape::Structure(shape)) => Some(shape),
+                _ => None,
+            })
+            .is_some_and(|shape| shape.members.iter().any(|m| !token(&m.name))),
+    }
 }
 
 /// The simple types, in the order the table lists them.

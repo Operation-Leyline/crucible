@@ -39,7 +39,7 @@ Future<void> main() async {
   final client = WeatherClient(ClientConfig(
     token: () => io.Platform.environment['WEATHER_TOKEN'],
   ));
-  // Values from the model's example "Read a city".
+  // Placeholder values from the model's example "Read a city": replace them with your own before running.
   final input = GetCityInput(
     cityId: "c-0a1b2c3d",
     at: Timestamp.parse("2026-01-02T03:04:05Z"),

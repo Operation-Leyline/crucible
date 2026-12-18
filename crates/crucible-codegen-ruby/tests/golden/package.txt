@@ -37,7 +37,7 @@ require 'weather_client'
 # The client sends Authorization: Bearer <token> and Crucible-Version: 2026-10-01 on every request.
 client = Weather::WeatherClient.new(Weather::Runtime::ClientConfig.new(endpoint: ENV.fetch('WEATHER_ENDPOINT'), token: -> { ENV.fetch('WEATHER_TOKEN') }))
 
-# Values from the model's example "Read a city".
+# Placeholder values from the model's example "Read a city": replace them with your own before running.
 input = Weather::GetCityInput.new(
   city_id: 'c-0a1b2c3d',
   at: Weather::Runtime::Timestamp.parse('2026-01-02T03:04:05Z'),
@@ -85,7 +85,7 @@ client = Weather::WeatherClient.new(Weather::Runtime::ClientConfig.new(endpoint:
 
 ## Call an operation
 
-`get_city` calls `GetCity`. Every operation has a method like it.
+`get_city` calls `GetCity`. Every operation has a method like it. The call's input values are placeholders: replace them with your own, such as the IDs of your own resources, before running it.
 
 ```ruby
 require 'weather_client'
@@ -93,7 +93,7 @@ require 'weather_client'
 # The client sends Authorization: Bearer <token> and Crucible-Version: 2026-10-01 on every request.
 client = Weather::WeatherClient.new(Weather::Runtime::ClientConfig.new(endpoint: ENV.fetch('WEATHER_ENDPOINT'), token: -> { ENV.fetch('WEATHER_TOKEN') }))
 
-# Values from the model's example "Read a city".
+# Placeholder values from the model's example "Read a city": replace them with your own before running.
 input = Weather::GetCityInput.new(
   city_id: 'c-0a1b2c3d',
   at: Weather::Runtime::Timestamp.parse('2026-01-02T03:04:05Z'),
@@ -119,7 +119,7 @@ require 'weather_client'
 # The client sends Authorization: Bearer <token> and Crucible-Version: 2026-10-01 on every request.
 client = Weather::WeatherClient.new(Weather::Runtime::ClientConfig.new(endpoint: ENV.fetch('WEATHER_ENDPOINT'), token: -> { ENV.fetch('WEATHER_TOKEN') }))
 
-# Values from the model's example "List the first page".
+# Placeholder values from the model's example "List the first page": replace them with your own before running.
 input = Weather::ListCitiesInput.new(
   max_results: 2,
   tags: [

@@ -38,7 +38,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .token(runtime::Token::fixed(std::env::var("WEATHER_TOKEN")?)),
     );
 
-    // Values from the model's example "Read a city".
+    // Placeholder values from the model's example "Read a city": replace them with your own before running.
     let input = GetCityInput::builder()
         .city_id("c-0a1b2c3d")
         .at(runtime::time::parse_date_time("2026-01-02T03:04:05Z").ok_or("an RFC 3339 instant")?)
