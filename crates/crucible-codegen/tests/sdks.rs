@@ -687,28 +687,20 @@ fn the_raw_requests_call_says_its_values_are_placeholders() {
     let call = http_guide_section("extended-types", TS_AND_RUST, "call");
     assert!(!call.contains(PLACEHOLDER_SENTENCE), "{call}");
 
-    // Without an example, the command sends the whole sample, a long
-    // optional value too, which the SDK snippet leaves out: the command's
-    // own values decide.
-    let (_directory, path) = repository("extended-types", TS_AND_RUST);
-    fs::write(
-        path.parent()
+    // `extended-types` with `operation` as its only operation: whether the
+    // SDK snippet sets a value, and the raw request's call section.
+    let raw_call = |operation: &str| {
+        let (_directory, path) = repository("extended-types", TS_AND_RUST);
+        let model = path.parent().unwrap().join("model");
+        fs::write(model.join("operations/service/Read.cru"), operation).unwrap();
+        let service = crucible_lang::load_service(&model).unwrap();
+        let sets =
+            crucible_codegen_common::snippet::call(&service, &service.operations[0]).sets_values();
+        let text = sdks::file(&sdk::load(&path).unwrap(), &service, Audience::External)
             .unwrap()
-            .join("model/operations/service/Read.cru"),
-        "readonly operation Read {\n    http GET \"/types\"\n    input {\n        @query\n        \
-         note?: string { length 200..400 }\n    }\n    output {\n        mode?: Mode\n    }\n}\n",
-    )
-    .unwrap();
-    let service = crucible_lang::load_service(&path.parent().unwrap().join("model")).unwrap();
-    // The SDK snippet's sample drops the long optional value.
-    let read = &service.operations[0];
-    assert!(!crucible_codegen_common::snippet::call(&service, read).sets_values());
-    let text = sdks::file(&sdk::load(&path).unwrap(), &service, Audience::External)
-        .unwrap()
-        .contents;
-    let document: serde_json::Value = serde_json::from_str(&text).unwrap();
-    let section = |sections: &serde_json::Value| {
-        sections
+            .contents;
+        let document: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let call = document["http"]["guide"]["sections"]
             .as_array()
             .unwrap()
             .iter()
@@ -716,11 +708,37 @@ fn the_raw_requests_call_says_its_values_are_placeholders() {
             .unwrap()["markdown"]
             .as_str()
             .unwrap()
-            .to_owned()
+            .to_owned();
+        (sets, call)
     };
-    let call = section(&document["http"]["guide"]["sections"]);
+
+    // Without an example, the command sends the whole sample, a long
+    // optional value too, which the SDK snippet leaves out: the command's
+    // own values decide.
+    let (sets, call) = raw_call(
+        "readonly operation Read {\n    http GET \"/types\"\n    input {\n        @query\n        \
+         note?: string { length 200..400 }\n    }\n    output {\n        mode?: Mode\n    }\n}\n",
+    );
+    assert!(!sets);
     assert!(call.contains("note="), "{call}");
     assert!(call.contains(PLACEHOLDER_SENTENCE), "{call}");
+
+    // An idempotency token is the client's to fill and is left out of the
+    // command, sampled or from an example: an input of only the token
+    // leaves nothing to replace.
+    let token = "operation Read {\n    http POST \"/types\"\n    input {\n        @token\n        \
+                 token?: string\n    }\n    output {\n        mode?: Mode\n    }\n";
+    for operation in [
+        format!("{token}}}\n"),
+        format!(
+            "{token}    example \"Only a token\" {{\n        input {{ token: \"t-1\" }}\n        \
+             output {{ }}\n    }}\n}}\n"
+        ),
+    ] {
+        let (sets, call) = raw_call(&operation);
+        assert!(!sets, "{operation}");
+        assert!(!call.contains(PLACEHOLDER_SENTENCE), "{operation}\n{call}");
+    }
 }
 
 /// A caller without an SDK gets a guide of the SDK guides' shape, written
