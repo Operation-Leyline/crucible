@@ -269,7 +269,7 @@ impl TestIssuer {
     /// [`malformed_bearers`], and tokens that are expired, not yet valid,
     /// for another audience or issuer, under a forged `kid`, signed by
     /// another key, unsigned, HMAC-confused, tampered with, or without a
-    /// subject.
+    /// subject or an expiry.
     pub fn negative_cases(&self, claims: &Claims) -> Vec<NegativeCase> {
         let mut cases = malformed_bearers(&self.mint(claims));
         let tokens = [

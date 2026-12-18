@@ -310,6 +310,22 @@ fn list_headers_split_as_the_runtime_frames_them() {
         FindingKind::Length,
         "header X-Printings",
     );
+    // Dates written quoted, as `join_header` quotes any item with a comma,
+    // split on the quotes instead.
+    let quoted = r#""Mon, 16 Dec 2019 23:48:18 GMT", "Tue, 17 Dec 2019 23:48:18 GMT""#;
+    assert_eq!(check("x-printings", quoted), vec![]);
+    only(
+        check(
+            "x-printings",
+            concat!(
+                r#""Mon, 16 Dec 2019 23:48:18 GMT", "Mon, 16 Dec 2019 23:48:18 GMT", "#,
+                r#""Mon, 16 Dec 2019 23:48:18 GMT", "Mon, 16 Dec 2019 23:48:18 GMT", "#,
+                r#""Mon, 16 Dec 2019 23:48:18 GMT""#,
+            ),
+        ),
+        FindingKind::Length,
+        "header X-Printings",
+    );
     // Other items are quoted when they hold a comma or a quote: one item.
     assert_eq!(
         check("x-labels", r#"fiction, "a, b", "say \"hi\"""#),
