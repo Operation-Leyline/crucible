@@ -686,6 +686,41 @@ fn the_raw_requests_call_says_its_values_are_placeholders() {
     assert!(call.contains(PLACEHOLDER_SENTENCE), "{call}");
     let call = http_guide_section("extended-types", TS_AND_RUST, "call");
     assert!(!call.contains(PLACEHOLDER_SENTENCE), "{call}");
+
+    // Without an example, the command sends the whole sample, a long
+    // optional value too, which the SDK snippet leaves out: the command's
+    // own values decide.
+    let (_directory, path) = repository("extended-types", TS_AND_RUST);
+    fs::write(
+        path.parent()
+            .unwrap()
+            .join("model/operations/service/Read.cru"),
+        "readonly operation Read {\n    http GET \"/types\"\n    input {\n        @query\n        \
+         note?: string { length 200..400 }\n    }\n    output {\n        mode?: Mode\n    }\n}\n",
+    )
+    .unwrap();
+    let service = crucible_lang::load_service(&path.parent().unwrap().join("model")).unwrap();
+    // The SDK snippet's sample drops the long optional value.
+    let read = &service.operations[0];
+    assert!(!crucible_codegen_common::snippet::call(&service, read).sets_values());
+    let text = sdks::file(&sdk::load(&path).unwrap(), &service, Audience::External)
+        .unwrap()
+        .contents;
+    let document: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let section = |sections: &serde_json::Value| {
+        sections
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|section| section["id"] == "call")
+            .unwrap()["markdown"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let call = section(&document["http"]["guide"]["sections"]);
+    assert!(call.contains("note="), "{call}");
+    assert!(call.contains(PLACEHOLDER_SENTENCE), "{call}");
 }
 
 /// A caller without an SDK gets a guide of the SDK guides' shape, written
