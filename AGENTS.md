@@ -78,6 +78,7 @@ omits them from published manifests rather than creating registry dependency cyc
 | `crucible-sdk-release` | SDK release channels (`docs/sdk-packaging.md`): reading the last release from inside its artifact (npm tarball, git tag tree, Pigeon's legacy records), the version rule, HTTPS-only downloads with origin-bound credentials, and resumable publishing with `publication.json` |
 | `crucible-codegen-cli` | IR → standalone service CLI package and typed Rust SDK dispatch |
 | `crucible-cli-runtime` | service CLI parsing, configuration, completion, and output; calls use `crucible-client-runtime-rust` |
+| `crucible-test` | dev-dependency test helpers for services: response conformance to the compiled model, `crucible-auth` credential fixtures, the authorization parity matrix, and pagination/idempotency contract checks; cloud-, store- and product-agnostic |
 
 `e2e/` is its own Cargo workspace: `weather-model` (a model package),
 `weather-service` (a service package that generates in `build.rs`, laid out

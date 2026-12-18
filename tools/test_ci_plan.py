@@ -139,6 +139,8 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(affected_groups(["crates/crucible-lang/src/lower.rs"]), SDK_GROUPS)
         self.assertEqual(affected_groups(["crates/crucible-lsp/src/server.rs"]), {"rust"})
         self.assertEqual(affected_groups(["crates/crucible-sdk-release/src/git.rs"]), {"rust"})
+        self.assertEqual(affected_groups(["crates/crucible-test/src/conformance/contract.rs"]), {"rust"})
+        self.assertEqual(affected_groups(["crates/crucible-test/tests/fixture/model/library.cru"]), {"rust"})
         self.assertEqual(affected_groups(["tools/package_lsp.py"]), {"rust", "e2e"})
 
     def test_onboarding_paths_keep_their_gates(self):

@@ -59,6 +59,7 @@ weather-service/    service package
   - [Unit Testing Operation Handlers Directly](#1-unit-testing-operation-handlers-directly)
   - [In-Process Pipeline Testing with invoke](#2-in-process-pipeline-testing-with-invoke)
   - [In-Process HTTP Testing with handle](#3-in-process-http-testing-with-handle)
+  - [Model and contract checks with crucible-test](#4-model-and-contract-checks-with-crucible-test)
 - [Clients](#clients)
 - [Performance](#performance)
 
@@ -2117,6 +2118,41 @@ async fn test_http_request_handling() {
     let response = service.handle(request).await;
     assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
 }
+```
+
+### 4. Model and contract checks with `crucible-test`
+
+The `crucible-test` crate, under `[dev-dependencies]`, checks a service
+against its own model and the framework's promises. It assumes no cloud,
+store or identity provider:
+
+- `conformance::Contract` holds every response to the compiled model: the
+  status, the declared errors, required members, no undeclared member or
+  `null`, and each value's type, length, range, pattern and enum. The
+  generated server validates what it decodes, not what it encodes, so this
+  catches a handler or translation that answers outside the model.
+  `ConformanceLayer` runs it on every response of a router or `Crucible`
+  service in a test build; `Contract::check` is the same check as a pure
+  function.
+- `auth` mints tokens with deterministic RS256, ES256 and EdDSA test keys,
+  pins them in a `JwtAuthenticator`, lists the credentials a verifier must
+  refuse (expired, wrong audience, forged `kid`, unsigned, malformed
+  `Authorization` headers), and wraps the in-memory API-key store.
+- `parity::Parity` asks every modelled operation as every test actor and
+  compares the answers with a table of expected verdicts. An operation the
+  table neither covers nor exempts with a reason fails the run.
+- `contracts::Pagination` and `contracts::Idempotency` check the
+  [pagination token](#pagination-tokens) and [idempotency
+  token](#idempotency-tokens) promises through closures over the service.
+
+```toml
+[dev-dependencies]
+crucible-test = { git = "https://github.com/Operation-Leyline/crucible", tag = "v0.10.1" }
+```
+
+```rust
+let contract = Contract::from_snapshot(&std::fs::read_to_string(model_json)?)?;
+let app = weather_service::service(state).into_router().layer(enforce_layer(contract));
 ```
 
 ## Clients
