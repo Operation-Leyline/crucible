@@ -27,7 +27,7 @@ WeatherClient client = new WeatherClient(config);
 
 ## Call an operation
 
-`getCity` calls `GetCity`. Every operation has a method like it.
+`getCity` calls `GetCity`. Every operation has a method like it. The call's input values are placeholders: replace them with your own, such as the IDs of your own resources, before running it.
 
 ```java
 import example.weather.ClientConfig;
@@ -44,7 +44,7 @@ public class GetCityExample {
         config.token = () -> System.getenv("WEATHER_TOKEN");
         WeatherClient client = new WeatherClient(config);
 
-        // Values from the model's example "Read a city".
+        // Placeholder values from the model's example "Read a city": replace them with your own before running.
         GetCityInput input = GetCityInput.builder()
             .cityId("c-0a1b2c3d")
             .at(Instant.parse("2026-01-02T03:04:05Z"))
@@ -81,7 +81,7 @@ public class ListCitiesPagesExample {
         config.token = () -> System.getenv("WEATHER_TOKEN");
         WeatherClient client = new WeatherClient(config);
 
-        // Values from the model's example "List the first page".
+        // Placeholder values from the model's example "List the first page": replace them with your own before running.
         ListCitiesInput input = ListCitiesInput.builder()
             .maxResults(2)
             .tags(List.of("coastal", "capital"))

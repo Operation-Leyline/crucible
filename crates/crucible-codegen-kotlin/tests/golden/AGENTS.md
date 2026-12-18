@@ -38,7 +38,7 @@ suspend fun main() {
     // The client sends Authorization: Bearer <token> and Crucible-Version: 2026-10-01 on every request.
     val client = WeatherClient(ClientConfig(token = { System.getenv("WEATHER_TOKEN") }))
 
-    // Values from the model's example "Read a city".
+    // Placeholder values from the model's example "Read a city": replace them with your own before running.
     val input = GetCityInput {
         cityId = "c-0a1b2c3d"
         at = Instant.parse("2026-01-02T03:04:05Z")

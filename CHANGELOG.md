@@ -64,6 +64,10 @@ version's section when it is prepared.
 
 ### Fixed
 
+- Generated SDK guides and call snippets, in every language, and the raw
+  request's guide say that the input values a call shows (from the model's
+  example or a generated sample) are placeholders to replace with the
+  reader's own, such as resource IDs, before running it.
 - Fix TypeScript SDK content SHA-256 middleware on Firefox 128 ESR, including
   bodiless requests and requests with payloads.
 - Ruby stream clients reject duplicate JSON keys with the strict parser from

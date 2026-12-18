@@ -36,7 +36,7 @@ let client = WeatherClient::new(
 
 ## Call an operation
 
-`get_city` calls `GetCity`. Every operation has a method like it.
+`get_city` calls `GetCity`. Every operation has a method like it. The call's input values are placeholders: replace them with your own, such as the IDs of your own resources, before running it.
 
 ```rust
 use weather_sdk::*;
@@ -49,7 +49,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .token(runtime::Token::fixed(std::env::var("WEATHER_TOKEN")?)),
     );
 
-    // Values from the model's example "Read a city".
+    // Placeholder values from the model's example "Read a city": replace them with your own before running.
     let input = GetCityInput::builder()
         .city_id("c-0a1b2c3d")
         .at(runtime::time::parse_date_time("2026-01-02T03:04:05Z").ok_or("an RFC 3339 instant")?)
@@ -104,7 +104,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .token(runtime::Token::fixed(std::env::var("WEATHER_TOKEN")?)),
     );
 
-    // Values from the model's example "List the first page".
+    // Placeholder values from the model's example "List the first page": replace them with your own before running.
     let input = ListCitiesInput::builder()
         .max_results(2)
         .tags(vec![

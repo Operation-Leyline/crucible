@@ -53,7 +53,7 @@ int main() {
     };
     sdk::WeatherClient client(config);
 
-    // Values from the model's example "Read a city".
+    // Placeholder values from the model's example "Read a city": replace them with your own before running.
     const sdk::models::GetCityInput input(
         "c-0a1b2c3d",
         sdk::runtime::Timestamp::parse("2026-01-02T03:04:05Z"));
@@ -162,7 +162,7 @@ sdk::WeatherClient client(config);
 
 ## Call an operation
 
-`get_city` calls `GetCity`. Every operation has a method like it.
+`get_city` calls `GetCity`. Every operation has a method like it. The call's input values are placeholders: replace them with your own, such as the IDs of your own resources, before running it.
 
 ```cpp
 #include "weather_client/client.hpp"
@@ -184,7 +184,7 @@ int main() {
     };
     sdk::WeatherClient client(config);
 
-    // Values from the model's example "Read a city".
+    // Placeholder values from the model's example "Read a city": replace them with your own before running.
     const sdk::models::GetCityInput input(
         "c-0a1b2c3d",
         sdk::runtime::Timestamp::parse("2026-01-02T03:04:05Z"));
@@ -226,7 +226,7 @@ int main() {
     };
     sdk::WeatherClient client(config);
 
-    // Values from the model's example "List the first page".
+    // Placeholder values from the model's example "List the first page": replace them with your own before running.
     const sdk::models::ListCitiesInput input(
         {},
         2,

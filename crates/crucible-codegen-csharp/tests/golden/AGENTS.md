@@ -40,7 +40,7 @@ using var client = new WeatherClient(new ClientConfig
     Token = _ => ValueTask.FromResult(Environment.GetEnvironmentVariable("WEATHER_TOKEN")),
 });
 
-// Values from the model's example "Read a city".
+// Placeholder values from the model's example "Read a city": replace them with your own before running.
 var input = new GetCityInput
 {
     CityId = "c-0a1b2c3d",

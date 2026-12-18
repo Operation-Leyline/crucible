@@ -307,7 +307,8 @@ pub(crate) fn construct(service: &Service, options: &Options) -> String {
     )
 }
 
-/// A comment introducing the input: which example it comes from.
+/// A comment introducing the input: which example it comes from, and that
+/// its values are placeholders to replace.
 fn provenance(call: &Call<'_>) -> String {
     let empty = call
         .input
@@ -316,10 +317,7 @@ fn provenance(call: &Call<'_>) -> String {
     if empty {
         return String::new();
     }
-    match call.example {
-        Some(title) => comment(&format!("Values from the model's example \"{title}\".")),
-        None => comment("Sample values generated from the model's types and constraints."),
-    }
+    comment(&call.provenance())
 }
 
 /// The operation's snippet, and its paginated variant where it pages.

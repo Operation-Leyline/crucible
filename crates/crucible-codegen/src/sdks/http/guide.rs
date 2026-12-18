@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use crucible_codegen_common::describe::Description;
 use crucible_codegen_common::docs::IDEMPOTENCY_TOKEN_NOTE;
 use crucible_codegen_common::guide::{Section, code_span, used_kinds};
-use crucible_codegen_common::snippet::{paginated, showcase};
+use crucible_codegen_common::snippet::{self, paginated, showcase};
 use crucible_codegen_common::surface::Middleware;
 use crucible_ir::Protocol;
 use crucible_ir::ir::{
@@ -286,6 +286,11 @@ fn call(facts: &Facts) -> Option<Draft> {
         code_span(&format!("{} {}", operation.method, operation.uri)),
         fenced("sh", request["snippet"].as_str().unwrap_or_default()),
     );
+    // The command's values read like real ones; the SDK guides say the
+    // same of their snippets.
+    if snippet::call(facts.service, operation).sets_values() {
+        out.push_str(&format!("\n{}\n", snippet::PLACEHOLDER_SENTENCE));
+    }
     // The response of the example the command sends, else the sample's.
     let example = described["examples"]
         .as_array()

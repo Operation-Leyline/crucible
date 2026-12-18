@@ -42,7 +42,7 @@ public class GetCityExample {
         config.token = () -> System.getenv("WEATHER_TOKEN");
         WeatherClient client = new WeatherClient(config);
 
-        // Values from the model's example "Read a city".
+        // Placeholder values from the model's example "Read a city": replace them with your own before running.
         GetCityInput input = GetCityInput.builder()
             .cityId("c-0a1b2c3d")
             .at(Instant.parse("2026-01-02T03:04:05Z"))

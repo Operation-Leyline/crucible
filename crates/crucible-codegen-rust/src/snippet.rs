@@ -220,16 +220,13 @@ fn provenance(call: &Call<'_>) -> String {
         .input
         .as_ref()
         .is_some_and(|node| matches!(&node.kind, Kind::Structure(members) if members.is_empty()));
-    match call.example {
-        _ if empty => String::new(),
-        Some(title) => format!(
-            "{INDENT}// Values from the model's example {}.\n",
-            crucible_codegen_common::docs::comment_line(&format!("\"{title}\""))
-        ),
-        None => {
-            format!("{INDENT}// Sample values generated from the model's types and constraints.\n")
-        }
+    if empty {
+        return String::new();
     }
+    format!(
+        "{INDENT}// {}\n",
+        crucible_codegen_common::docs::comment_line(&call.provenance())
+    )
 }
 
 /// The operation's snippet, and its paginated variant where it pages.

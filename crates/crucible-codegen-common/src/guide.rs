@@ -621,11 +621,18 @@ fn sections(service: &Service, surface: &Surface, guide: &Guide) -> Vec<Section>
         && let Some(entry) = surface.operations.get(&operation.id.to_string())
         && !entry.snippet.is_empty()
     {
+        // The snippet's input values are the model's example or sample,
+        // which read like real ones: the prose says they are placeholders.
+        let placeholders = if crate::snippet::call(service, operation).sets_values() {
+            format!(" {}", crate::snippet::PLACEHOLDER_SENTENCE)
+        } else {
+            String::new()
+        };
         out.push(section(
             "call",
             "Call an operation",
             format!(
-                "{} calls {}. Every operation has a method like it.\n\n{}",
+                "{} calls {}. Every operation has a method like it.{placeholders}\n\n{}",
                 code_span(&entry.method),
                 code_span(operation.name()),
                 code(&guide.fence, &entry.snippet)

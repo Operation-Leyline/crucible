@@ -30,7 +30,7 @@ import type * as models from "@example/streams";
 // The client sends Crucible-Version: 1 on every request.
 const client = new StreamsClient({ endpoint: process.env.STREAMS_ENDPOINT });
 
-// Sample values generated from the model's types and constraints.
+// Placeholder values generated from the model's types and constraints: replace them with your own before running.
 const input: models.PublishInput = {
   topic: "topic",
 };

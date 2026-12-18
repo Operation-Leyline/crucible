@@ -350,6 +350,42 @@ pub struct Call<'a> {
     pub bearer: bool,
 }
 
+impl Call<'_> {
+    /// Whether the snippet sets input values a reader must supply: the
+    /// operation has input, and the example or sample sets a member of it.
+    pub fn sets_values(&self) -> bool {
+        self.input.as_ref().is_some_and(
+            |node| !matches!(&node.kind, Kind::Structure(members) if members.is_empty()),
+        )
+    }
+
+    /// The comment introducing the snippet's input, as plain text each
+    /// language escapes for its comment syntax: where the values come
+    /// from, and that they are placeholders. An example's values read like
+    /// real ones (an opaque resource ID, an account name), so the comment
+    /// says to replace them, as the client's token is read from the
+    /// environment rather than written in.
+    pub fn provenance(&self) -> String {
+        match self.example {
+            Some(title) => format!(
+                "Placeholder values from the model's example \"{title}\": {PLACEHOLDER_ADVICE}"
+            ),
+            None => format!(
+                "Placeholder values generated from the model's types and constraints: \
+                 {PLACEHOLDER_ADVICE}"
+            ),
+        }
+    }
+}
+
+/// What a snippet's input comment asks of the reader.
+const PLACEHOLDER_ADVICE: &str = "replace them with your own before running.";
+
+/// The guide's sentence after a call it shows with input values: the
+/// values, identifiers above all, are the reader's to supply.
+pub const PLACEHOLDER_SENTENCE: &str = "The call's input values are placeholders: replace them with \
+     your own, such as the IDs of your own resources, before running it.";
+
 /// The snippet for `operation` of `service` (the projected service the
 /// client is generated from).
 pub fn call<'a>(service: &'a Service, operation: &'a Operation) -> Call<'a> {

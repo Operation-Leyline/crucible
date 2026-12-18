@@ -53,7 +53,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// Values from the model's example "Read a city".
+	// Placeholder values from the model's example "Read a city": replace them with your own before running.
 	input := &weather.GetCityInput{
 		CityId: "c-0a1b2c3d",
 		At:     weather.Some(time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)),

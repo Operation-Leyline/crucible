@@ -35,7 +35,7 @@ import weather_client
 # The client sends Authorization: Bearer <token> and Crucible-Version: 2026-10-01 on every request.
 client = weather_client.WeatherClient(token=os.environ["WEATHER_TOKEN"])
 
-# Values from the model's example "Read a city".
+# Placeholder values from the model's example "Read a city": replace them with your own before running.
 request = weather_client.GetCityInput(
     city_id="c-0a1b2c3d",
     at=datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc),

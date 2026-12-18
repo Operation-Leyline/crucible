@@ -30,7 +30,7 @@ import type * as models from "@example/shop-v1";
 // The client sends Crucible-Version: v1 on every request.
 const client = new ShopClient({ endpoint: process.env.SHOP_ENDPOINT });
 
-// Sample values generated from the model's types and constraints.
+// Placeholder values generated from the model's types and constraints: replace them with your own before running.
 const input: models.CountItemsInput = {
   shelf: "shelf",
 };

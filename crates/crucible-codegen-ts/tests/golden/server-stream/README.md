@@ -25,7 +25,7 @@ The service declares no authentication. `endpoint` is the service's base URL. Th
 
 ## Call an operation
 
-`publish` calls `Publish`. Every operation has a method like it.
+`publish` calls `Publish`. Every operation has a method like it. The call's input values are placeholders: replace them with your own, such as the IDs of your own resources, before running it.
 
 ```ts
 import { StreamsClient, ValidationError } from "@example/streams";
@@ -34,7 +34,7 @@ import type * as models from "@example/streams";
 // The client sends Crucible-Version: 1 on every request.
 const client = new StreamsClient({ endpoint: process.env.STREAMS_ENDPOINT });
 
-// Sample values generated from the model's types and constraints.
+// Placeholder values generated from the model's types and constraints: replace them with your own before running.
 const input: models.PublishInput = {
   topic: "topic",
 };

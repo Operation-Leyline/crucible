@@ -333,7 +333,8 @@ pub(crate) fn construct(service: &Service, options: &Options) -> String {
     format!("using var client = new {client}(new {config}\n{{\n{lines}}});\n")
 }
 
-/// A comment introducing the input: which example it comes from.
+/// A comment introducing the input: which example it comes from, and that
+/// its values are placeholders to replace.
 fn provenance(call: &Call<'_>) -> String {
     let empty = call
         .input
@@ -342,13 +343,10 @@ fn provenance(call: &Call<'_>) -> String {
     if empty {
         return String::new();
     }
-    match call.example {
-        Some(title) => format!(
-            "// Values from the model's example {}.\n",
-            crucible_codegen_common::docs::comment_line(&format!("\"{title}\""))
-        ),
-        None => "// Sample values generated from the model's types and constraints.\n".to_owned(),
-    }
+    format!(
+        "// {}\n",
+        crucible_codegen_common::docs::comment_line(&call.provenance())
+    )
 }
 
 /// The `using` lines: the `System` namespaces the program uses, then the

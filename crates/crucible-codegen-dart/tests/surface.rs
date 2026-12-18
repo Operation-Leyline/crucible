@@ -376,7 +376,7 @@ fn snippets_call_what_the_package_declares() {
     let get = &surface.operations["example.weather#GetCity"].snippet;
     for line in [
         "  final client = WeatherClient(ClientConfig(\n    endpoint: io.Platform.environment['WEATHER_ENDPOINT'],\n    token: () => io.Platform.environment['WEATHER_TOKEN'],\n  ));",
-        "  // Values from the model's example \"Read a city\".",
+        "  // Placeholder values from the model's example \"Read a city\": replace them with your own before running.",
         "    at: Timestamp.parse(\"2026-01-02T03:04:05Z\"),",
         "    print(output.requestId);",
     ] {
