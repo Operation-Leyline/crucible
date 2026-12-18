@@ -29,6 +29,8 @@ crucible-auth = { version = "=0.10.1", path = "../crucible-auth", features = ["t
 # Only for `FrameworkError`'s names and statuses, so the conformance check
 # accepts exactly what the framework answers outside a model.
 crucible-server-runtime-rust = { version = "=0.10.1", path = "../crucible-server-runtime-rust", default-features = false }
+# The runtime's header list framing, so a list header splits as it was written.
+crucible-wire = { workspace = true }
 axum = { version = "0.8", default-features = false }
 tower = { version = "0.5", default-features = false }
 http = "1"

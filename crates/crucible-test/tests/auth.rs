@@ -67,17 +67,21 @@ async fn every_negative_case_is_refused() {
         TestIssuer::es256(TEST_ISSUER),
     ] {
         let verifier = issuer.authenticator([TEST_AUDIENCE]).unwrap();
-        let claims = issuer.claims("alice");
-        let cases = issuer.negative_cases(&claims);
-        assert!(cases.len() >= 20, "{}", cases.len());
-        for case in cases {
-            let result = authenticate(&verifier, &parts(&case)).await;
-            assert!(
-                matches!(result, AuthenticateResult::Refused),
-                "{:?} {}: {result:?}",
-                issuer.algorithm(),
-                case.name
-            );
+        // "someone-else" was once the tampered token's forged subject, which
+        // left that token unchanged and valid.
+        for subject in ["alice", "someone-else"] {
+            let claims = issuer.claims(subject);
+            let cases = issuer.negative_cases(&claims);
+            assert!(cases.len() >= 20, "{}", cases.len());
+            for case in cases {
+                let result = authenticate(&verifier, &parts(&case)).await;
+                assert!(
+                    matches!(result, AuthenticateResult::Refused),
+                    "{:?} {subject} {}: {result:?}",
+                    issuer.algorithm(),
+                    case.name
+                );
+            }
         }
     }
 }

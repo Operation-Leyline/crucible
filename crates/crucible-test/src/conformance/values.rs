@@ -8,6 +8,7 @@ use crucible_ir::ir::{
     Bindings, Bounds, Constraints, Member, Number, Service, Shape, SimpleKind, Structure,
     TimestampFormat,
 };
+use crucible_wire::text;
 use http::HeaderMap;
 use regex::Regex;
 use serde_json::{Map, Value};
@@ -361,12 +362,12 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let joined = text.join(",");
+            // The binding's own format when it differs from the document's.
             let format = bindings
                 .timestamp_formats
                 .get(&binding.name)
                 .or_else(|| bindings.timestamp_formats.get(&member.name))
-                .copied()
-                .unwrap_or(member.wire_timestamp_format);
+                .copied();
             let base64 = bindings.header_encodings.contains_key(&member.name)
                 || bindings.header_encodings.contains_key(&binding.name);
             self.header(&at, member, &joined, format, base64);
@@ -378,13 +379,33 @@ impl<'a> Checker<'a> {
         at: &str,
         member: &Member,
         text: &str,
-        format: TimestampFormat,
+        format: Option<TimestampFormat>,
         base64: bool,
     ) {
         match self.service.shape(&member.target) {
             Some(Shape::List(list)) => {
-                let items: Vec<&str> = text.split(',').map(str::trim).collect();
+                // A list's items carry their own format, as in a body.
+                let format = format.unwrap_or(list.member.wire_timestamp_format);
+                // Frame the list as the runtime does: HTTP dates hold a comma
+                // and go unquoted, so every second comma separates two; other
+                // items are quoted when they hold a comma or a quote.
+                let dates = format == TimestampFormat::HttpDate
+                    && matches!(
+                        self.service.shape(&list.member.target),
+                        Some(Shape::Simple(item)) if item.kind == SimpleKind::Timestamp
+                    )
+                    && !text.contains('"');
+                let items = if dates {
+                    text::split_http_dates(text)
+                } else {
+                    text::split_header(text)
+                };
                 self.length(at, items.len(), &member.constraints);
+                if member.constraints.unique_items
+                    && (1..items.len()).any(|i| items[..i].contains(&items[i]))
+                {
+                    self.push(at, FindingKind::UniqueItems, "repeats an item");
+                }
                 for (index, item) in items.iter().enumerate() {
                     let path = format!("{at}/{index}");
                     let value = self.header_value(&list.member, item, format, false);
@@ -394,6 +415,7 @@ impl<'a> Checker<'a> {
             // Prefix headers spread a map over many names; not checked.
             Some(Shape::Map(_)) => {}
             _ => {
+                let format = format.unwrap_or(member.wire_timestamp_format);
                 let value = self.header_value(member, text, format, base64);
                 self.typed(at, member, &value, format);
             }

@@ -352,7 +352,24 @@ async fn unsealed_unbound_and_failing_tokens_are_caught() {
             .all(|p| p.contains("failed instead of being refused: 500")),
         "{error}"
     );
-    // One page is too few to test a token.
+    // One page is too few to test a token, whether the listing ends with no
+    // token or an empty one: an empty token ends pagination, as on clients.
+    for last in [None, Some(String::new())] {
+        let single = Pagination::new(move |_: String, _: PageRequest| -> Answer<Page<u32>> {
+            std::future::ready(Ok(Page::new(vec![1], last.clone())))
+        });
+        let error = single
+            .refuses_tampered_tokens(&alice, None)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("fits one page"), "{error}");
+        let error = single
+            .binds_tokens_to_caller(&alice, &"bob".to_owned(), None)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("fits one page"), "{error}");
+    }
+    // A first page refused is reported as such.
     let sound = Listing::new(ListingFlaws::default()).pagination();
     let error = sound
         .refuses_tampered_tokens(&alice, Some(MAX + 5))

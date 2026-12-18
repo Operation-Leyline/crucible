@@ -277,6 +277,56 @@ fn status_headers_and_body_presence_are_the_operations() {
     );
 }
 
+#[test]
+fn list_headers_split_as_the_runtime_frames_them() {
+    let body = json!({ "book": book() }).to_string();
+    let check = |name: &'static str, value: &'static str| {
+        let mut headers = revision();
+        headers.insert(name, HeaderValue::from_static(value));
+        contract().check(
+            "GET",
+            "/books/b-0001",
+            StatusCode::OK,
+            &headers,
+            body.as_bytes(),
+        )
+    };
+    // An HTTP date holds a comma, so the runtime writes the dates unquoted
+    // and every second comma separates two of them.
+    let dates = "Mon, 16 Dec 2019 23:48:18 GMT, Tue, 17 Dec 2019 23:48:18 GMT";
+    assert_eq!(check("x-printings", dates), vec![]);
+    only(
+        check("x-printings", "Mon, 16 Dec 2019 23:48:18 GMT, 2019-12-17"),
+        FindingKind::Type,
+        "header X-Printings/1",
+    );
+    only(
+        check(
+            "x-printings",
+            "Mon, 16 Dec 2019 23:48:18 GMT, Mon, 16 Dec 2019 23:48:18 GMT, \
+             Mon, 16 Dec 2019 23:48:18 GMT, Mon, 16 Dec 2019 23:48:18 GMT, \
+             Mon, 16 Dec 2019 23:48:18 GMT",
+        ),
+        FindingKind::Length,
+        "header X-Printings",
+    );
+    // Other items are quoted when they hold a comma or a quote: one item.
+    assert_eq!(
+        check("x-labels", r#"fiction, "a, b", "say \"hi\"""#),
+        vec![]
+    );
+    only(
+        check("x-labels", r#""a, b", c, d, e"#),
+        FindingKind::Length,
+        "header X-Labels",
+    );
+    only(
+        check("x-labels", r#""a, b", "a, b""#),
+        FindingKind::UniqueItems,
+        "header X-Labels",
+    );
+}
+
 fn error_headers(code: &str) -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert("x-crucible-error", code.parse().unwrap());

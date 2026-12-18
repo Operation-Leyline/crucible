@@ -24,6 +24,10 @@ readonly operation GetBook {
         book: Book
         @header("X-Revision")
         revision?: long
+        @header("X-Printings")
+        printings?: Printings
+        @header("X-Labels")
+        labels?: Tags
     }
     errors [NotFoundError]
 }
@@ -150,3 +154,6 @@ enum ValidationReason {
     CANNOT_PARSE = "cannotParse"
     FIELD_VALIDATION_FAILED = "fieldValidationFailed"
 }
+
+timestamp PrintedAt { format http-date }
+list Printings: PrintedAt { length ..4 }

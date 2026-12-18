@@ -248,13 +248,15 @@ impl TestIssuer {
         .expect("HMAC signs any claims")
     }
 
-    /// The token with its claims changed after signing.
+    /// The token with its claims changed after signing: its subject gets a
+    /// suffix, so the forged payload always differs from the signed one.
     pub fn tampered(&self, claims: &Claims) -> String {
         let token = self.mint(claims);
         let mut parts: Vec<&str> = token.split('.').collect();
+        let subject = claims.get("sub").and_then(Value::as_str).unwrap_or("");
         let forged = claims
             .clone()
-            .subject("someone-else")
+            .subject(format!("{subject}-forged"))
             .to_value()
             .to_string();
         let payload = URL_SAFE_NO_PAD.encode(forged);

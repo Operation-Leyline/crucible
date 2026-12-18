@@ -1086,6 +1086,7 @@ dependencies = [
  "crucible-ir",
  "crucible-lang",
  "crucible-server-runtime-rust",
+ "crucible-wire",
  "ed25519-dalek",
  "http",
  "jsonwebtoken",

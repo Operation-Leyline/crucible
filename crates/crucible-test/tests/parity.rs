@@ -150,7 +150,15 @@ async fn an_operation_the_matrix_forgets_fails_the_run() {
         .exempt("ArchiveBook", "not reachable over HTTP in this suite")
         .run(probe)
         .await;
+    assert!(report.coverage.uncovered.is_empty(), "{report}");
+    // Admin's and anonymous' rules still name it: say which to drop.
     assert!(report.coverage.exempt_but_expected.contains("ArchiveBook"));
+    assert!(
+        report
+            .cells
+            .iter()
+            .all(|cell| cell.operation != "ArchiveBook")
+    );
 }
 
 #[tokio::test]
