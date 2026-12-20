@@ -350,7 +350,9 @@ language's own checks include:
 - internal resources (decision 83): `internal` is the one modifier a resource
   takes. A resource that is not `internal` has no entry of an internal type
   and no `internal` parent, and an operation that is not `internal` is bound
-  to no `internal` resource;
+  to no `internal` resource. A public resource can have internal operations
+  in any lifecycle role. The external audience keeps the resource and
+  omits those operations and their lifecycle slots;
 - `$name` names one of the resource's own identifiers or properties, or an
   inherited identifier; an ancestor's properties are not inherited;
 - a view `for A, B` is lowered against `A`, and each `$name` again against `B`:

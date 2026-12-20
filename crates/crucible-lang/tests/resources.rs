@@ -349,17 +349,108 @@ fn the_external_projection_keeps_the_public_resources() {
         names(&resource(&service, "Book").operations),
         ["ReturnBook"]
     );
-    // An internal lifecycle operation of a public resource cannot be left
-    // out of the external contract.
-    let service = edited(
-        "operation GetBook reads Book",
-        "internal operation GetBook reads Book",
-    )
-    .unwrap();
-    let refused = project(&service, Audience::External)
-        .unwrap_err()
-        .to_string();
-    assert!(refused.contains("audience.resource_lifecycle"), "{refused}");
+}
+
+fn internal_resource_lifecycle() -> Service {
+    load_service(&package_dir().with_file_name("internal-resource-lifecycle")).unwrap()
+}
+
+fn lifecycle_resource<'s>(service: &'s Service, name: &str) -> &'s Resource {
+    &service.resources[&lifecycle_id(name)]
+}
+
+fn lifecycle_id(name: &str) -> ShapeId {
+    ShapeId::new("example.lifecycle", name)
+}
+
+#[test]
+fn public_resource_keeps_only_its_public_lifecycle_slots_externally() {
+    let service = internal_resource_lifecycle();
+    let internal = project(&service, Audience::Internal).unwrap();
+    let external = project(&service, Audience::External).unwrap();
+    let book = lifecycle_resource(&internal, "Book");
+    assert_eq!(book.lifecycle.read, Some(lifecycle_id("GetBook")));
+    assert_eq!(book.lifecycle.put, Some(lifecycle_id("PutBook")));
+    assert_eq!(book.lifecycle.delete, Some(lifecycle_id("DeleteBook")));
+    let book = lifecycle_resource(&external, "Book");
+    assert_eq!(book.lifecycle.read, Some(lifecycle_id("GetBook")));
+    assert_eq!(book.lifecycle.put, None);
+    assert_eq!(book.lifecycle.delete, None);
+    assert_eq!(
+        book.bindings.keys().map(ShapeId::name).collect::<Vec<_>>(),
+        ["GetBook"]
+    );
+}
+
+#[test]
+fn a_public_parent_keeps_its_children_and_custom_operation_without_lifecycle_slots() {
+    let service = internal_resource_lifecycle();
+    let internal = project(&service, Audience::Internal).unwrap();
+    let shelf = lifecycle_resource(&internal, "Shelf");
+    assert_eq!(shelf.lifecycle.create, Some(lifecycle_id("CreateShelf")));
+    assert_eq!(shelf.lifecycle.read, Some(lifecycle_id("GetShelf")));
+    assert_eq!(shelf.lifecycle.update, Some(lifecycle_id("UpdateShelf")));
+    assert_eq!(shelf.lifecycle.delete, Some(lifecycle_id("DeleteShelf")));
+    assert_eq!(shelf.lifecycle.list, Some(lifecycle_id("ListShelves")));
+
+    let external = project(&service, Audience::External).unwrap();
+    let shelf = lifecycle_resource(&external, "Shelf");
+    let lifecycle = &shelf.lifecycle;
+    assert!(
+        [
+            &lifecycle.create,
+            &lifecycle.put,
+            &lifecycle.read,
+            &lifecycle.update,
+            &lifecycle.delete,
+            &lifecycle.list
+        ]
+        .into_iter()
+        .all(Option::is_none)
+    );
+    assert_eq!(shelf.identifiers["shelfId"], lifecycle_id("ShelfId"));
+    assert_eq!(names(&shelf.resources), ["Book"]);
+    assert_eq!(names(&shelf.operations), ["GetShelfStatus"]);
+    assert_eq!(
+        shelf.bindings.keys().map(ShapeId::name).collect::<Vec<_>>(),
+        ["GetShelfStatus"]
+    );
+    assert_eq!(names(&external.resource_roots), ["Shelf"]);
+    let book = lifecycle_resource(&external, "Book");
+    assert_eq!(book.identifiers["shelfId"], lifecycle_id("ShelfId"));
+    assert_eq!(
+        book.bindings[&lifecycle_id("GetBook")].input.identifiers["shelfId"],
+        ["shelfId"]
+    );
+}
+
+#[test]
+fn shapes_reached_only_by_internal_lifecycle_operations_are_pruned() {
+    let service = internal_resource_lifecycle();
+    let internal = project(&service, Audience::Internal).unwrap();
+    let external = project(&service, Audience::External).unwrap();
+    for name in [
+        "PutBookInput",
+        "PutBookOutput",
+        "BookDetails",
+        "GetShelfInput",
+        "ListShelvesOutput",
+        "ShelfRecords",
+        "ShelfRecord",
+    ] {
+        let id = lifecycle_id(name);
+        assert!(internal.shape(&id).is_some(), "{id}");
+        assert!(external.shape(&id).is_none(), "{id}");
+    }
+    for name in [
+        "ShelfId",
+        "BookId",
+        "GetBookInput",
+        "GetBookOutput",
+        "GetShelfStatusOutput",
+    ] {
+        assert!(external.shape(&lifecycle_id(name)).is_some(), "{name}");
+    }
 }
 
 #[test]

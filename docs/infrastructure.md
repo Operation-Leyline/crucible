@@ -182,6 +182,8 @@ until their null/reset behavior can be expressed. Resources without update
 must mark every property immutable. Composite identities,
 eventual consistency, and non-scalar property mappings need additional support.
 Generation diagnoses unsupported contracts before producing a provider.
+The create, read, and delete operations must be present in the selected
+audience. An internal operation fills its slot only for internal output.
 
 Property sources must point to their create input mappings. Their types,
 constraints, and sensitivity must agree across lifecycle operations. Pattern

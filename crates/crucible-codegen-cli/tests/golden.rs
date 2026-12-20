@@ -380,25 +380,16 @@ fn mcp_command_is_reserved_with_a_shape_diagnostic() {
 
 #[test]
 fn tools_reuse_shared_emission_and_selected_audience() {
-    // A custom action, not a lifecycle operation: an internal one leaves the
-    // external contract, where an internal `reads` is refused
-    // (`audience.resource_lifecycle`).
-    let service = edited(&[(
-        "readonly operation GetCityPhoto on City",
-        "internal readonly operation GetCityPhoto on City",
-    )]);
-    assert!(
-        crucible_ir::project(
-            &edited(&[(
-                "operation GetCity reads City",
-                "internal operation GetCity reads City",
-            )]),
-            crucible_ir::Audience::External,
-        )
-        .unwrap_err()
-        .to_string()
-        .contains("audience.resource_lifecycle")
-    );
+    let service = edited(&[
+        (
+            "readonly operation GetCityPhoto on City",
+            "internal readonly operation GetCityPhoto on City",
+        ),
+        (
+            "operation GetCity reads City",
+            "internal operation GetCity reads City",
+        ),
+    ]);
     for audience in [
         crucible_ir::Audience::External,
         crucible_ir::Audience::Internal,
@@ -417,10 +408,13 @@ fn tools_reuse_shared_emission_and_selected_audience() {
             "::crucible_cli_runtime::__generated::mcp",
         );
         assert_eq!(tools, &shared);
-        assert_eq!(
-            tools.contains("name: \"GetCityPhoto\""),
-            audience == crucible_ir::Audience::Internal
-        );
+        for operation in ["GetCity", "GetCityPhoto"] {
+            assert_eq!(
+                tools.contains(&format!("name: \"{operation}\"")),
+                audience == crucible_ir::Audience::Internal,
+                "{operation} for {audience:?}"
+            );
+        }
     }
 }
 

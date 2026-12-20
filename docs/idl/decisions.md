@@ -1475,12 +1475,13 @@ these are working choices, changed freely as implementation teaches.
     freeze` can no longer restore the deleted file of such a release, since
     the snapshot it writes differs from the digest its lock records. A public resource's
     identifier or property may not have an internal type: the compiler refuses it,
-    so the external contract never names a type it leaves out. And an
-    internal operation in a lifecycle
-    slot of a public resource fails external projection
-    (`audience.resource_lifecycle`), as it did from Smithy; an internal
-    custom action (`on`) is removed with its bindings. A whole resource may
-    be internal since decision 83.
+    so the external contract never names a type it leaves out. The external
+    projection removes internal lifecycle operations and custom actions
+    (`on`) from a public resource along with their slots or list entries,
+    bindings and shapes reached only by those operations. The public
+    resource keeps its identifiers, properties and public children even
+    when every lifecycle slot is empty. Servers and the internal audience
+    keep the full lifecycle. A whole resource may be internal since decision 83.
 
 ## API versions across releases
 
@@ -1835,6 +1836,10 @@ references are to the code as of the design.
     so an API meant only for a service's own tools had to be written as
     standalone operations, without lifecycle checks, `$` bindings or views;
     nothing recorded a reason for the exception.
+
+    A public resource may have internal lifecycle operations or custom
+    actions. External projection omits them and keeps the public resource,
+    as described in decision 67.
 
     The compiler refuses what would leave an internal resource named in the
     external contract, each at the declaration that would: an operation bound

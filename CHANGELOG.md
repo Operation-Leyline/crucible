@@ -17,6 +17,10 @@ version's section when it is prepared.
 
 ### Added
 
+- Public resources can use internal lifecycle operations. External
+  projection keeps the resource and omits those operations, their slots,
+  and shapes reached only through them. The internal audience keeps the
+  full lifecycle.
 - `crucible-test`, a dev-dependency crate of test helpers for services:
   `conformance` holds every response to the compiled model (`Contract::check`,
   `Contract::check_input`, and `ConformanceLayer`/`enforce` for an Axum router
