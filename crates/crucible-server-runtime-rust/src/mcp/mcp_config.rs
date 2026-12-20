@@ -1,4 +1,4 @@
-use super::{AuthorizationServerMetadata, McpAuthorization};
+use super::{AuthorizationServerMetadata, McpAuthorization, McpCors};
 use crate::endpoint::EndpointGuard;
 
 /// Endpoint settings for the MCP tools carried by generated service metadata.
@@ -6,6 +6,8 @@ pub struct McpConfig {
     pub(crate) max_request_bytes: usize,
     pub(crate) max_output_bytes: usize,
     pub(crate) path: String,
+    pub(crate) hosts: Option<Vec<String>>,
+    pub(crate) cors: Option<McpCors>,
     pub(crate) origins: Vec<String>,
     pub(crate) any_origin: bool,
     pub(crate) guard: Option<Box<dyn EndpointGuard>>,
@@ -27,6 +29,8 @@ impl McpConfig {
             max_request_bytes: 1024 * 1024,
             max_output_bytes: 1024 * 1024,
             path: "/mcp".into(),
+            hosts: None,
+            cors: None,
             origins: Vec::new(),
             any_origin: false,
             guard: None,
@@ -48,6 +52,16 @@ impl McpConfig {
     }
     pub fn path(mut self, path: impl Into<String>) -> Self {
         self.path = path.into();
+        self
+    }
+    /// Require a single matching Host (case-insensitive, including any port).
+    pub fn allowed_hosts(mut self, hosts: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.hosts = Some(hosts.into_iter().map(Into::into).collect());
+        self
+    }
+    /// Handle browser preflight and expose responses to permitted origins.
+    pub fn cors(mut self, cors: McpCors) -> Self {
+        self.cors = Some(cors);
         self
     }
     pub fn allowed_origins(mut self, origins: impl IntoIterator<Item = impl Into<String>>) -> Self {

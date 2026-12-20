@@ -2,7 +2,7 @@ use http::request::Parts;
 use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 
-use super::{ToolDescriptor, ToolRegistry};
+use super::{McpCors, McpRequest, ToolDescriptor, ToolRegistry};
 use crate::body::{Body, Response, response_with};
 use crate::endpoint::EndpointAdmission;
 use crate::protocol::{Answers, OperationPredicate, Protocol, ProtocolMatch, Route};
@@ -234,6 +234,23 @@ impl Protocol for McpProtocol {
                 job.respond(metadata_response(&job.request().method, document));
                 return Ok(());
             }
+            let request = job.request();
+            if let Some(hosts) = &self.config.hosts {
+                let mut values = request.headers.get_all(header::HOST).iter();
+                if !values
+                    .next()
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|host| {
+                        hosts
+                            .iter()
+                            .any(|allowed| allowed.eq_ignore_ascii_case(host))
+                    })
+                    || values.next().is_some()
+                {
+                    job.respond(response_with(StatusCode::FORBIDDEN, [], Body::empty()));
+                    return Ok(());
+                }
+            }
             // No Host-derived resource URLs or wildcard origin permission.
             let origins = job.request().headers.get_all(header::ORIGIN);
             if !self.config.any_origin
@@ -247,6 +264,24 @@ impl Protocol for McpProtocol {
                 job.respond(response_with(StatusCode::FORBIDDEN, [], Body::empty()));
                 return Ok(());
             }
+            let mut origin = None;
+            if let Some(cors) = &self.config.cors {
+                let mut values = origins.iter();
+                origin = values.next().cloned();
+                if values.next().is_some()
+                    || (request.method == Method::OPTIONS && origin.is_none())
+                {
+                    job.respond(response_with(StatusCode::FORBIDDEN, [], Body::empty()));
+                    return Ok(());
+                }
+                if request.method == Method::OPTIONS {
+                    let response = cors.preflight(request);
+                    job.context().set_attribute(McpRequest(origin));
+                    job.respond(response);
+                    return Ok(());
+                }
+            }
+            job.context().set_attribute(McpRequest(origin));
             if let Some(guard) = &self.config.guard
                 && let EndpointAdmission::Respond(response) =
                     guard.admit(job.request()).resolve().await
@@ -452,6 +487,12 @@ impl Protocol for McpProtocol {
     fn decorate_response(&self, response: &mut Response) {
         if let Some(discovery) = &self.discovery {
             discovery.decorate(response);
+        }
+        if self.config.cors.is_some()
+            && let Some(McpRequest(Some(origin))) =
+                crate::Context::current().attribute::<McpRequest>()
+        {
+            McpCors::decorate(response, origin);
         }
     }
 }

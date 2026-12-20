@@ -17,6 +17,13 @@ version's section when it is prepared.
 
 ### Added
 
+- MCP servers can enable browser preflight and readable OAuth challenges with
+  `McpConfig::cors(McpCors::new())`, restrict Host with `allowed_hosts`, and
+  identify MCP calls in middleware with `mcp::is_mcp_request`. In `crucible-auth`,
+  `OpaqueMcpAuthenticator` accepts a service's `BearerTokenVerifier` and provides
+  the same protected-resource discovery and challenges as JWT admission.
+  See [Serving MCP](docs/mcp.md).
+
 - MCP servers can set `McpConfig::max_request_bytes` for the JSON-RPC envelope
   and `McpConfig::max_output_bytes` for serialized tool results. Each defaults
   to 1 MiB. Oversized results return a tool error without exposing result data.
