@@ -30,18 +30,7 @@ impl McpAuthenticator {
                 "MCP requires Authorization-header access-token authenticators".into(),
             ));
         }
-        // A built-in scope such as openid cannot distinguish this service from another.
-        if !required_scope
-            .split_once('/')
-            .is_some_and(|(server, scope)| !server.is_empty() && !scope.is_empty())
-            || !required_scope
-                .bytes()
-                .all(|b| b == 0x21 || (0x23..=0x5b).contains(&b) || (0x5d..=0x7e).contains(&b))
-        {
-            return Err(AuthError::Configuration(
-                "MCP requires a service-owned resource-server scope (identifier/scope)".into(),
-            ));
-        }
+        validate_scope(&required_scope)?;
         Ok(Self {
             resource,
             authenticators,
@@ -88,45 +77,73 @@ impl EndpointGuard for McpAuthenticator {
                         if principal.token_kind != TokenKind::Access || !audience_matches {
                             continue;
                         }
-                        if !principal.scopes.contains(&self.required_scope) {
-                            return EndpointAdmission::Respond(
-                                (
-                                    StatusCode::FORBIDDEN,
-                                    [(
-                                        header::WWW_AUTHENTICATE,
-                                        crate::bearer_challenge::bearer_challenge(
-                                            Some("insufficient_scope"),
-                                            &[&self.required_scope],
-                                        ),
-                                    )],
-                                )
-                                    .into_response(),
-                            );
-                        }
-                        Context::current().set_attribute(principal);
-                        return EndpointAdmission::Admit;
+                        return admission(
+                            request,
+                            AuthenticateResult::Authenticated(principal),
+                            std::slice::from_ref(&self.required_scope),
+                        );
                     }
                 }
             }
             if unavailable {
-                return EndpointAdmission::Respond(StatusCode::SERVICE_UNAVAILABLE.into_response());
+                return unavailable_response();
             }
-            let error = request
-                .headers
-                .contains_key(header::AUTHORIZATION)
-                .then_some("invalid_token");
-            EndpointAdmission::Respond(
-                (
-                    StatusCode::UNAUTHORIZED,
-                    [(
-                        header::WWW_AUTHENTICATE,
-                        crate::bearer_challenge::bearer_challenge(error, &[&self.required_scope]),
-                    )],
-                )
-                    .into_response(),
+            admission(
+                request,
+                AuthenticateResult::Refused,
+                std::slice::from_ref(&self.required_scope),
             )
         })
     }
+}
+
+pub(crate) fn validate_scope(required_scope: &str) -> Result<(), AuthError> {
+    // A built-in scope such as openid cannot distinguish this service from another.
+    if !required_scope
+        .split_once('/')
+        .is_some_and(|(server, scope)| !server.is_empty() && !scope.is_empty())
+        || !required_scope
+            .bytes()
+            .all(|b| b == 0x21 || (0x23..=0x5b).contains(&b) || (0x5d..=0x7e).contains(&b))
+    {
+        return Err(AuthError::Configuration(
+            "MCP requires a service-owned resource-server scope (identifier/scope)".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn unavailable_response() -> EndpointAdmission {
+    EndpointAdmission::Respond(StatusCode::SERVICE_UNAVAILABLE.into_response())
+}
+
+pub(crate) fn admission(
+    request: &Parts,
+    result: AuthenticateResult,
+    scopes: &[String],
+) -> EndpointAdmission {
+    let (status, error) = match result {
+        AuthenticateResult::Unavailable(_) => return unavailable_response(),
+        AuthenticateResult::Authenticated(principal)
+            if principal.token_kind == TokenKind::Access =>
+        {
+            if scopes.iter().all(|scope| principal.scopes.contains(scope)) {
+                Context::current().set_attribute(principal);
+                return EndpointAdmission::Admit;
+            }
+            (StatusCode::FORBIDDEN, Some("insufficient_scope"))
+        }
+        _ => (
+            StatusCode::UNAUTHORIZED,
+            request
+                .headers
+                .contains_key(header::AUTHORIZATION)
+                .then_some("invalid_token"),
+        ),
+    };
+    let scopes = scopes.iter().map(String::as_str).collect::<Vec<_>>();
+    let challenge = crate::bearer_challenge::bearer_challenge(error, &scopes);
+    EndpointAdmission::Respond((status, [(header::WWW_AUTHENTICATE, challenge)]).into_response())
 }
 
 impl McpAuthorization for McpAuthenticator {

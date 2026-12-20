@@ -5,6 +5,8 @@ mod mcp_authorization;
 #[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
 mod mcp_config;
 #[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
+mod mcp_cors;
+#[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
 mod mcp_protocol;
 #[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
 mod oauth_discovery;
@@ -21,4 +23,14 @@ pub use mcp_authorization::McpAuthorization;
 #[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
 pub use mcp_config::McpConfig;
 #[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
+pub use mcp_cors::McpCors;
+#[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
 pub(crate) use mcp_protocol::McpProtocol;
+
+#[derive(Clone)]
+struct McpRequest(Option<http::HeaderValue>);
+
+/// True during MCP admission and dispatch, including operation middleware.
+pub fn is_mcp_request(context: &crate::Context) -> bool {
+    context.attribute::<McpRequest>().is_some()
+}

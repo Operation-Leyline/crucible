@@ -358,7 +358,7 @@ impl JwtAuthenticator {
     }
 
     pub async fn verify(&self, token: &str) -> std::result::Result<Principal, AuthError> {
-        if token.len() > 64 * 1024 {
+        if token.len() > crate::bearer_token::MAX_TOKEN_BYTES {
             return Err(AuthError::Refused);
         }
         let header = decode_header(token).map_err(|_| AuthError::Refused)?;
@@ -498,25 +498,9 @@ impl Authenticator for JwtAuthenticator {
         let Some(name) = self.credential_header_present(request) else {
             return AuthenticateResult::Refused;
         };
-        let mut headers = request.headers.get_all(name).iter();
-        let Some(value) = headers.next() else {
+        let Some(token) = crate::bearer_token::bearer_token(request, name) else {
             return AuthenticateResult::Refused;
         };
-        if headers.next().is_some() {
-            return AuthenticateResult::Refused;
-        }
-        let Ok(value) = value.to_str() else {
-            return AuthenticateResult::Refused;
-        };
-        let Some((scheme, token)) = value.split_once(' ') else {
-            return AuthenticateResult::Refused;
-        };
-        if !scheme.eq_ignore_ascii_case("Bearer")
-            || token.is_empty()
-            || token.contains(char::is_whitespace)
-        {
-            return AuthenticateResult::Refused;
-        }
         match self.verify(token).await {
             Ok(principal) => AuthenticateResult::Authenticated(principal),
             Err(AuthError::Refused) => AuthenticateResult::Refused,

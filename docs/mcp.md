@@ -63,7 +63,8 @@ Reuse the service's bearer/API-key middleware for tool calls. Configure
 `McpConfig::endpoint_guard` to authenticate the endpoint itself: initialization,
 discovery, notifications, and ping have no operation, so operation-aware
 middleware cannot protect them. The guard runs before transport middleware and
-JSON-RPC parsing, after Origin validation, on every request to the MCP path.
+JSON-RPC parsing, after Host and Origin validation. Configured CORS preflights
+are handled before the guard.
 
 The hook receives HTTP request parts and returns `EndpointAdmission::Admit` or
 `EndpointAdmission::Respond(Response)`. Closures support synchronous guards;
@@ -136,10 +137,42 @@ identity provider without either, see
 [Identity providers without dynamic client registration](#identity-providers-without-dynamic-client-registration-cognito). Clients
 obtain tokens from the advertised issuer and send them in `Authorization` on
 each request. Query tokens are ignored; duplicate credential headers are refused.
-Tokens must be access tokens, with an allowed `client_id`, and by default their
+JWTs must be access tokens, with an allowed `client_id`, and by default their
 `aud` must exactly equal the configured resource URL, as a string or a
 one-member array (RFC 7519 allows either for one audience). A token for several
 audiences is refused: any of them could replay it here.
+
+### Opaque access tokens
+
+For opaque tokens, implement `crucible_auth::BearerTokenVerifier` with
+`#[crucible_server_runtime_rust::async_trait]`. Its async `verify` receives the
+token without the Bearer prefix, the configured resource URL and HTTP request
+parts. Check the token's issuer, client, expiry and binding to that resource
+using your trusted store or introspection service. Return
+`AuthenticateResult::Authenticated` with a `TokenKind::Access` principal and
+its granted scopes, `Refused` for invalid credentials or `Unavailable` for an
+outage. Never log the token.
+
+```rust
+use crucible_auth::OpaqueMcpAuthenticator;
+use crucible_server_runtime_rust::mcp::McpConfig;
+
+let authorization = OpaqueMcpAuthenticator::new(
+    "https://api.example.com/mcp",
+    verifier,
+    ["https://issuer.example.com"],
+    ["weather/mcp"],
+)?;
+let config = McpConfig::new().authorization(authorization);
+```
+
+This uses the same protected-resource discovery, single Authorization header,
+64 KiB token limit and challenges as JWT admission. Every listed
+`identifier/scope` must be granted before the principal enters the context.
+Use `crucible_server_runtime_rust::mcp::is_mcp_request(&context)` in middleware
+to skip an API-only authenticator chain and preserve the MCP principal.
+The marker is available during endpoint admission and tool execution. It
+identifies the protocol and provides no proof of authentication.
 
 ### Configuring Cognito
 
@@ -338,10 +371,32 @@ the service, including `*`, does not authorize MCP origins. `.allow_any_origin()
 opt-in. Authentication still applies to requests without Origin.
 
 POST requires `Content-Type: application/json`. GET and DELETE return HTTP 405.
-A browser deployment configures CORS outside the model (a Tower layer, for
-example) and allows POST and `MCP-Protocol-Version`. Endpoint guards also run for
-preflights; a browser deployment's guard must admit valid OPTIONS requests
-without requiring the credentials that browsers send only on the later POST.
+
+For browser clients opt into preflight on the MCP endpoint:
+
+```rust
+use crucible_server_runtime_rust::mcp::{McpConfig, McpCors};
+
+let config = McpConfig::new()
+    .allowed_hosts(["api.example.com", "localhost:8080"])
+    .allowed_origins(["https://agent.example.com"])
+    .cors(McpCors::new());
+```
+
+When configured, `allowed_hosts` requires a single Host matching a listed
+`host[:port]` case-insensitively, including the port. Missing, duplicate or
+unlisted hosts get 403 before authentication or body parsing. This check and
+the Origin policy apply to the MCP path, leaving public discovery unchanged.
+
+With `cors`, a valid OPTIONS preflight from an allowed origin gets 204 before
+authentication. It must request POST and may request Content-Type, Authorization
+and MCP-Protocol-Version. Add a header with
+`McpCors::new().allow_header(HeaderName::from_static("x-extra"))` using
+`axum::http::HeaderName`. Browsers may cache the permission for 600 seconds.
+Responses reflect the matched origin, vary by Origin and expose WWW-Authenticate
+and X-Request-Id, so clients can read `resource_metadata` even on a 401 or 403.
+Without `cors`, OPTIONS still passes through the guard and gets 405 if admitted.
+
 JSON-RPC batches return `-32600`. There is no SSE, resumability, session state,
 server-to-client request, resource/prompt capability, or asynchronous task API.
 Tool names exceeding 128
