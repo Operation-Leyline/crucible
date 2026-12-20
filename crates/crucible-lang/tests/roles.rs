@@ -1319,7 +1319,17 @@ fn a_model_without_roles_lowers_to_byte_identical_ir() {
             "04ea192f538bc812618a2993e1c98a5728a1c5c0f4f1b03306548c440f44a3fe",
         ),
     ] {
-        let service = load_service(&models().join(package)).unwrap();
+        let mut service = load_service(&models().join(package)).unwrap();
+        // Weather acquired an explicit tool annotation after this snapshot.
+        // Compare the original contract and keep the pre-roles digest intact.
+        if package == "weather" {
+            service
+                .operations
+                .iter_mut()
+                .find(|op| op.name() == "PutCityPhoto")
+                .unwrap()
+                .mcp = None;
+        }
         assert!(service.roles.is_empty() && service.role_scopes.is_empty());
         let text = snapshot::write(&service, "test");
         for field in ["\"roles\"", "\"role_scopes\"", "\"role_settings\""] {

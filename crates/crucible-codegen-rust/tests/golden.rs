@@ -59,9 +59,9 @@ fn mcp_omits_streams_while_the_server_and_explorer_keep_them() {
     assert!(code.contains("pub trait WatchOperation"));
     assert!(code.contains("pub trait PublishOperation"));
     let (_, tools) = code.split_once("pub static MCP_TOOLS").unwrap();
-    assert!(tools.contains(r#"operation: "Read""#));
-    assert!(!tools.contains(r#"operation: "Watch""#));
-    assert!(!tools.contains(r#"operation: "Publish""#));
+    assert!(tools.contains(r#"ToolDescriptor::new("Read""#));
+    assert!(!tools.contains(r#"ToolDescriptor::new("Watch""#));
+    assert!(!tools.contains(r#"ToolDescriptor::new("Publish""#));
 }
 
 /// Additive operations reach older projections even without a frozen operation.
