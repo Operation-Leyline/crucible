@@ -101,6 +101,15 @@ impl GrantRecord {
     pub fn active(&self, now: u64) -> bool {
         self.status == GrantStatus::Active && now < self.max_expires_at
     }
+
+    pub fn current(&self, token: &RefreshTokenRecord) -> bool {
+        token.status == RefreshTokenStatus::Active && self.current_refresh_hash == token.token_hash
+    }
+
+    pub fn revoke(&mut self, reason: &str) {
+        self.status = GrantStatus::Revoked;
+        self.revocation_reason.get_or_insert_with(|| reason.into());
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -114,6 +123,8 @@ pub enum RefreshTokenStatus {
 pub struct RefreshTokenRecord {
     pub token_hash: String,
     pub grant_id: String,
+    /// Idle deadline for redemption. Keep the record until the grant's
+    /// max_expires_at so spent tokens still trigger reuse detection.
     pub expires_at: u64,
     pub status: RefreshTokenStatus,
 }
@@ -223,7 +234,8 @@ pub enum TokenRequest {
     AuthorizationCode {
         code: String,
         client_id: String,
-        redirect_uri: String,
+        /// Optional for OAuth 2.1. When supplied, the exact original URI is required.
+        redirect_uri: Option<String>,
         code_verifier: String,
         resource: Option<String>,
     },

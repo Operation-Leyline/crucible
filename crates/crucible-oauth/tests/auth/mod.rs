@@ -14,6 +14,7 @@ use http::{Request, request::Parts};
 
 enum Policy {
     Allow,
+    IdToken,
     Deny,
     Offline,
 }
@@ -32,6 +33,9 @@ impl GrantAuthorizer for Policy {
                     .with_client_id(&grant.client_id)
                     .with_scopes(grant.scopes.clone()),
             ),
+            Self::IdToken => {
+                GrantCheck::Allow(Principal::new(&grant.subject, ISSUER, TokenKind::Id))
+            }
             Self::Deny => GrantCheck::Deny,
             Self::Offline => GrantCheck::Unavailable(std::io::Error::other("offline").into()),
         }
@@ -61,6 +65,12 @@ fn verifier_rechecks_resource_policy_and_family_on_every_call() {
         ));
         assert!(matches!(
             verify(Policy::Deny).verify(token, RESOURCE, &parts).await,
+            AuthenticateResult::Refused
+        ));
+        assert!(matches!(
+            verify(Policy::IdToken)
+                .verify(token, RESOURCE, &parts)
+                .await,
             AuthenticateResult::Refused
         ));
         assert!(matches!(

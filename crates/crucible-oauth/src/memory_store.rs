@@ -1,6 +1,6 @@
 use crate::{
-    AccessTokenRecord, AuthCodeRecord, ClientRecord, ConsentTransaction, GrantRecord, GrantStatus,
-    OAuthStore, OAuthStoreError, RefreshTokenRecord, RefreshTokenStatus, RotateOutcome,
+    AccessTokenRecord, AuthCodeRecord, ClientRecord, ConsentTransaction, GrantRecord, OAuthStore,
+    OAuthStoreError, RefreshLookup, RefreshTokenRecord, RefreshTokenStatus, RotateOutcome,
     StoreResult,
 };
 use async_trait::async_trait;
@@ -126,12 +126,22 @@ impl OAuthStore for MemoryOAuthStore {
     async fn lookup_refresh_token(
         &self,
         hash: &str,
+        purpose: RefreshLookup,
     ) -> StoreResult<Option<(RefreshTokenRecord, GrantRecord)>> {
-        let db = self.lock()?;
-        Ok(db
-            .refresh
-            .get(hash)
-            .and_then(|rt| db.grants.get(&rt.grant_id).map(|g| (rt.clone(), g.clone()))))
+        let mut db = self.lock()?;
+        let Records {
+            refresh, grants, ..
+        } = &mut *db;
+        let Some(token) = refresh.get(hash) else {
+            return Ok(None);
+        };
+        let Some(grant) = grants.get_mut(&token.grant_id) else {
+            return Ok(None);
+        };
+        if purpose == RefreshLookup::Redeem && !grant.current(token) {
+            grant.revoke("refresh_token_reuse");
+        }
+        Ok(Some((token.clone(), grant.clone())))
     }
     async fn rotate_refresh_token(
         &self,
@@ -153,12 +163,12 @@ impl OAuthStore for MemoryOAuthStore {
         let Some(grant) = grants.get_mut(&old.grant_id) else {
             return Ok(RotateOutcome::NotFound);
         };
-        if old.status != RefreshTokenStatus::Active
+        if !grant.current(old)
             || now >= old.expires_at
             || !grant.active(now)
-            || grant.current_refresh_hash != old_hash
             || old.grant_id != refresh.grant_id
         {
+            grant.revoke("refresh_token_reuse");
             return Ok(RotateOutcome::Conflict);
         }
         old.status = RefreshTokenStatus::Rotated;
@@ -184,8 +194,7 @@ impl OAuthStore for MemoryOAuthStore {
     async fn revoke_grant(&self, id: &str, reason: &str) -> StoreResult<()> {
         let mut db = self.lock()?;
         if let Some(grant) = db.grants.get_mut(id) {
-            grant.status = GrantStatus::Revoked;
-            grant.revocation_reason.get_or_insert_with(|| reason.into());
+            grant.revoke(reason);
         }
         Ok(())
     }

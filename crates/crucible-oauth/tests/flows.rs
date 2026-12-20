@@ -2,14 +2,18 @@ use async_trait::async_trait;
 use crucible_oauth::{
     Approval, AuthorizeRequest, AuthorizeStart, ClientRecord, Clock, DcrRateLimiter,
     DcrRegistrationRequest, GrantStatus, ManualClock, MemoryOAuthStore, OAuthConfig, OAuthCore,
-    OAuthError, OAuthStore, RefreshTokenStatus, StoreResult, TokenRequest, TokenResponse,
+    OAuthError, OAuthStore, RefreshLookup, RefreshTokenStatus, RotateOutcome, StoreResult,
+    TokenRequest, TokenResponse,
     crypto::sha256_hex,
     redirect::{matches_redirect_uri, validate_redirect_uri},
 };
 use futures_executor::block_on;
 use std::{
     collections::BTreeSet,
-    sync::{Arc, Barrier},
+    sync::{
+        Arc, Barrier,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
 };
 use url::Url;
 
@@ -131,7 +135,7 @@ impl Fixture {
         TokenRequest::AuthorizationCode {
             code,
             client_id: self.client.client_id.clone(),
-            redirect_uri: CALLBACK.into(),
+            redirect_uri: Some(CALLBACK.into()),
             code_verifier: VERIFIER.into(),
             resource: Some(RESOURCE.into()),
         }
@@ -216,58 +220,159 @@ fn redirect_validation_and_registration_matching() {
 fn authorize_checks_every_binding_and_requires_s256() {
     block_on(async {
         let f = Fixture::new().await;
-        for bad in [
-            AuthorizeRequest {
-                code_challenge_method: "plain".into(),
-                ..f.request()
-            },
-            AuthorizeRequest {
-                code_challenge_method: String::new(),
-                ..f.request()
-            },
-            AuthorizeRequest {
-                code_challenge: String::new(),
-                ..f.request()
-            },
-            AuthorizeRequest {
-                code_challenge: "!".repeat(43),
-                ..f.request()
-            },
-            AuthorizeRequest {
-                code_challenge: format!("{CHALLENGE}="),
-                ..f.request()
-            },
-            AuthorizeRequest {
-                state: Some("é".repeat(513)),
-                ..f.request()
-            },
-            AuthorizeRequest {
-                scope: "api/admin".into(),
-                ..f.request()
-            },
-            AuthorizeRequest {
-                scope: "".into(),
-                ..f.request()
-            },
-            AuthorizeRequest {
-                resource: "other".into(),
-                ..f.request()
-            },
-            AuthorizeRequest {
-                response_type: "token".into(),
-                ..f.request()
-            },
-            AuthorizeRequest {
-                client_id: "other".into(),
-                ..f.request()
-            },
-            AuthorizeRequest {
-                redirect_uri: "https://evil.example/".into(),
-                ..f.request()
-            },
+        for (bad, expected) in [
+            (
+                AuthorizeRequest {
+                    code_challenge_method: "plain".into(),
+                    ..f.request()
+                },
+                OAuthError::InvalidRequest,
+            ),
+            (
+                AuthorizeRequest {
+                    code_challenge_method: String::new(),
+                    ..f.request()
+                },
+                OAuthError::InvalidRequest,
+            ),
+            (
+                AuthorizeRequest {
+                    code_challenge: String::new(),
+                    ..f.request()
+                },
+                OAuthError::InvalidRequest,
+            ),
+            (
+                AuthorizeRequest {
+                    code_challenge: "!".repeat(43),
+                    ..f.request()
+                },
+                OAuthError::InvalidRequest,
+            ),
+            (
+                AuthorizeRequest {
+                    code_challenge: format!("{CHALLENGE}="),
+                    ..f.request()
+                },
+                OAuthError::InvalidRequest,
+            ),
+            (
+                AuthorizeRequest {
+                    state: Some("é".repeat(513)),
+                    ..f.request()
+                },
+                OAuthError::InvalidRequest,
+            ),
+            (
+                AuthorizeRequest {
+                    scope: "api/admin".into(),
+                    ..f.request()
+                },
+                OAuthError::InvalidScope,
+            ),
+            (
+                AuthorizeRequest {
+                    scope: "".into(),
+                    ..f.request()
+                },
+                OAuthError::InvalidScope,
+            ),
+            (
+                AuthorizeRequest {
+                    resource: "other".into(),
+                    ..f.request()
+                },
+                OAuthError::InvalidTarget,
+            ),
+            (
+                AuthorizeRequest {
+                    response_type: "token".into(),
+                    ..f.request()
+                },
+                OAuthError::UnsupportedResponseType,
+            ),
+            (
+                AuthorizeRequest {
+                    client_id: "other".into(),
+                    ..f.request()
+                },
+                OAuthError::InvalidClient,
+            ),
+            (
+                AuthorizeRequest {
+                    redirect_uri: "https://evil.example/".into(),
+                    ..f.request()
+                },
+                OAuthError::InvalidRedirectUri,
+            ),
         ] {
-            assert!(f.core.authorize_start(&f.client, bad).await.is_err());
+            assert_eq!(
+                f.core.authorize_start(&f.client, bad).await.unwrap_err(),
+                expected
+            );
         }
+    })
+}
+
+#[test]
+fn scope_limits_apply_before_deduplication_on_authorize_and_refresh() {
+    block_on(async {
+        let f = Fixture::new().await;
+        let mut cfg = config();
+        let at_limit = "s".repeat(4096);
+        let oversized = "s".repeat(4097);
+        cfg.scopes.extend([at_limit.clone(), oversized.clone()]);
+        let core = OAuthCore::new(f.store.clone(), cfg).with_clock(f.clock.clone());
+        let start = core
+            .authorize_start(
+                &f.client,
+                AuthorizeRequest {
+                    scope: at_limit,
+                    ..f.request()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            core.inspect_transaction(&start.tx_id)
+                .await
+                .unwrap()
+                .scopes
+                .len(),
+            1
+        );
+        let tokens = f.tokens().await;
+        let scoped = |scope| TokenRequest::RefreshToken {
+            refresh_token: tokens.refresh_token.clone(),
+            client_id: None,
+            scope: Some(scope),
+            resource: None,
+        };
+        for scope in [oversized, [READ; 65].join(" ")] {
+            assert_eq!(
+                core.authorize_start(
+                    &f.client,
+                    AuthorizeRequest {
+                        scope: scope.clone(),
+                        ..f.request()
+                    }
+                )
+                .await
+                .unwrap_err(),
+                OAuthError::InvalidScope
+            );
+            assert_eq!(
+                core.refresh_token(scoped(scope)).await.unwrap_err(),
+                OAuthError::InvalidScope
+            );
+        }
+        assert_eq!(
+            core.refresh_token(scoped([READ; 64].join(" ")))
+                .await
+                .unwrap()
+                .scope,
+            READ
+        );
     })
 }
 
@@ -313,6 +418,37 @@ fn consent_narrowing_denial_and_expiration() {
 }
 
 #[test]
+fn omitted_redirect_still_requires_client_and_pkce() {
+    block_on(async {
+        let f = Fixture::new().await;
+        for (id, verifier, valid) in [
+            (f.client.client_id.as_str(), VERIFIER, true),
+            ("another-client", VERIFIER, false),
+            (f.client.client_id.as_str(), CHALLENGE, false),
+        ] {
+            let TokenRequest::AuthorizationCode { code, .. } = f.code(&[READ]).await else {
+                unreachable!()
+            };
+            let result = f
+                .core
+                .exchange_code(TokenRequest::AuthorizationCode {
+                    code,
+                    client_id: id.into(),
+                    code_verifier: verifier.into(),
+                    redirect_uri: None,
+                    resource: None,
+                })
+                .await;
+            if valid {
+                assert_eq!(result.unwrap().scope, READ);
+            } else {
+                assert_eq!(result.unwrap_err(), OAuthError::InvalidGrant);
+            }
+        }
+    })
+}
+
+#[test]
 fn failed_redemptions_burn_the_code() {
     block_on(async {
         let f = Fixture::new().await;
@@ -331,7 +467,7 @@ fn failed_redemptions_burn_the_code() {
             };
             match i {
                 0 => *client_id = "other".into(),
-                1 => *redirect_uri = CALLBACK.replace("4242", "4243"),
+                1 => *redirect_uri = Some(CALLBACK.replace("4242", "4243")),
                 2 => *resource = Some("other".into()),
                 3 => *code_verifier = "a".repeat(43),
                 4 => *code_verifier = "a".repeat(42),
@@ -403,7 +539,7 @@ fn rotation_narrowing_and_reuse_kill_every_access_token() {
         );
         let (old, grant) = f
             .store
-            .lookup_refresh_token(&sha256_hex(&original.refresh_token))
+            .lookup_refresh_token(&sha256_hex(&original.refresh_token), RefreshLookup::Inspect)
             .await
             .unwrap()
             .unwrap();
@@ -420,6 +556,122 @@ fn rotation_narrowing_and_reuse_kill_every_access_token() {
             f.core.refresh_token(refresh(&last)).await.unwrap_err(),
             OAuthError::InvalidGrant
         );
+    })
+}
+
+#[test]
+fn spent_token_replay_after_idle_expiry_revokes_its_live_successor() {
+    block_on(async {
+        let f = Fixture::new().await;
+        let first = f.tokens().await;
+        f.clock.advance(config().refresh_idle_ttl - 1);
+        let next = f.core.refresh_token(refresh(&first)).await.unwrap();
+        f.clock.advance(2);
+        let (spent, grant) = f
+            .store
+            .lookup_refresh_token(&sha256_hex(&first.refresh_token), RefreshLookup::Inspect)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(spent.status, RefreshTokenStatus::Rotated);
+        assert!(spent.expires_at < f.clock.now() && grant.active(f.clock.now()));
+        f.core
+            .revoke(&first.refresh_token, Some("wrong-client"))
+            .await
+            .unwrap();
+        assert!(f.live(&next).await);
+        assert_eq!(
+            f.core.refresh_token(refresh(&first)).await.unwrap_err(),
+            OAuthError::InvalidGrant
+        );
+        assert!(!f.live(&next).await);
+    })
+}
+
+#[test]
+fn store_conflict_itself_revokes_before_returning_to_the_core() {
+    block_on(async {
+        let f = Fixture::new().await;
+        let first = f.tokens().await;
+        let next = f.core.refresh_token(refresh(&first)).await.unwrap();
+        let (mut refresh, _) = f
+            .store
+            .lookup_refresh_token(&sha256_hex(&next.refresh_token), RefreshLookup::Inspect)
+            .await
+            .unwrap()
+            .unwrap();
+        let (mut access, _) = f
+            .store
+            .lookup_active_access_token(&sha256_hex(&next.access_token), f.clock.now())
+            .await
+            .unwrap()
+            .unwrap();
+        refresh.token_hash = sha256_hex("losing refresh");
+        access.token_hash = sha256_hex("losing access");
+        let outcome = f
+            .store
+            .rotate_refresh_token(
+                &sha256_hex(&first.refresh_token),
+                f.clock.now(),
+                refresh,
+                access,
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome, RotateOutcome::Conflict);
+        assert!(!f.live(&next).await);
+        let grant = f
+            .store
+            .access_token_grant(&sha256_hex(&next.access_token))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            grant.revocation_reason.as_deref(),
+            Some("refresh_token_reuse")
+        );
+        assert!(
+            f.store
+                .access_token_grant(&sha256_hex("losing access"))
+                .await
+                .unwrap()
+                .is_none()
+        );
+    })
+}
+
+#[test]
+fn response_lifetime_accounts_for_store_latency() {
+    struct WriteClock(AtomicBool, u64);
+    impl Clock for WriteClock {
+        fn now(&self) -> u64 {
+            if self.0.swap(true, Ordering::Relaxed) {
+                100 + self.1
+            } else {
+                100
+            }
+        }
+    }
+    block_on(async {
+        let f = Fixture::new().await;
+        let delayed = |seconds| {
+            OAuthCore::new(f.store.clone(), config())
+                .with_clock(Arc::new(WriteClock(AtomicBool::new(false), seconds)))
+        };
+        for seconds in [3, 300, 301] {
+            let code = f.code(&[READ]).await;
+            let tokens = f.tokens().await;
+            for result in [
+                delayed(seconds).exchange_code(code).await,
+                delayed(seconds).refresh_token(refresh(&tokens)).await,
+            ] {
+                if seconds < 300 {
+                    assert_eq!(result.unwrap().expires_in, 300 - seconds);
+                } else {
+                    assert_eq!(result.unwrap_err(), OAuthError::InvalidGrant);
+                }
+            }
+        }
     })
 }
 
@@ -500,11 +752,44 @@ fn revocation_is_idempotent_and_checks_optional_client() {
     })
 }
 
+#[test]
+fn denial_losing_to_approval_cannot_redirect() {
+    struct PauseAfterRead(Barrier, AtomicBool);
+    impl Clock for PauseAfterRead {
+        fn now(&self) -> u64 {
+            // inspect_transaction reads the clock after loading the record.
+            if !self.1.swap(true, Ordering::Relaxed) {
+                self.0.wait();
+                self.0.wait();
+            }
+            100
+        }
+    }
+    let f = block_on(Fixture::new());
+    let tx = block_on(f.start()).tx_id;
+    let pause = Arc::new(PauseAfterRead(Barrier::new(2), AtomicBool::new(false)));
+    let core = OAuthCore::new(f.store.clone(), config()).with_clock(pause.clone());
+    std::thread::scope(|s| {
+        let denial = s.spawn(|| block_on(core.deny_transaction(&tx)));
+        pause.0.wait();
+        let approval = block_on(f.core.approve_transaction(&tx, approval(&[READ])));
+        pause.0.wait();
+        approval.unwrap();
+        assert_eq!(
+            denial.join().unwrap().unwrap_err(),
+            OAuthError::InvalidRequest
+        );
+    });
+}
+
 // Both contenders read the same snapshot before either can commit.
-struct RaceClock(Barrier);
+struct RaceClock(Barrier, AtomicUsize);
 impl Clock for RaceClock {
     fn now(&self) -> u64 {
-        self.0.wait();
+        // Only the winning refresh reads the clock again after commit.
+        if self.1.fetch_add(1, Ordering::Relaxed) < 2 {
+            self.0.wait();
+        }
         100
     }
 }
@@ -527,14 +812,18 @@ fn double_approval_has_one_winner_and_refresh_conflict_revokes_the_winner() {
     block_on(async {
         let f = Fixture::new().await;
         let tx = f.start().await.tx_id;
-        let core = OAuthCore::new(f.store.clone(), config())
-            .with_clock(Arc::new(RaceClock(Barrier::new(2))));
+        let racing_core = || {
+            OAuthCore::new(f.store.clone(), config())
+                .with_clock(Arc::new(RaceClock(Barrier::new(2), AtomicUsize::new(0))))
+        };
+        let core = racing_core();
         race(
             || block_on(core.approve_transaction(&tx, approval(&[READ]))),
             OAuthError::InvalidRequest,
         );
         assert!(f.core.inspect_transaction(&tx).await.is_err());
         let token = f.tokens().await;
+        let core = racing_core();
         let winner = race(
             || block_on(core.refresh_token(refresh(&token))),
             OAuthError::InvalidGrant,
@@ -564,45 +853,72 @@ fn registration_enforces_public_client_metadata_limits_and_expiry() {
                 .unwrap_err(),
             OAuthError::RateLimited
         );
-        for bad in [
-            DcrRegistrationRequest {
-                token_endpoint_auth_method: Some("client_secret_basic".into()),
-                ..registration()
-            },
-            DcrRegistrationRequest {
-                client_name: Some("é".repeat(129)),
-                ..registration()
-            },
-            DcrRegistrationRequest {
-                grant_types: Some(vec!["authorization_code".into(), "password".into()]),
-                ..registration()
-            },
-            DcrRegistrationRequest {
-                grant_types: Some(vec!["refresh_token".into()]),
-                ..registration()
-            },
-            DcrRegistrationRequest {
-                grant_types: Some(vec!["authorization_code".into()]),
-                ..registration()
-            },
-            DcrRegistrationRequest {
-                response_types: Some(vec!["token".into()]),
-                ..registration()
-            },
-            DcrRegistrationRequest {
-                redirect_uris: vec![],
-                ..registration()
-            },
-            DcrRegistrationRequest {
-                redirect_uris: vec![CALLBACK.into(); 6],
-                ..registration()
-            },
-            DcrRegistrationRequest {
-                redirect_uris: vec![CALLBACK.into(), "http://evil.com/".into()],
-                ..registration()
-            },
+        for (bad, expected) in [
+            (
+                DcrRegistrationRequest {
+                    token_endpoint_auth_method: Some("client_secret_basic".into()),
+                    ..registration()
+                },
+                OAuthError::InvalidClientMetadata,
+            ),
+            (
+                DcrRegistrationRequest {
+                    client_name: Some("é".repeat(129)),
+                    ..registration()
+                },
+                OAuthError::InvalidClientMetadata,
+            ),
+            (
+                DcrRegistrationRequest {
+                    grant_types: Some(vec!["authorization_code".into(), "password".into()]),
+                    ..registration()
+                },
+                OAuthError::InvalidClientMetadata,
+            ),
+            (
+                DcrRegistrationRequest {
+                    grant_types: Some(vec!["refresh_token".into()]),
+                    ..registration()
+                },
+                OAuthError::InvalidClientMetadata,
+            ),
+            (
+                DcrRegistrationRequest {
+                    grant_types: Some(vec!["authorization_code".into()]),
+                    ..registration()
+                },
+                OAuthError::InvalidClientMetadata,
+            ),
+            (
+                DcrRegistrationRequest {
+                    response_types: Some(vec!["token".into()]),
+                    ..registration()
+                },
+                OAuthError::InvalidClientMetadata,
+            ),
+            (
+                DcrRegistrationRequest {
+                    redirect_uris: vec![],
+                    ..registration()
+                },
+                OAuthError::InvalidRedirectUri,
+            ),
+            (
+                DcrRegistrationRequest {
+                    redirect_uris: vec![CALLBACK.into(); 6],
+                    ..registration()
+                },
+                OAuthError::InvalidRedirectUri,
+            ),
+            (
+                DcrRegistrationRequest {
+                    redirect_uris: vec![CALLBACK.into(), "http://evil.com/".into()],
+                    ..registration()
+                },
+                OAuthError::InvalidRedirectUri,
+            ),
         ] {
-            assert!(core.register_dcr(bad, "key").await.is_err());
+            assert_eq!(core.register_dcr(bad, "key").await.unwrap_err(), expected);
         }
         let id = core
             .register_dcr(

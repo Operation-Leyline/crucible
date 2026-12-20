@@ -23,8 +23,17 @@ impl From<OAuthStoreError> for OAuthError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RotateOutcome {
     Rotated,
+    /// The store revoked the family in the same transition that detected reuse.
     Conflict,
     NotFound,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RefreshLookup {
+    /// Read-only, including when checking ownership for explicit revocation.
+    Inspect,
+    /// Atomically revoke the family on a spent token or stale grant pointer.
+    Redeem,
 }
 
 pub type StoreResult<T> = Result<T, OAuthStoreError>;
@@ -63,13 +72,18 @@ pub trait OAuthStore: Send + Sync + 'static {
         access: AccessTokenRecord,
     ) -> StoreResult<()>;
     /// Retain spent tokens through grant expiry, even past their idle expiry.
+    /// For Redeem, detect reuse before idle expiry checks and commit
+    /// `refresh_token_reuse` revocation atomically with that detection.
     async fn lookup_refresh_token(
         &self,
         hash: &str,
+        purpose: RefreshLookup,
     ) -> StoreResult<Option<(RefreshTokenRecord, GrantRecord)>>;
     /// Atomically mark the active, unexpired old token rotated, advance the
     /// matching live grant pointer and insert both replacements. A lost
-    /// compare-and-swap is Conflict, never NotFound or a provider failure.
+    /// compare-and-swap must revoke the family with `refresh_token_reuse`
+    /// in that same atomic transition and return Conflict. No follow-up
+    /// write from the caller is required or guaranteed.
     async fn rotate_refresh_token(
         &self,
         old_hash: &str,

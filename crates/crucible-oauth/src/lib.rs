@@ -20,6 +20,8 @@ pub use clock::{Clock, ManualClock, SystemClock};
 pub use core::OAuthCore;
 pub use memory_store::MemoryOAuthStore;
 pub use model::*;
-pub use store::{DcrRateLimiter, OAuthStore, OAuthStoreError, RotateOutcome, StoreResult};
+pub use store::{
+    DcrRateLimiter, OAuthStore, OAuthStoreError, RefreshLookup, RotateOutcome, StoreResult,
+};
 #[cfg(all(feature = "auth", not(target_arch = "wasm32")))]
 pub use verifier::{GrantAuthorizer, GrantCheck, OAuthTokenVerifier};

@@ -2,8 +2,8 @@ use crate::{
     AccessTokenRecord, Approval, AuthCodeRecord, AuthorizeRequest, AuthorizeStart, ClientKind,
     ClientRecord, Clock, ConsentDecisionRedirect, ConsentTransaction, DcrRateLimiter,
     DcrRegistrationRequest, DcrRegistrationResponse, GrantRecord, GrantStatus, OAuthConfig,
-    OAuthError, OAuthStore, RefreshTokenRecord, RefreshTokenStatus, RotateOutcome, SystemClock,
-    TokenRequest, TokenResponse, crypto,
+    OAuthError, OAuthStore, RefreshLookup, RefreshTokenRecord, RefreshTokenStatus, RotateOutcome,
+    SystemClock, TokenRequest, TokenResponse, crypto,
     redirect::{matches_redirect_uri, validate_redirect_uri},
 };
 use std::{collections::BTreeSet, sync::Arc};
@@ -258,7 +258,7 @@ impl<S: OAuthStore> OAuthCore<S> {
         let now = self.clock.now();
         if now >= record.expires_at
             || client_id != record.client_id
-            || redirect_uri != record.redirect_uri
+            || redirect_uri.is_some_and(|uri| uri != record.redirect_uri)
             || resource.is_some_and(|r| r != record.resource)
             || !crypto::verify_pkce(&code_verifier, &record.code_challenge)
         {
@@ -279,8 +279,9 @@ impl<S: OAuthStore> OAuthCore<S> {
         };
         let (refresh, access, response) = self.mint(&grant, grant.scopes.clone(), now)?;
         grant.current_refresh_hash = refresh.token_hash.clone();
+        let deadlines = (access.expires_at, refresh.expires_at);
         self.store.create_grant(grant, refresh, access).await?;
-        Ok(response)
+        self.issued(response, deadlines)
     }
 
     /// A second use, even a concurrent retry, revokes the entire token family.
@@ -300,14 +301,12 @@ impl<S: OAuthStore> OAuthCore<S> {
         let hash = crypto::sha256_hex(&refresh_token);
         let (old, grant) = self
             .store
-            .lookup_refresh_token(&hash)
+            .lookup_refresh_token(&hash, RefreshLookup::Redeem)
             .await?
             .ok_or(OAuthError::InvalidGrant)?;
-        if old.status != RefreshTokenStatus::Active || grant.current_refresh_hash != hash {
-            return self.reuse(&grant).await;
-        }
         let now = self.clock.now();
-        if !grant.active(now)
+        if !grant.current(&old)
+            || !grant.active(now)
             || now >= old.expires_at
             || client_id.is_some_and(|id| id != grant.client_id)
             || resource.is_some_and(|r| r != grant.resource)
@@ -321,22 +320,29 @@ impl<S: OAuthStore> OAuthCore<S> {
             None => grant.scopes.clone(),
         };
         let (refresh, access, response) = self.mint(&grant, scopes, now)?;
+        let deadlines = (access.expires_at, refresh.expires_at);
         match self
             .store
             .rotate_refresh_token(&hash, now, refresh, access)
             .await?
         {
-            RotateOutcome::Rotated => Ok(response),
-            RotateOutcome::Conflict => self.reuse(&grant).await,
-            RotateOutcome::NotFound => Err(OAuthError::InvalidGrant),
+            RotateOutcome::Rotated => self.issued(response, deadlines),
+            RotateOutcome::Conflict | RotateOutcome::NotFound => Err(OAuthError::InvalidGrant),
         }
     }
 
-    async fn reuse(&self, grant: &GrantRecord) -> Result<TokenResponse> {
-        self.store
-            .revoke_grant(&grant.grant_id, "refresh_token_reuse")
-            .await?;
-        Err(OAuthError::InvalidGrant)
+    fn issued(
+        &self,
+        mut response: TokenResponse,
+        (access, refresh): (u64, u64),
+    ) -> Result<TokenResponse> {
+        // Store latency consumes part (or all) of the usable lifetime.
+        let now = self.clock.now();
+        if now >= access || now >= refresh {
+            return Err(OAuthError::InvalidGrant);
+        }
+        response.expires_in = access - now;
+        Ok(response)
     }
 
     fn mint(
@@ -350,7 +356,7 @@ impl<S: OAuthStore> OAuthCore<S> {
             token_type: "Bearer",
             access_token: crypto::generate(crypto::ACCESS)?,
             refresh_token: crypto::generate(crypto::REFRESH)?,
-            expires_in: expiry(self.config.access_ttl) - now,
+            expires_in: 0, // Filled by issued() after the write commits.
             scope: scopes.iter().cloned().collect::<Vec<_>>().join(" "),
         };
         let refresh = RefreshTokenRecord {
@@ -373,7 +379,7 @@ impl<S: OAuthStore> OAuthCore<S> {
     pub async fn revoke(&self, token: &str, client_id: Option<&str>) -> Result<()> {
         let grant = if crypto::valid_token(token, crypto::REFRESH) {
             self.store
-                .lookup_refresh_token(&crypto::sha256_hex(token))
+                .lookup_refresh_token(&crypto::sha256_hex(token), RefreshLookup::Inspect)
                 .await?
                 .map(|(_, g)| g)
         } else if crypto::valid_token(token, crypto::ACCESS) {
@@ -393,17 +399,22 @@ impl<S: OAuthStore> OAuthCore<S> {
 }
 
 fn parse_scopes(scope: &str, allowed: &BTreeSet<String>) -> Result<BTreeSet<String>> {
-    scope
-        .split(' ')
-        .map(|s| {
-            if s.is_empty()
-                || !s.bytes().all(|b| matches!(b,0x21|0x23..=0x5b|0x5d..=0x7e))
-                || !allowed.contains(s)
-            {
-                Err(OAuthError::InvalidScope)
-            } else {
-                Ok(s.to_owned())
-            }
-        })
-        .collect()
+    // Count repetitions too, before any allowlist work or allocation.
+    const MAX_BYTES: usize = 4096;
+    const MAX_TOKENS: usize = 64;
+    if scope.len() > MAX_BYTES || scope.split(' ').nth(MAX_TOKENS).is_some() {
+        return Err(OAuthError::InvalidScope);
+    }
+    let names: BTreeSet<_> = scope.split(' ').collect();
+    for &s in &names {
+        if s.is_empty()
+            || !s
+                .bytes()
+                .all(|b| matches!(b, 0x21 | 0x23..=0x5b | 0x5d..=0x7e))
+            || !allowed.contains(s)
+        {
+            return Err(OAuthError::InvalidScope);
+        }
+    }
+    Ok(names.into_iter().map(str::to_owned).collect())
 }
