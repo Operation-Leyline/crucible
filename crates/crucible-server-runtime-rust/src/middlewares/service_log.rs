@@ -113,6 +113,9 @@ impl LogPolicy {
 #[non_exhaustive]
 pub struct LogRecord<'a> {
     pub request_id: &'a str,
+    /// MCP tool attribution, including calls without a modeled operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_tool: Option<crate::mcp::McpToolCall>,
     pub operation: &'static str,
     pub status: u16,
     pub outcome: &'static str,
@@ -149,7 +152,8 @@ impl LogSink for TracingSink {
         macro_rules! emit {
             ($level:expr) => {
                 tracing::event!(target: "crucible_server_runtime_rust::service_log", $level,
-                    request_id = record.request_id, operation = record.operation,
+                    request_id = record.request_id, operation = record.mcp_tool.as_ref().filter(|t|t.custom).map_or(record.operation,|t|t.name.as_str()),
+                    mcp_tool = record.mcp_tool.as_ref().map(|t|t.name.as_str()),
                     status = record.status, outcome = record.outcome,
                     latency_ms = record.latency_ms, error_type = record.error,
                     cause = record.cause.as_deref(),
@@ -222,9 +226,15 @@ impl ServiceLog {
             _ => "fault",
         };
         let resolution = job.resolution();
+        let mcp_tool = job.context().attribute::<crate::mcp::McpToolCall>();
         let mut record = LogRecord {
             request_id: job.context().request_id(),
-            operation: job.operation().map_or("unknown", |op| op.name),
+            operation: job
+                .operation()
+                .map_or(if mcp_tool.is_some() { "mcp" } else { "unknown" }, |op| {
+                    op.name
+                }),
+            mcp_tool,
             status,
             outcome,
             latency_ms: job.context().elapsed().as_secs_f64() * 1000.0,

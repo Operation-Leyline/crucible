@@ -17,6 +17,11 @@ version's section when it is prepared.
 
 ### Added
 
+- Register [MCP-only tools](docs/mcp.md#mcp-only-tools) with
+  `McpConfig::custom_tool`, `CustomTool` and `CustomToolHandler`, including on
+  services without generated MCP descriptors. Service logs and metrics expose
+  `McpToolCall` for both custom and modeled tools.
+
 - Operations can declare [`@mcp`](docs/mcp.md#describing-a-tool) tool names,
   titles, destructive and open-world hints, and scope metadata. HTTP servers support
   explicit tool selection, per-tool OAuth challenges and batch visibility

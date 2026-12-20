@@ -12,6 +12,8 @@ use crate::{Job, MaybeSendSync, Middleware, Response, StreamCompletion, StreamEn
 #[non_exhaustive]
 pub struct RequestRecord<'a> {
     pub request_id: &'a str,
+    /// MCP tool attribution, including calls without a modeled operation.
+    pub mcp_tool: Option<crate::mcp::McpToolCall>,
     /// `None` for a request no operation serves.
     pub operation: Option<&'static OperationInfo>,
     pub status: u16,
@@ -57,6 +59,7 @@ impl<R: Recorder> Middleware for Metrics<R> {
         };
         self.recorder.record(&RequestRecord {
             request_id: job.context().request_id(),
+            mcp_tool: job.context().attribute(),
             operation,
             status,
             class: match status {
@@ -74,6 +77,7 @@ impl<R: Recorder> Middleware for Metrics<R> {
         let resolution = job.resolution();
         self.recorder.record(&RequestRecord {
             request_id: job.context().request_id(),
+            mcp_tool: job.context().attribute(),
             operation: job.operation(),
             status: response.status().as_u16(),
             class: match completion.end {

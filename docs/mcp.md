@@ -1,7 +1,7 @@
 # Serving MCP from a Crucible service
 
 Expose the service's public operations as Model Context Protocol tools on a URL.
-Calls use the same middleware, validation, interceptors, handlers, and exception
+Modeled calls use the same middleware, validation, interceptors, handlers, and exception
 translation as other Crucible protocols. MCP is disabled until you enable it.
 
 ## Enabling the endpoint
@@ -36,7 +36,7 @@ let service = Crucible::builder(weather::operations(implementation))
 
 `Builder::mcp` reads the generated descriptors from its service metadata and
 registers MCP before the ordinary wire protocols. Requesting MCP without build
-script `.mcp()` returns a service build error. The default path
+script `.mcp()` requires at least one [MCP-only tool](#mcp-only-tools). The default path
 is `/mcp`; `.path("/agents/mcp")` changes it. The same service router and HTTP
 hosts serve it. Configure the public endpoint URL in your client or deployment;
 MCP never constructs a resource URL from the request's `Host` header.
@@ -140,6 +140,86 @@ Hidden and unexposed names both return JSON-RPC `-32602` (`Unknown tool`).
 List responses carry `Cache-Control: private, no-store`. Keep operation-level
 authorization in place, including checks that depend on arguments.
 These HTTP settings leave the local stdio CLI unchanged.
+
+## MCP-only tools
+
+Use `McpConfig::custom_tool` to expose a curated view or combine several service
+queries in one call. For example, this tool joins graph metadata and index names
+held by the handler. It works alongside selected operations or on a service
+without generated MCP descriptors.
+
+```rust
+use crucible_server_runtime_rust::{
+    async_trait,
+    mcp::{CustomTool, CustomToolHandler, McpConfig, ToolCallError, ToolContext},
+};
+use serde_json::{Value, json};
+
+struct DescribeGraph {
+    graph: String,
+    indexes: Vec<String>,
+}
+
+#[async_trait]
+impl CustomToolHandler for DescribeGraph {
+    async fn call(&self, _ctx: ToolContext, _args: Value) -> Result<Value, ToolCallError> {
+        Ok(json!({"graph": self.graph, "indexes": self.indexes}))
+    }
+}
+
+let handler = DescribeGraph {
+    graph: "cities".into(),
+    indexes: vec!["by_name".into()],
+};
+let describe = CustomTool::new(
+    "describe_graph",
+    "Return the graph name and its indexes",
+    json!({"type": "object", "additionalProperties": false}),
+    handler,
+)
+.title("Describe graph")
+.read_only(true)
+.idempotent(true)
+.open_world(false)
+.output_schema(json!({
+    "type": "object",
+    "required": ["graph", "indexes"],
+    "properties": {
+        "graph": {"type": "string"},
+        "indexes": {"type": "array", "items": {"type": "string"}}
+    }
+}))
+.required_scope("graph/read")
+.max_output_bytes(64 * 1024);
+
+let config = McpConfig::new().authorization(auth).custom_tool(describe);
+```
+
+Here `auth` is an endpoint authenticator as described below. Custom tools use
+the same endpoint admission, transport middleware, visibility policy and scope
+checks as selected operations. The policy sees `ToolSummary.operation == None`.
+The handler can read the verified principal, request ID and deadline through
+`ctx.context`. It must enforce resource permissions itself. Operation selection
+filters, operation middleware (including `AuthenticatorChain`), interceptors and
+modeled permissions do not run for a custom tool. Registration adds no REST,
+direct invoke or SDK operation.
+
+At service construction, names must match `[A-Za-z0-9_.-]{1,128}` and be unique
+across exposed tools. Both schemas must declare `"type": "object"` and compile
+as Draft 2020-12. The output schema is optional. The handler receives validated
+JSON and must return a public JSON object. Use `additionalProperties: false` to
+reject extra fields. Custom JSON has no modeled audience projection. Read-only
+and idempotent hints default to false. The destructive hint defaults to the
+inverse of read-only unless set with `.destructive(bool)`. The per-tool byte
+limit overrides the endpoint output limit.
+
+`ToolCallError::Tool` publishes both name and message in an error result. Supply
+only client-safe strings. `InvalidArguments` returns a generic JSON-RPC -32602.
+`Refusal` accepts `FrameworkError::Unauthenticated` or `Forbidden` for HTTP 401
+or 403. `Internal` and handler panics return -32603. Keep sensitive data out of
+internal causes, which can appear in service logs. `LogRecord::mcp_tool` and
+`RequestRecord::mcp_tool` carry the registered name and a `custom` flag.
+Custom arguments and results are excluded from payload logging.
 
 ## Authentication and endpoint admission
 

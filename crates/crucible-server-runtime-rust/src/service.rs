@@ -76,7 +76,7 @@ fn recover<T>(call: impl FnOnce() -> T) -> crate::Result<T> {
     catch_unwind(AssertUnwindSafe(call)).map_err(panic_error)
 }
 
-async fn recover_async<T>(future: impl Future<Output = T>) -> crate::Result<T> {
+pub(crate) async fn recover_async<T>(future: impl Future<Output = T>) -> crate::Result<T> {
     AssertUnwindSafe(future)
         .catch_unwind()
         .await

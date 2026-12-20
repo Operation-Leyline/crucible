@@ -11,6 +11,7 @@ impl<F: Fn(&ToolDescriptor) -> bool + MaybeSendSync> Filter for F {}
 
 /// Endpoint settings for the MCP tools carried by generated service metadata.
 pub struct McpConfig {
+    pub(super) custom: Vec<super::CustomTool>,
     all: bool,
     annotated: bool,
     allowed: BTreeSet<String>,
@@ -42,6 +43,7 @@ impl McpConfig {
     /// Start with no exposed operations.
     pub fn new() -> Self {
         Self {
+            custom: Vec::new(),
             all: false,
             annotated: false,
             allowed: BTreeSet::new(),
@@ -63,6 +65,12 @@ impl McpConfig {
             authorization_server: None,
         }
     }
+    /// Register a tool independently of generated operation selection.
+    pub fn custom_tool(mut self, tool: super::CustomTool) -> Self {
+        self.custom.push(tool);
+        self
+    }
+
     /// Include operations marked with `@mcp`.
     pub fn allow_annotated(mut self) -> Self {
         self.annotated = true;
