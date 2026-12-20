@@ -192,10 +192,21 @@ let describe = CustomTool::new(
 .required_scope("graph/read")
 .max_output_bytes(64 * 1024);
 
+let auth = crucible_auth::OpaqueMcpAuthenticator::new(
+    "https://api.example.com/mcp",
+    verifier,
+    ["https://issuer.example.com"],
+    ["graph/mcp"],
+)?;
 let config = McpConfig::new().authorization(auth).custom_tool(describe);
 ```
 
-Here `auth` is an endpoint authenticator as described below. Custom tools use
+Here `verifier` implements [`BearerTokenVerifier`](#opaque-access-tokens).
+The authenticator requires `graph/mcp` for the endpoint. Calling `describe_graph`
+requires the additional `graph/read` grant. The tool scope check returns HTTP 403
+if the principal or grant is missing.
+
+Custom tools use
 the same endpoint admission, transport middleware, visibility policy and scope
 checks as selected operations. The policy sees `ToolSummary.operation == None`.
 The handler can read the verified principal, request ID and deadline through
