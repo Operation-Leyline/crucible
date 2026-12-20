@@ -48,9 +48,7 @@ pub(super) fn names(service: &Service, diagnostics: &mut Diagnostics) {
         if op.sender.is_some() || op.response_mode == ResponseMode::ServerStream {
             continue;
         }
-        if let Some(other) = names.insert(op.mcp_name(), op)
-            && (op.mcp.is_some() || other.mcp.is_some())
-        {
+        if let Some(other) = names.insert(op.mcp_name(), op) {
             diagnostics.push(
                 &op.id,
                 format!(

@@ -102,3 +102,19 @@ fn validates_name_and_scope_boundaries_and_two_explicit_aliases() {
         assert!(check("valid", scope).contains("mcp.scope:"), "{scope:?}");
     }
 }
+
+#[test]
+fn distinct_ids_cannot_share_an_unannotated_fallback_name() {
+    let mut service = load_service(&model("mcp-annotations")).unwrap();
+    let mut other = service
+        .operations
+        .iter()
+        .find(|op| op.name() == "Other")
+        .unwrap()
+        .clone();
+    other.id = crucible_ir::ShapeId::new("another.namespace", "Other");
+    service.operations.push(other);
+    let mut errors = Diagnostics::default();
+    validate::service(&service, &mut errors);
+    assert!(errors.to_string().contains("mcp.name: tool name `Other`"));
+}
