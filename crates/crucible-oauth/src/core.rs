@@ -280,8 +280,9 @@ impl<S: OAuthStore> OAuthCore<S> {
         let (refresh, access, response) = self.mint(&grant, grant.scopes.clone(), now)?;
         grant.current_refresh_hash = refresh.token_hash.clone();
         let deadlines = (access.expires_at, refresh.expires_at);
+        let grant_id = grant.grant_id.clone();
         self.store.create_grant(grant, refresh, access).await?;
-        self.issued(response, deadlines)
+        self.issued(&grant_id, response, deadlines).await
     }
 
     /// A second use, even a concurrent retry, revokes the entire token family.
@@ -326,22 +327,30 @@ impl<S: OAuthStore> OAuthCore<S> {
             .rotate_refresh_token(&hash, now, refresh, access)
             .await?
         {
-            RotateOutcome::Rotated => self.issued(response, deadlines),
+            RotateOutcome::Rotated => self.issued(&grant.grant_id, response, deadlines).await,
             RotateOutcome::Conflict | RotateOutcome::NotFound => Err(OAuthError::InvalidGrant),
         }
     }
 
-    fn issued(
+    async fn issued(
         &self,
+        grant_id: &str,
         mut response: TokenResponse,
         (access, refresh): (u64, u64),
     ) -> Result<TokenResponse> {
-        // Store latency consumes part (or all) of the usable lifetime.
         let now = self.clock.now();
-        if now >= access || now >= refresh {
+        // mint caps the refresh deadline at grant expiry. If neither can
+        // sustain the session, retire the committed family even on exchange.
+        if now >= refresh {
+            let _ = self
+                .store
+                .revoke_grant(grant_id, "expired_during_issuance")
+                .await;
             return Err(OAuthError::InvalidGrant);
         }
-        response.expires_in = access - now;
+        // The old refresh token is already spent. Deliver its live successor
+        // even if the client must immediately request a fresh access token.
+        response.expires_in = access.saturating_sub(now);
         Ok(response)
     }
 

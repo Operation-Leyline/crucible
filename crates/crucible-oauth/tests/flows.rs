@@ -653,23 +653,22 @@ fn response_lifetime_accounts_for_store_latency() {
         }
     }
     block_on(async {
-        let f = Fixture::new().await;
-        let delayed = |seconds| {
-            OAuthCore::new(f.store.clone(), config())
-                .with_clock(Arc::new(WriteClock(AtomicBool::new(false), seconds)))
-        };
         for seconds in [3, 300, 301] {
+            let f = Fixture::new().await;
+            let delayed = || {
+                OAuthCore::new(f.store.clone(), config())
+                    .with_clock(Arc::new(WriteClock(AtomicBool::new(false), seconds)))
+            };
             let code = f.code(&[READ]).await;
             let tokens = f.tokens().await;
-            for result in [
-                delayed(seconds).exchange_code(code).await,
-                delayed(seconds).refresh_token(refresh(&tokens)).await,
-            ] {
-                if seconds < 300 {
-                    assert_eq!(result.unwrap().expires_in, 300 - seconds);
-                } else {
-                    assert_eq!(result.unwrap_err(), OAuthError::InvalidGrant);
-                }
+            let exchange = delayed().exchange_code(code).await.unwrap();
+            let rotation = delayed().refresh_token(refresh(&tokens)).await.unwrap();
+            f.clock.advance(seconds);
+            for response in [exchange, rotation] {
+                assert_eq!(response.expires_in, 300_u64.saturating_sub(seconds));
+                assert_eq!(f.live(&response).await, seconds < 300);
+                let next = f.core.refresh_token(refresh(&response)).await.unwrap();
+                assert!(f.live(&next).await);
             }
         }
     })
@@ -703,14 +702,34 @@ fn expiry_boundaries_are_exclusive_and_rotation_cannot_extend_absolute_lifetime(
 }
 
 #[test]
-fn a_registration_expiring_mid_flow_bounds_codes_and_grants() {
+fn a_registration_expiring_mid_flow_bounds_consent_codes_and_grants() {
     block_on(async {
         let f = Fixture::new().await;
         f.clock.advance(f.client.expires_at - f.clock.now() - 1);
+        let pending = f.start().await.tx_id;
+        assert_eq!(
+            f.core
+                .inspect_transaction(&pending)
+                .await
+                .unwrap()
+                .expires_at,
+            f.client.expires_at
+        );
         let code = f.code(&[READ]).await;
         let tokens = f.tokens().await;
         assert_eq!(tokens.expires_in, 1);
         f.clock.advance(1);
+        assert_eq!(
+            f.core.inspect_transaction(&pending).await.unwrap_err(),
+            OAuthError::InvalidRequest
+        );
+        assert_eq!(
+            f.core
+                .approve_transaction(&pending, approval(&[READ]))
+                .await
+                .unwrap_err(),
+            OAuthError::InvalidRequest
+        );
         assert!(
             f.core
                 .authorize_start(&f.client, f.request())

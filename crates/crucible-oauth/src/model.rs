@@ -252,6 +252,8 @@ pub struct TokenResponse {
     pub token_type: &'static str,
     pub access_token: String,
     pub refresh_token: String,
+    /// Remaining access lifetime in seconds. At zero, use the returned
+    /// refresh token immediately, even if this response was a rotation.
     pub expires_in: u64,
     pub scope: String,
 }

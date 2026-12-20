@@ -211,9 +211,131 @@ impl OAuthStore for MemoryOAuthStore {
 #[cfg(test)]
 mod tests {
     use super::MemoryOAuthStore;
-    use crate::{OAuthConfig, OAuthCore, OAuthError, crypto};
+    use crate::{
+        Approval, Clock, ConsentTransaction, GrantStatus, ManualClock, OAuthConfig, OAuthCore,
+        OAuthError, OAuthStore, TokenRequest, crypto,
+    };
     use futures_executor::block_on;
-    use std::sync::Arc;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    };
+
+    // Advance between inspection and commit, or between minting and delivery.
+    struct StepClock(AtomicU64, u64);
+    impl Clock for StepClock {
+        fn now(&self) -> u64 {
+            self.0.fetch_add(self.1, Ordering::Relaxed)
+        }
+    }
+
+    fn config() -> OAuthConfig {
+        OAuthConfig::new(
+            "https://issuer.example",
+            "https://console.example/".parse().unwrap(),
+        )
+    }
+
+    async fn pending(store: &MemoryOAuthStore) -> (String, Approval) {
+        let id = crypto::generate(crypto::TRANSACTION).unwrap();
+        let approval = Approval {
+            subject: "user".into(),
+            approved_scopes: ["read".to_owned()].into(),
+        };
+        store
+            .put_transaction(ConsentTransaction {
+                tx_hash: crypto::sha256_hex(&id),
+                client_id: "client".into(),
+                client_name: None,
+                client_expires_at: 1000,
+                redirect_uri: "https://client.example/callback".into(),
+                code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".into(),
+                resource: "https://api.example/".into(),
+                scopes: approval.approved_scopes.clone(),
+                state: None,
+                expires_at: 101,
+            })
+            .await
+            .unwrap();
+        (id, approval)
+    }
+
+    #[test]
+    fn consent_live_at_inspection_expires_before_approval_or_denial_commits() {
+        block_on(async {
+            for approve in [true, false] {
+                let store = Arc::new(MemoryOAuthStore::default());
+                let (id, approval) = pending(&store).await;
+                let core = OAuthCore::new(store.clone(), config())
+                    .with_clock(Arc::new(StepClock(AtomicU64::new(100), 1)));
+                let decision = if approve {
+                    core.approve_transaction(&id, approval).await
+                } else {
+                    core.deny_transaction(&id).await
+                };
+                assert_eq!(decision.unwrap_err(), OAuthError::InvalidRequest);
+                assert!(store.lock().unwrap().codes.is_empty());
+            }
+        })
+    }
+
+    #[test]
+    fn refresh_or_grant_expiry_during_write_retires_the_committed_family() {
+        block_on(async {
+            for (idle, lifetime) in [(3, 900), (900, 3)] {
+                for rotate in [false, true] {
+                    let store = Arc::new(MemoryOAuthStore::default());
+                    let mut cfg = config();
+                    cfg.refresh_idle_ttl = idle;
+                    cfg.grant_ttl = lifetime;
+                    cfg.access_ttl = 300;
+                    let core = OAuthCore::new(store.clone(), cfg.clone())
+                        .with_clock(Arc::new(ManualClock::new(100)));
+                    let delayed = OAuthCore::new(store.clone(), cfg)
+                        .with_clock(Arc::new(StepClock(AtomicU64::new(100), 3)));
+                    let (id, approval) = pending(&store).await;
+                    let redirect = core.approve_transaction(&id, approval).await.unwrap();
+                    let code = redirect
+                        .redirect_url
+                        .query_pairs()
+                        .find(|(k, _)| k == "code")
+                        .unwrap()
+                        .1
+                        .into_owned();
+                    let request = TokenRequest::AuthorizationCode {
+                        code,
+                        client_id: "client".into(),
+                        redirect_uri: None,
+                        code_verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".into(),
+                        resource: None,
+                    };
+                    let result = if rotate {
+                        let tokens = core.exchange_code(request).await.unwrap();
+                        delayed
+                            .refresh_token(TokenRequest::RefreshToken {
+                                refresh_token: tokens.refresh_token,
+                                client_id: None,
+                                scope: None,
+                                resource: None,
+                            })
+                            .await
+                    } else {
+                        delayed.exchange_code(request).await
+                    };
+                    assert_eq!(result.unwrap_err(), OAuthError::InvalidGrant);
+                    let db = store.lock().unwrap();
+                    assert_eq!(db.refresh.len(), if rotate { 2 } else { 1 });
+                    assert_eq!(db.grants.len(), 1);
+                    let grant = db.grants.values().next().unwrap();
+                    assert_eq!(grant.status, GrantStatus::Revoked);
+                    assert_eq!(
+                        grant.revocation_reason.as_deref(),
+                        Some("expired_during_issuance")
+                    );
+                }
+            }
+        })
+    }
 
     // A poisoned lock makes even a single unexpected read observable.
     fn unavailable() -> Arc<MemoryOAuthStore> {
