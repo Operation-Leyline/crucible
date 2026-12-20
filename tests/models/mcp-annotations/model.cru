@@ -1,0 +1,25 @@
+service Tools {
+    version "1"
+    protocol json
+    operations [Lookup, Store, Other]
+}
+
+@mcp
+readonly operation Lookup {
+    http GET "/lookup"
+}
+
+@mcp(
+    name: "store.v1-2_3",
+    title: "Store Item",
+    destructive: false,
+    openWorld: true,
+    scope: "items:write",
+)
+operation Store {
+    http POST "/store"
+}
+
+operation Other {
+    http POST "/other"
+}

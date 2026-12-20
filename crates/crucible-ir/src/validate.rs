@@ -21,6 +21,7 @@ use crate::shape_id::ShapeId;
 
 mod authorization;
 mod channels;
+mod mcp;
 mod roles;
 
 pub use authorization::{
@@ -126,6 +127,7 @@ pub fn service(service: &Service, diagnostics: &mut Diagnostics) {
     routes(&service.operations, diagnostics);
     channels::validate(service, diagnostics);
     sender_lifecycle(service, diagnostics);
+    mcp::names(service, diagnostics);
 }
 
 fn version_header(service: &Service, diagnostics: &mut Diagnostics) {
@@ -312,6 +314,7 @@ fn sender_lifecycle(service: &Service, diagnostics: &mut Diagnostics) {
 pub fn operation(service: &Service, operation: &Operation, diagnostics: &mut Diagnostics) {
     errors(operation, diagnostics);
     sender(operation, diagnostics);
+    mcp::operation(service, operation, diagnostics);
     http(service, operation, diagnostics);
     if let Some(paginated) = &operation.paginated {
         pagination(service, operation, paginated, diagnostics);

@@ -157,8 +157,8 @@ responses. Initialize the session, send `notifications/initialized`, then use
 `tools/list` and `tools/call`; `ping` is available throughout. Closing stdin
 ends the server. Frames are limited to 1 MiB. Batch requests and discovery
 pagination are unsupported; operation pagination is explicit through cursors.
-Tools use operation names such as `GetCity`, while ordinary CLI commands
-use kebab-case. Tool errors return `isError: true` with a generic message;
+Tools use operation names such as `GetCity` unless [`@mcp(name: ...)`](../mcp.md#describing-a-tool)
+overrides them. Ordinary CLI commands use kebab-case. Tool errors return `isError: true` with a generic message;
 validation and SDK errors are never echoed because they may contain sensitive
 values. Successful tool results carry the modeled output in `structuredContent`
 and JSON text content. Protocol results intentionally retain requested sensitive

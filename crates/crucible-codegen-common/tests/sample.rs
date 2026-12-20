@@ -40,6 +40,7 @@ const REFUSED: &[&str] = &[
     "example-range-refusals",
     "external-docs-refusals",
     "internal-resource-refusals",
+    "mcp-refusals",
     "number-literal-refusals",
     "patterns-unsupported",
     "recursive-output",

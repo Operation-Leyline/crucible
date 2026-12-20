@@ -201,6 +201,22 @@ async fn discovery_and_every_operation_output_match_schemas() {
         json!({})
     );
     let tools = send(&service, rpc("tools/list", json!({}))).await["result"].clone();
+    let photo = tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "put_city_photo")
+        .unwrap();
+    assert_eq!(photo["title"], "Store City Photo");
+    assert_eq!(photo["annotations"]["destructiveHint"], false);
+    assert_eq!(photo["annotations"]["openWorldHint"], false);
+    let descriptor = weather::MCP_TOOLS
+        .iter()
+        .find(|t| t.name == "put_city_photo")
+        .unwrap();
+    assert!(descriptor.annotated);
+    assert_eq!(descriptor.operation, "PutCityPhoto");
+    assert_eq!(descriptor.required_scope, Some("weather/photos:write"));
     let golden =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/mcp_tools.json");
     if std::env::var_os("CRUCIBLE_BLESS").is_some() {
@@ -231,7 +247,7 @@ async fn discovery_and_every_operation_output_match_schemas() {
         ("ListCities", json!({"maxResults":1,"nextToken":null})),
         ("GetCityPhoto", json!({"cityId":id})),
         (
-            "PutCityPhoto",
+            "put_city_photo",
             json!({"cityId":id,"photo":"YWJj","caption":"caption"}),
         ),
         ("GetCityPhoto", json!({"cityId":id})),
@@ -344,6 +360,7 @@ async fn transport_security_and_json_rpc_errors() {
     for (method, params, code) in [
         ("unknown", json!({}), -32601),
         ("tools/call", json!({"name":"unknown"}), -32602),
+        ("tools/call", json!({"name":"PutCityPhoto"}), -32602),
         ("tools/call", json!({"name":"Ping","arguments":[]}), -32602),
         ("tools/list", json!({"cursor":"x"}), -32602),
         ("initialize", json!({}), -32602),

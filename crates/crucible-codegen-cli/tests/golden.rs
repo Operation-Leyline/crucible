@@ -410,7 +410,7 @@ fn tools_reuse_shared_emission_and_selected_audience() {
         assert_eq!(tools, &shared);
         for operation in ["GetCity", "GetCityPhoto"] {
             assert_eq!(
-                tools.contains(&format!("name: \"{operation}\"")),
+                tools.contains(&format!("ToolDescriptor::new(\"{operation}\"")),
                 audience == crucible_ir::Audience::Internal,
                 "{operation} for {audience:?}"
             );

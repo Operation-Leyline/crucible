@@ -16,9 +16,9 @@ use crucible_ir::decimal::{self, Decimal};
 use crucible_ir::ir::{
     AuthScheme, Binding, Bindings, Bounds, Constraints, Deprecation, DocNotes, Enum,
     EnumValue as IrEnumValue, ErrorInfo, Example as IrExample, ExampleError, Fault, HeaderEncoding,
-    IntEnum, IntEnumValue, List, Map, Member as IrMember, Mutability, Operation as IrOperation,
-    Paginated, Payload, PayloadKind, Retryable, Segment, Sender, Service, Shape, Simple,
-    SimpleKind, Structure as IrStructure, TimestampFormat, Traits, Uri,
+    IntEnum, IntEnumValue, List, Map, McpTool, Member as IrMember, Mutability,
+    Operation as IrOperation, Paginated, Payload, PayloadKind, Retryable, Segment, Sender, Service,
+    Shape, Simple, SimpleKind, Structure as IrStructure, TimestampFormat, Traits, Uri,
 };
 use crucible_ir::{Feature, FeatureUse, Protocol, ProtocolSettings, ShapeId};
 use serde_json::{Map as JsonMap, Number, Value as Json};
@@ -250,6 +250,7 @@ struct Annotations {
     mutability: Option<Mutability>,
     /// `@sender("Name", signature: member)` on an operation (decision 81).
     sender: Option<Sender>,
+    mcp: Option<McpTool>,
 }
 
 /// A resource entry `$name` resolved to, and whether it is the resource's
@@ -2034,8 +2035,44 @@ impl<'a> Lowerer<'a> {
                     self.no_args(file, annotation);
                     out.token = true;
                 }
+                "mcp" => {
+                    if position != Position::Operation {
+                        self.error(file, annotation.span, "`@mcp` applies to operations only");
+                        continue;
+                    }
+                    let mut tool = McpTool::default();
+                    for arg in &annotation.args {
+                        let key = match &arg.key {
+                            Some(Key::Name(key)) => key.name.as_str(),
+                            _ => "",
+                        };
+                        let boolean = match &arg.value {
+                            Value::Ident(v) => v.name.parse::<bool>().ok(),
+                            _ => None,
+                        };
+                        match (key, &arg.value, boolean) {
+                            ("name", Value::Str(s), _) if tool.name.is_none() => {
+                                tool.name = Some(s.value.clone());
+                            }
+                            ("title", Value::Str(s), _) if tool.title.is_none() => {
+                                tool.title = Some(s.value.clone());
+                            }
+                            ("scope", Value::Str(s), _) if tool.scope.is_none() => {
+                                tool.scope = Some(s.value.clone());
+                            }
+                            ("destructive", _, Some(value)) if tool.destructive.is_none() => {
+                                tool.destructive = Some(value);
+                            }
+                            ("openWorld", _, Some(value)) if tool.open_world.is_none() => {
+                                tool.open_world = Some(value);
+                            }
+                            _ => self.error(file, arg.value.span(), "`@mcp` takes each argument at most once: strings `name`, `title`, `scope` and booleans `destructive`, `openWorld`"),
+                        }
+                    }
+                    out.mcp = Some(tool);
+                }
                 // Decision 81; `crucible_ir::validate` checks the operation
-                // is public and the member a request header.
+                // is anonymous and the member a request header.
                 "sender" => {
                     if position != Position::Operation {
                         self.error(
@@ -2243,6 +2280,7 @@ impl<'a> Lowerer<'a> {
             "token",
             "mutability",
             "sender",
+            "mcp",
             "permissionTypes",
             "authorizationName",
             "permissionOnly",
@@ -5482,6 +5520,7 @@ impl<'a> Lowerer<'a> {
             traits,
             requirements,
             sender: annotations.sender,
+            mcp: annotations.mcp,
             granted_by: Vec::new(),
             assignment_roles: Vec::new(),
             assigns,
@@ -5937,7 +5976,8 @@ impl<'a> Lowerer<'a> {
         }
         let version_declared = version.is_some();
         let mut service = Service {
-            internal: false,
+            // Keep visibility during recovery so validation can diagnose annotated operations.
+            internal: item.is_internal(),
             recursive_groups: crucible_ir::ir::recursive_groups(&self.shapes),
             protocol: self.protocol,
             errors: service_errors,

@@ -857,8 +857,38 @@
     },
     {
       "annotations": {
-        "destructiveHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "readOnlyHint": true
+      },
+      "description": "",
+      "inputSchema": {
+        "$defs": {
+          "example.weather.StatusInput": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        "properties": {},
+        "type": "object"
+      },
+      "name": "Status",
+      "outputSchema": {
+        "$defs": {
+          "example.weather.StatusOutput": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
         "idempotentHint": true,
+        "openWorldHint": false,
         "readOnlyHint": false
       },
       "description": "Stores a city's photo exactly as sent.",
@@ -947,7 +977,7 @@
         ],
         "type": "object"
       },
-      "name": "PutCityPhoto",
+      "name": "put_city_photo",
       "outputSchema": {
         "$defs": {
           "crucible.api.Integer": {
@@ -1031,36 +1061,8 @@
           "photo"
         ],
         "type": "object"
-      }
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": false,
-        "readOnlyHint": true
       },
-      "description": "",
-      "inputSchema": {
-        "$defs": {
-          "example.weather.StatusInput": {
-            "properties": {},
-            "type": "object"
-          }
-        },
-        "properties": {},
-        "type": "object"
-      },
-      "name": "Status",
-      "outputSchema": {
-        "$defs": {
-          "example.weather.StatusOutput": {
-            "properties": {},
-            "type": "object"
-          }
-        },
-        "properties": {},
-        "type": "object"
-      }
+      "title": "Store City Photo"
     }
   ]
 }

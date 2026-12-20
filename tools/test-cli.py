@@ -22,7 +22,8 @@ from sdk_cru_packages import add_operations, copy_package, replace_once
 from sdk_test_support import ROOT, run, weather
 
 
-PROBE = """operation Probe {
+PROBE = """@mcp(name: "probe_tool", title: "Probe", openWorld: false)
+operation Probe {
     http POST "/probe" -> 200
     input {
         text?: string
@@ -306,14 +307,14 @@ def stdio_mcp(cli, output):
         options = ["--config", profiles, "--profile", "agent"]
         messages = [rpc(0, "tools/list"), *handshake(), rpc(2, "ping"),
                     rpc(3, "tools/list"), rpc(None, "unknown-notification"),
-                    rpc(4, "tools/call", name="Probe", arguments={"count": 12345, "text": "agent"}),
+                    rpc(4, "tools/call", name="probe_tool", arguments={"count": 12345, "text": "agent"}),
                     rpc(5, "tools/call", name="Ping"),
-                    rpc(6, "tools/call", name="Probe", arguments={"count": "secret-value"}),
+                    rpc(6, "tools/call", name="probe_tool", arguments={"count": "secret-value"}),
                     rpc(7, "tools/call", name="Absent"),
                     rpc(8, "tools/call", name="GetCity", arguments={"cityId": "c-missing0"}),
                     "{", [], {"jsonrpc": "2.0", "id": True, "method": "ping"},
                     rpc(9, "missing"), rpc(10, "tools/list", cursor="next"),
-                    rpc(11, "tools/call", name="Probe", arguments=[]),
+                    rpc(11, "tools/call", name="probe_tool", arguments=[]),
                     rpc(12, "tools/call", name="CreateCity",
                         arguments={"name": "n", "location": {"coordinates": [59.9, 10.7]}})]
         responses = mcp_messages(cli, options, messages)
@@ -324,6 +325,8 @@ def stdio_mcp(cli, output):
         assert by_id[2]["result"] == {}
         tools = by_id[3]["result"]["tools"]
         assert [tool["name"] for tool in tools] == sorted(tool["name"] for tool in tools)
+        probe = next(tool for tool in tools if tool["name"] == "probe_tool")
+        assert probe["title"] == "Probe" and probe["annotations"]["openWorldHint"] is False
         assert all(tool["inputSchema"]["type"] == "object" for tool in tools)
         assert by_id[4]["result"]["structuredContent"]["observed"] == {"count": 12345, "text": "agent"}
         assert by_id[5]["result"]["isError"] is False

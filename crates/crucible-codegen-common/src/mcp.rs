@@ -21,13 +21,21 @@ pub fn emit(
     let mut operations: Vec<_> = service.operations.iter().collect();
     operations.sort_by(|a, b| a.name().cmp(b.name()));
     for op in operations {
-        // A third party calls it and signs the exact request (decision
-        // 81): an agent has no signature to send.
         // A tool returns one JSON result and cannot carry a server stream.
-        if op.sender.is_some() || op.response_mode == ResponseMode::ServerStream {
+        if op.response_mode == ResponseMode::ServerStream {
+            if op.mcp.is_some() {
+                diagnostics.push(
+                    &op.id,
+                    "mcp.streaming: an MCP tool must return a single result",
+                );
+            }
             continue;
         }
-        if op.name().len() > 128 {
+        // An agent has no third-party signature to send (decision 81).
+        if op.sender.is_some() {
+            continue;
+        }
+        if op.mcp_name().len() > 128 {
             diagnostics.push(&op.id,"mcp.invalid_tool_name: tool names must contain 1-128 ASCII letters, digits, underscore, hyphen, or dot");
             continue;
         }
@@ -99,10 +107,18 @@ pub fn emit(
             }
         }
         let output = json_schema::standalone(service, op.output.as_ref());
-        out.push_str(&format!("    {runtime}::ToolDescriptor {{ name: {}, operation: {}, description: {}, input_schema: {}, output_schema: Some({}), read_only: {}, idempotent: {}, destructive: {}, errors: &[{errors}] }},\n",
-            literal(op.name()), literal(op.name()), literal(&description),
-            literal(&input.to_string()), literal(&output.to_string()), op.readonly,
-            op.idempotent || op.idempotency_token.is_some(), !op.readonly));
+        let tool = op.mcp.as_ref();
+        let destructive = tool.and_then(|m| m.destructive).unwrap_or(!op.readonly);
+        out.push_str(&format!(
+            "    {runtime}::ToolDescriptor::new({}, {}, {}).with_description({}).with_output_schema(Some({})).with_read_only({}).with_idempotent({}).with_destructive({destructive}).with_errors(&[{errors}])",
+            literal(op.mcp_name()), literal(op.name()), literal(&input.to_string()),
+            literal(&description), literal(&output.to_string()), op.readonly,
+            op.idempotent || op.idempotency_token.is_some()));
+        if let Some(tool) = tool {
+            out.push_str(&format!(".with_annotated(true).with_title({:?}).with_open_world({:?}).with_required_scope({:?})",
+                tool.title, tool.open_world, tool.scope));
+        }
+        out.push_str(",\n");
     }
     out.push_str("];\n");
     out

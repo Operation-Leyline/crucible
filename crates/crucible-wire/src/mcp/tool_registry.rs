@@ -64,6 +64,8 @@ impl ToolRegistry {
             let d = tool.descriptor;
             let mut value = json!({"name":d.name, "description":d.description, "inputSchema":tool.input,
                 "annotations":{"readOnlyHint":d.read_only,"idempotentHint":d.idempotent,"destructiveHint":d.destructive}});
+            if let Some(title) = d.title { value["title"] = title.into(); }
+            if let Some(open_world) = d.open_world { value["annotations"]["openWorldHint"] = open_world.into(); }
             if let Some(output) = &tool.output { value["outputSchema"] = output.clone(); }
             value
         }).collect::<Vec<_>>()});
