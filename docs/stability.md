@@ -136,10 +136,15 @@ Lambda adapter (the event helper requires the `lambda` feature). See the guide
 for host restrictions.
 
 `mcp::McpConfig::{new, max_request_bytes, max_output_bytes, path, allowed_origins,
-allow_any_origin, endpoint_guard,
+allow_any_origin, endpoint_guard, allow_annotated, allow_operations, tool, tool_with,
+allow_all_external, deny_operations, filter, tool_access_policy,
 authorization, authorization_server_metadata, server_info}`, `mcp::AuthorizationServerMetadata`
-and the `EndpointGuard`/`McpAuthorization` interfaces are additive service
-configuration APIs. `authorization` derives discovery and
+and the `EndpointGuard`/`McpAuthorization` interfaces are service
+configuration APIs. In 0.11.0, `new` and `Default` expose no tools until
+explicitly enabled. See [choosing HTTP tools](mcp.md#choosing-http-tools)
+for `ToolOverrides`, `ToolAccessPolicy::visible_tools` and `ToolSummary`.
+The `crucible_auth::{Principal, TokenKind}` paths remain supported through
+re-exports from the runtime's `endpoint` module. `authorization` derives discovery and
 admission from one configuration; it leaves unauthenticated MCP behavior intact
 when omitted. `crucible_auth::McpAuthenticator::{new,
 allow_unbound_cognito_tokens}` composes configured access-token verifiers and a

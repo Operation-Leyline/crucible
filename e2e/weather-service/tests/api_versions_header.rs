@@ -199,7 +199,7 @@ async fn direct_invocation_keeps_the_current_release_under_required() {
 async fn mcp_keeps_the_current_release_and_the_named_response_header() {
     let service = Crucible::builder(named::probe::operations(Arc::new(Reader)))
         .defaults()
-        .mcp(crucible_server_runtime_rust::mcp::McpConfig::new())
+        .mcp(crucible_server_runtime_rust::mcp::McpConfig::new().allow_all_external())
         .build()
         .unwrap();
     let request = Request::post("/mcp")
@@ -225,7 +225,7 @@ async fn mcp_keeps_the_current_release_and_the_named_response_header() {
 async fn mcp_is_exempt_from_the_models_required_release_policy() {
     let service = Crucible::builder(required::probe::operations(Arc::new(Reader)))
         .defaults()
-        .mcp(crucible_server_runtime_rust::mcp::McpConfig::new())
+        .mcp(crucible_server_runtime_rust::mcp::McpConfig::new().allow_all_external())
         .build()
         .unwrap();
     let request = Request::post("/mcp")
@@ -291,4 +291,15 @@ async fn explorer_request_honours_the_required_release_policy() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn explorer_sender_request_names_the_current_release() {
     explorer_case("^Try it preserves sender requests while naming the current release$").await;
+}
+
+#[test]
+fn mcp_rejects_sender_signed_operations() {
+    let err = Crucible::builder(required::probe::operations(Arc::new(Reader)))
+        .defaults()
+        .mcp(crucible_server_runtime_rust::mcp::McpConfig::new().tool::<required::probe::Notify>())
+        .build()
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("Notify"), "{err}");
 }

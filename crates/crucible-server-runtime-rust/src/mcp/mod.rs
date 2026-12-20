@@ -10,6 +10,12 @@ mod mcp_cors;
 mod mcp_protocol;
 #[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
 mod oauth_discovery;
+#[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
+mod tool_access_policy;
+#[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
+mod tool_overrides;
+#[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
+mod tool_summary;
 
 #[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
 pub use authorization_server_metadata::AuthorizationServerMetadata;
@@ -26,6 +32,12 @@ pub use mcp_config::McpConfig;
 pub use mcp_cors::McpCors;
 #[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
 pub(crate) use mcp_protocol::McpProtocol;
+#[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
+pub use tool_access_policy::ToolAccessPolicy;
+#[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
+pub use tool_overrides::ToolOverrides;
+#[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
+pub use tool_summary::ToolSummary;
 
 #[derive(Clone)]
 struct McpRequest(Option<http::HeaderValue>);

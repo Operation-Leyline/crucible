@@ -40,6 +40,7 @@ pub fn service(auth: McpAuthenticator) -> Crucible {
     weather_service::builder(Arc::new(MemoryCities::default()))
         .mcp(
             McpConfig::new()
+                .allow_all_external()
                 .authorization(auth)
                 .authorization_server_metadata(AuthorizationServerMetadata::cognito(
                     "https://api.example.com",

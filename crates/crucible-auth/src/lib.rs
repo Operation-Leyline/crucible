@@ -15,7 +15,7 @@ mod authentication_plan;
 mod authentication_unavailable;
 mod authenticator;
 mod authenticator_chain;
-mod bearer_challenge;
+use crucible_server_runtime_rust::endpoint::bearer_challenge;
 mod bearer_token;
 mod bearer_token_verifier;
 mod cached_api_key;
@@ -30,11 +30,9 @@ mod lru_map;
 mod mcp_authenticator;
 mod opaque_mcp_authenticator;
 mod presented_credential;
-mod principal;
 mod refresh_claim;
 mod refusal;
 mod signing_key;
-mod token_kind;
 mod token_rule;
 
 pub use api_key_authenticator::ApiKeyAuthenticator;
@@ -49,14 +47,13 @@ pub use authenticator::Authenticator;
 pub use authenticator_chain::AuthenticatorChain;
 pub use bearer_token_verifier::BearerTokenVerifier;
 pub use client_claim::ClientClaim;
+pub use crucible_server_runtime_rust::endpoint::{Principal, TokenKind};
 pub use endpoint_authenticator::EndpointAuthenticator;
 pub use issuer_config::IssuerConfig;
 pub use jsonwebtoken::Algorithm;
 pub use jwt_authenticator::JwtAuthenticator;
 pub use mcp_authenticator::McpAuthenticator;
 pub use opaque_mcp_authenticator::OpaqueMcpAuthenticator;
-pub use principal::Principal;
-pub use token_kind::TokenKind;
 pub use token_rule::TokenRule;
 
 #[cfg(feature = "test-support")]

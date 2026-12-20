@@ -112,7 +112,11 @@ async fn mcp_uses_external_projection_and_hides_internal_operations_and_members(
                 message: Some(rejection.summary()),
             })
         })
-        .mcp(McpConfig::new().allowed_origins(["https://example.com"]))
+        .mcp(
+            McpConfig::new()
+                .allow_all_external()
+                .allowed_origins(["https://example.com"]),
+        )
         .protocol(JsonProtocol)
         .build()
         .unwrap();
@@ -177,6 +181,7 @@ async fn mcp_endpoint_guard_answers_before_credentials_for_an_allowed_origin() {
         })
         .mcp(
             McpConfig::new()
+                .allow_all_external()
                 .allowed_origins(["https://example.com"])
                 .endpoint_guard(|parts: &axum::http::request::Parts| {
                     if parts.headers.contains_key("authorization") {
@@ -254,4 +259,20 @@ async fn middleware_uses_generated_visibility_and_server_retains_every_operation
             assert_eq!(response.headers()["x-private-output"], "private output");
         }
     }
+}
+
+#[test]
+fn mcp_rejects_internal_operations() {
+    let err = Crucible::builder(api::operations(Arc::new(Handlers)))
+        .on_rejection(|rejection| {
+            Box::new(api::PublicFault {
+                message: Some(rejection.summary()),
+            })
+        })
+        .mcp(crucible_server_runtime_rust::mcp::McpConfig::new().allow_operations(["Secret"]))
+        .protocol(JsonProtocol)
+        .build()
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("Secret"), "{err}");
 }

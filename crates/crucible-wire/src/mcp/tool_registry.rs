@@ -2,8 +2,8 @@ use super::ToolDescriptor;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-struct Tool {
-    descriptor: &'static ToolDescriptor,
+struct Tool<D> {
+    descriptor: D,
     input: Value,
     output: Option<Value>,
     input_validator: jsonschema::Validator,
@@ -12,15 +12,27 @@ struct Tool {
 
 /// Parsed descriptions and compiled validators, reusable by other MCP transports.
 /// Dispatch uses the descriptor's operation name through the normal service pipeline.
-pub struct ToolRegistry {
-    tools: BTreeMap<&'static str, Tool>,
+pub struct ToolRegistry<D = &'static ToolDescriptor> {
+    tools: BTreeMap<&'static str, Tool<D>>,
     list: Value,
 }
 
 impl ToolRegistry {
     pub fn new(descriptors: &'static [ToolDescriptor]) -> Result<Self, String> {
+        Self::from_descriptors(descriptors)
+    }
+    pub fn descriptor(&self, name: &str) -> Option<&'static ToolDescriptor> {
+        self.tools.get(name).map(|t| t.descriptor)
+    }
+}
+
+impl<D: std::borrow::Borrow<ToolDescriptor>> ToolRegistry<D> {
+    #[doc(hidden)]
+    pub fn from_descriptors(descriptors: impl IntoIterator<Item = D>) -> Result<Self, String> {
         let mut tools = BTreeMap::new();
-        for descriptor in descriptors {
+        for item in descriptors {
+            let descriptor = item.borrow();
+            let name = descriptor.name;
             if descriptor.name.is_empty()
                 || descriptor.name.len() > 128
                 || !descriptor
@@ -50,18 +62,18 @@ impl ToolRegistry {
                 .transpose()
                 .map_err(|e| e.to_string())?;
             let tool = Tool {
-                descriptor,
+                descriptor: item,
                 input,
                 output,
                 input_validator,
                 output_validator,
             };
-            if tools.insert(descriptor.name, tool).is_some() {
-                return Err(format!("duplicate MCP tool {}", descriptor.name));
+            if tools.insert(name, tool).is_some() {
+                return Err(format!("duplicate MCP tool {name}"));
             }
         }
         let list = json!({"tools": tools.values().map(|tool| {
-            let d = tool.descriptor;
+            let d = tool.descriptor.borrow();
             let mut value = json!({"name":d.name, "description":d.description, "inputSchema":tool.input,
                 "annotations":{"readOnlyHint":d.read_only,"idempotentHint":d.idempotent,"destructiveHint":d.destructive}});
             if let Some(title) = d.title { value["title"] = title.into(); }
@@ -75,8 +87,13 @@ impl ToolRegistry {
     pub fn list(&self) -> &Value {
         &self.list
     }
-    pub fn descriptor(&self, name: &str) -> Option<&'static ToolDescriptor> {
-        self.tools.get(name).map(|t| t.descriptor)
+    #[doc(hidden)]
+    pub fn descriptors(&self) -> impl Iterator<Item = &ToolDescriptor> {
+        self.tools.values().map(|t| t.descriptor.borrow())
+    }
+    #[doc(hidden)]
+    pub fn get(&self, name: &str) -> Option<&ToolDescriptor> {
+        self.tools.get(name).map(|t| t.descriptor.borrow())
     }
     pub fn arguments(&self, name: &str, arguments: Value) -> Result<Value, String> {
         let tool = self.tools.get(name).ok_or("unknown tool")?;

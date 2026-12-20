@@ -6,7 +6,9 @@ use std::sync::Arc;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use axum::response::IntoResponse;
-use crucible_server_runtime_rust::mcp::{EndpointAdmission, McpConfig};
+use crucible_server_runtime_rust::mcp::{
+    EndpointAdmission, McpConfig, ToolAccessPolicy, ToolOverrides, ToolSummary,
+};
 use crucible_server_runtime_rust::{
     AuthRefusal, Crucible, Hook, OperationAwareMiddleware, OperationJob,
 };
@@ -41,7 +43,7 @@ fn runtime_mcp_requires_generated_service_descriptors() {
     let operations = Operations::builder(&WITHOUT_MCP).build().unwrap();
     let result = Crucible::builder(operations)
         .defaults()
-        .mcp(McpConfig::new())
+        .mcp(McpConfig::new().allow_all_external())
         .build();
     assert!(
         matches!(result, Err(BuildError::Prepare(message)) if message.contains("enable .mcp()"))
@@ -58,7 +60,12 @@ async fn opt_in_custom_path_serves_json_over_real_http() {
             .0,
         StatusCode::BAD_REQUEST
     );
-    let service = service(McpConfig::new().path("/agents/mcp").allow_any_origin());
+    let service = service(
+        McpConfig::new()
+            .allow_all_external()
+            .path("/agents/mcp")
+            .allow_any_origin(),
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {
@@ -176,7 +183,22 @@ async fn call(service: &Crucible, tools: &Value, name: &str, arguments: Value) -
 
 #[tokio::test]
 async fn discovery_and_every_operation_output_match_schemas() {
-    let service = service(McpConfig::new().server_info("Weather", "1"));
+    let service = service(
+        McpConfig::new()
+            .allow_all_external()
+            .endpoint_guard(|_: &axum::http::request::Parts| {
+                crucible_server_runtime_rust::Context::current().set_attribute(
+                    crucible_auth::Principal::new(
+                        "user",
+                        "issuer",
+                        crucible_auth::TokenKind::Access,
+                    )
+                    .with_scopes(["weather/photos:write"]),
+                );
+                EndpointAdmission::Admit
+            })
+            .server_info("Weather", "1"),
+    );
     let init = send(&service,rpc("initialize",json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}))).await;
     assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(
@@ -302,7 +324,11 @@ async fn discovery_and_every_operation_output_match_schemas() {
 
 #[tokio::test]
 async fn transport_security_and_json_rpc_errors() {
-    let service = service(McpConfig::new().allowed_origins(["https://agent.example"]));
+    let service = service(
+        McpConfig::new()
+            .allow_all_external()
+            .allowed_origins(["https://agent.example"]),
+    );
     for method in ["GET", "DELETE", "PUT"] {
         let (status, headers, _) = request(&service, method, "invalid", &[]).await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
@@ -426,7 +452,7 @@ impl crucible_server_runtime_rust::Middleware for TransportRefusal {
 #[tokio::test]
 async fn selected_tool_uses_precomputed_operation_body_limit() {
     let service = weather_service::builder(Arc::new(MemoryCities::default()))
-        .mcp(McpConfig::new())
+        .mcp(McpConfig::new().allow_all_external())
         .operation_body_limit::<weather::Ping>(1)
         .build()
         .unwrap();
@@ -448,12 +474,12 @@ async fn selected_tool_uses_precomputed_operation_body_limit() {
 #[tokio::test]
 async fn pre_dispatch_failures_preserve_http_errors() {
     let limited = weather_service::builder(Arc::new(MemoryCities::default()))
-        .mcp(McpConfig::new())
+        .mcp(McpConfig::new().allow_all_external())
         .body_limit(1)
         .build()
         .unwrap();
     let refused = weather_service::builder(Arc::new(MemoryCities::default()))
-        .mcp(McpConfig::new())
+        .mcp(McpConfig::new().allow_all_external())
         .middleware(TransportRefusal)
         .build()
         .unwrap();
@@ -474,7 +500,7 @@ async fn pre_dispatch_failures_preserve_http_errors() {
 #[tokio::test]
 async fn framework_auth_refusals_keep_http_status_in_mcp() {
     let service = weather_service::builder(Arc::new(MemoryCities::default()))
-        .mcp(McpConfig::new())
+        .mcp(McpConfig::new().allow_all_external())
         .operation_middleware(FrameworkOperationAuth)
         .build()
         .unwrap();
@@ -497,8 +523,8 @@ async fn framework_auth_refusals_keep_http_status_in_mcp() {
 
 #[tokio::test]
 async fn endpoint_and_operation_auth_remain_http_refusals() {
-    let guarded = service(
-        McpConfig::new().endpoint_guard(|parts: &axum::http::request::Parts| {
+    let guarded = service(McpConfig::new().allow_all_external().endpoint_guard(
+        |parts: &axum::http::request::Parts| {
             if parts
                 .headers
                 .get("authorization")
@@ -514,8 +540,8 @@ async fn endpoint_and_operation_auth_remain_http_refusals() {
                         .into_response(),
                 )
             }
-        }),
-    );
+        },
+    ));
     for method in [
         "initialize",
         "tools/list",
@@ -548,8 +574,16 @@ async fn endpoint_and_operation_auth_remain_http_refusals() {
         .0,
         StatusCode::OK
     );
+    let (_, headers, _) = request(
+        &guarded,
+        "POST",
+        &rpc("tools/list", json!({})).to_string(),
+        &[("authorization", "Bearer good")],
+    )
+    .await;
+    assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
     let service = weather_service::builder(Arc::new(MemoryCities::default()))
-        .mcp(McpConfig::new())
+        .mcp(McpConfig::new().allow_all_external())
         .operation_middleware(OperationAuth)
         .build()
         .unwrap();
@@ -574,7 +608,11 @@ async fn endpoint_and_operation_auth_remain_http_refusals() {
 async fn envelope_limit_stops_reading_before_the_service_buffer_fills() {
     use futures_util::{StreamExt, stream};
     let ping = rpc("ping", json!({})).to_string();
-    let app = service(McpConfig::new().max_request_bytes(ping.len()));
+    let app = service(
+        McpConfig::new()
+            .allow_all_external()
+            .max_request_bytes(ping.len()),
+    );
     assert_eq!(request(&app, "POST", &ping, &[]).await.0, StatusCode::OK);
     struct ReadEnvelope;
     impl crucible_server_runtime_rust::Middleware for ReadEnvelope {
@@ -586,14 +624,18 @@ async fn envelope_limit_stops_reading_before_the_service_buffer_fills() {
         }
     }
     let eager = weather_service::builder(Arc::new(MemoryCities::default()))
-        .mcp(McpConfig::new().max_request_bytes(ping.len()))
+        .mcp(
+            McpConfig::new()
+                .allow_all_external()
+                .max_request_bytes(ping.len()),
+        )
         .middleware(ReadEnvelope)
         .build()
         .unwrap();
     for (app, limit) in [
         (app, ping.len()),
         (eager, ping.len()),
-        (service(McpConfig::new()), 1024 * 1024),
+        (service(McpConfig::new().allow_all_external()), 1024 * 1024),
     ] {
         let chunks = stream::iter([Ok::<_, std::io::Error>(vec![b' '; limit + 1])])
             .chain(stream::once(async { panic!("polled past the MCP limit") }));
@@ -613,7 +655,7 @@ async fn envelope_limit_stops_reading_before_the_service_buffer_fills() {
 
 #[tokio::test]
 async fn tool_output_limit_counts_serialized_bytes_and_withholds_both_copies() {
-    let app = service(McpConfig::new().max_output_bytes(2));
+    let app = service(McpConfig::new().allow_all_external().max_output_bytes(2));
     let ping = send(&app, rpc("tools/call", json!({"name":"Ping"}))).await;
     assert_eq!(ping["result"]["content"][0]["text"], "{}");
     let message = rpc(
@@ -633,4 +675,166 @@ async fn tool_output_limit_counts_serialized_bytes_and_withholds_both_copies() {
             .unwrap()
             .contains("byte limit")
     );
+}
+
+async fn assert_unknown(app: &Crucible, name: &str) {
+    let reply = send(app, rpc("tools/call", json!({"name":name}))).await;
+    assert_eq!(
+        reply["error"],
+        json!({"code":-32602,"message":"Unknown tool"})
+    );
+}
+
+#[tokio::test]
+async fn exposure_is_explicit_and_denials_win_in_any_order() {
+    let empty = service(McpConfig::new());
+    assert_eq!(
+        send(&empty, rpc("tools/list", json!({}))).await["result"],
+        json!({"tools":[]})
+    );
+    assert_unknown(&empty, "GetCity").await;
+    assert_unknown(&empty, "put_city_photo").await;
+
+    let app = service(
+        McpConfig::new()
+            .deny_operations(["ListCities"])
+            .filter(|d| d.read_only)
+            .allow_operations(["ListCities", "Status", "CreateCity"])
+            .tool::<weather::GetCity>()
+            .allow_annotated(),
+    );
+    let list = send(&app, rpc("tools/list", json!({}))).await;
+    let names: Vec<_> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["GetCity", "Status"]);
+    for name in ["ListCities", "CreateCity", "put_city_photo", "Ping"] {
+        assert_unknown(&app, name).await;
+    }
+}
+
+#[test]
+fn invalid_tool_selection_fails_at_build() {
+    for (config, reason) in [
+        (McpConfig::new().allow_operations(["Missing"]), "Missing"),
+        (
+            McpConfig::new().tool_with::<weather::GetCity>(ToolOverrides {
+                name: Some("bad name"),
+                ..Default::default()
+            }),
+            "invalid MCP tool name",
+        ),
+        (
+            McpConfig::new().tool_with::<weather::GetCity>(ToolOverrides {
+                required_scope: Some("two scopes"),
+                ..Default::default()
+            }),
+            "invalid MCP OAuth scope",
+        ),
+        (
+            McpConfig::new()
+                .allow_all_external()
+                .tool_with::<weather::GetCity>(ToolOverrides {
+                    name: Some("Status"),
+                    ..Default::default()
+                }),
+            "duplicate MCP tool Status",
+        ),
+    ] {
+        let err = weather_service::builder(Arc::new(MemoryCities::default()))
+            .mcp(config)
+            .build()
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains(reason), "{err}");
+    }
+}
+
+struct Visibility;
+
+#[crucible_server_runtime_rust::async_trait]
+impl ToolAccessPolicy for Visibility {
+    async fn visible_tools(
+        &self,
+        _: &crucible_server_runtime_rust::Context,
+        tools: &[ToolSummary<'_>],
+    ) -> Vec<bool> {
+        match tools {
+            [first, second, third] => {
+                assert_eq!(
+                    [first.name, second.name, third.name],
+                    ["Lookup", "Status", "put_city_photo"]
+                );
+                assert_eq!(first.operation, Some("GetCity"));
+                assert!(first.read_only && first.destructive);
+                vec![true, false]
+            }
+            [tool] if tool.name == "put_city_photo" => vec![],
+            [tool] => vec![tool.name == "Lookup"],
+            _ => panic!("expected a batch or one call target"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn visibility_is_batched_private_and_fails_closed_before_scope_challenges() {
+    let app = service(
+        McpConfig::new()
+            .allow_annotated()
+            .tool::<weather::Status>()
+            .tool_with::<weather::GetCity>(ToolOverrides {
+                name: Some("Lookup"),
+                title: Some("Find city"),
+                destructive: Some(true),
+                open_world: Some(true),
+                ..Default::default()
+            })
+            .tool_access_policy(Visibility),
+    );
+    let (status, headers, body) =
+        request(&app, "POST", &rpc("tools/list", json!({})).to_string(), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+    let list: Value = serde_json::from_slice(&body).unwrap();
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["title"], "Find city");
+    assert_eq!(tools[0]["annotations"]["openWorldHint"], true);
+    for name in ["GetCity", "Status", "put_city_photo"] {
+        assert_unknown(&app, name).await;
+    }
+    let result = send(
+        &app,
+        rpc(
+            "tools/call",
+            json!({"name":"Lookup","arguments":{"cityId":"c-00000099"}}),
+        ),
+    )
+    .await;
+    assert_eq!(result["result"]["isError"], true);
+}
+
+#[tokio::test]
+async fn annotated_tools_require_their_scope_even_without_an_authenticator() {
+    let app = service(McpConfig::new().allow_annotated());
+    let list = send(&app, rpc("tools/list", json!({}))).await;
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["name"], "put_city_photo");
+    let (status, headers, body) = request(
+        &app,
+        "POST",
+        &rpc("tools/call", json!({"name":"put_city_photo"})).to_string(),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        headers[header::WWW_AUTHENTICATE],
+        r#"Bearer error="insufficient_scope", scope="weather/photos:write""#
+    );
+    assert!(body.is_empty());
 }

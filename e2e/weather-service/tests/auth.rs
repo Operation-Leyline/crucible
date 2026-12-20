@@ -43,7 +43,7 @@ async fn mcp_authenticator_chain_preserves_http_refusals_and_principals() {
         };
         let service = Crucible::builder(operations())
             .defaults()
-            .mcp(McpConfig::new())
+            .mcp(McpConfig::new().allow_all_external())
             .on_rejection(weather_service::weather::SERVICE.reject.unwrap())
             .operation_middleware(chain)
             .interceptor(ObservePrincipal)

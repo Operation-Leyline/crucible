@@ -1,5 +1,5 @@
-use crate::TokenKind;
-use crucible_server_runtime_rust::Context;
+use crate::Context;
+use crate::endpoint::TokenKind;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -96,7 +96,7 @@ impl Principal {
 #[cfg(test)]
 mod tests {
     use super::Principal;
-    use crate::TokenKind;
+    use crate::endpoint::TokenKind;
 
     #[test]
     fn a_binding_names_the_issuer_subject_and_tenant() {

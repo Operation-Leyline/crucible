@@ -376,7 +376,7 @@ async fn an_mcp_tool_call_is_served_at_the_current_version() {
     // Tools are described from the current model, whatever a request names.
     let service = Crucible::builder(shop::operations(Arc::new(Shop)))
         .defaults()
-        .mcp(crucible_server_runtime_rust::mcp::McpConfig::new())
+        .mcp(crucible_server_runtime_rust::mcp::McpConfig::new().allow_all_external())
         .api_version(Unversioned::Required)
         .build()
         .unwrap();

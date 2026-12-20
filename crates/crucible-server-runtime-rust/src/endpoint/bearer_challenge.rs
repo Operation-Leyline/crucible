@@ -1,9 +1,9 @@
-use axum::http::HeaderValue;
+use http::HeaderValue;
 
 /// A `WWW-Authenticate: Bearer` value (RFC 6750 section 3). Scope tokens cannot
 /// contain `"` or `\` (the model lowering refuses them), so the quoted `scope`
 /// parameter needs no escaping.
-pub(crate) fn bearer_challenge(error: Option<&str>, scopes: &[&str]) -> HeaderValue {
+pub fn bearer_challenge(error: Option<&str>, scopes: &[&str]) -> HeaderValue {
     let mut params = Vec::new();
     if let Some(error) = error {
         params.push(format!("error=\"{error}\""));

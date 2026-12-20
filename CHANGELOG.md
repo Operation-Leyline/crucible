@@ -18,8 +18,9 @@ version's section when it is prepared.
 ### Added
 
 - Operations can declare [`@mcp`](docs/mcp.md#describing-a-tool) tool names,
-  titles, destructive and open-world hints, and scope metadata. HTTP and stdio
-  keep the same exposure and authorization defaults.
+  titles, destructive and open-world hints, and scope metadata. HTTP servers support
+  explicit tool selection, per-tool OAuth challenges and batch visibility
+  checks with `ToolAccessPolicy`. Local stdio behavior is unchanged.
 
 - MCP servers can enable browser preflight and readable OAuth challenges with
   `McpConfig::cors(McpCors::new())`, restrict Host with `allowed_hosts`, and
@@ -107,6 +108,12 @@ version's section when it is prepared.
   projects only modeled structure fields before binding headers. (#543)
 
 ### Migration
+
+- **0.11.0** changes `McpConfig::new()` and `McpConfig::default()` to expose
+  no HTTP tools. Use `.allow_all_external()` to restore the 0.10.x catalog or
+  [select tools explicitly](docs/mcp.md#choosing-http-tools). The same
+  constructor cannot shim both defaults. Scoped tools require a verified
+  principal with the corresponding grant before dispatch.
 
 - **0.11.0** makes `crucible_wire::mcp::ToolDescriptor` non-exhaustive.
   Struct literals and exhaustive patterns cannot be shimmed. Regenerate MCP

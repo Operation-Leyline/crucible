@@ -1254,7 +1254,7 @@ async fn a_completion_after_a_takeover_does_not_overwrite_the_record() {
 async fn an_mcp_tool_call_reusing_a_token_gets_a_tool_error() {
     let cities = Arc::new(Counted::default());
     let service = weather_service::builder(cities.clone())
-        .mcp(McpConfig::new())
+        .mcp(McpConfig::new().allow_all_external())
         .interceptor(Idempotency::new(store(), caller))
         .build()
         .unwrap();

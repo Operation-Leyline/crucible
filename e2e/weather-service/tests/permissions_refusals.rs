@@ -409,7 +409,7 @@ async fn an_mcp_tool_call_gets_not_found_and_permission_denied_as_tool_errors() 
         (FrameworkError::PermissionDenied { permission: &READ }, true),
     ] {
         let service = weather_service::builder(Arc::new(MemoryCities::default()))
-            .mcp(McpConfig::new())
+            .mcp(McpConfig::new().allow_all_external())
             .interceptor(Refuse(error.clone()).only(&["Ping"]))
             .build()
             .unwrap();

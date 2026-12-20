@@ -235,3 +235,94 @@ async fn opaque_access_tokens_and_challenges_are_visible_to_the_browser() {
         })
     );
 }
+
+#[tokio::test]
+async fn discovery_and_step_up_use_only_exposed_scopes() {
+    use crucible_server_runtime_rust::mcp::ToolOverrides;
+    use weather_service::weather;
+
+    let auth = OpaqueMcpAuthenticator::new(
+        RESOURCE,
+        Verifier,
+        ["https://issuer.example"],
+        ["weather/read", "weather/mcp"],
+    )
+    .unwrap();
+    let app = weather_service::builder(Arc::new(MemoryCities::default()))
+        .mcp(
+            McpConfig::new()
+                .authorization(auth)
+                .allow_annotated()
+                .tool_with::<weather::Status>(ToolOverrides {
+                    required_scope: Some("weather/read"),
+                    ..Default::default()
+                })
+                .tool_with::<weather::GetCity>(ToolOverrides {
+                    required_scope: Some("cities/read"),
+                    ..Default::default()
+                })
+                .tool_with::<weather::ListCities>(ToolOverrides {
+                    required_scope: Some("denied"),
+                    ..Default::default()
+                })
+                .deny_operations(["ListCities"]),
+        )
+        .build()
+        .unwrap();
+    let discovery = app
+        .handle(
+            Request::get("/.well-known/oauth-protected-resource/mcp")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    let body = to_bytes(discovery.into_body(), 4096).await.unwrap();
+    let metadata: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        metadata["scopes_supported"],
+        json!([
+            "cities/read",
+            "weather/mcp",
+            "weather/photos:write",
+            "weather/read"
+        ])
+    );
+
+    let request = |method, params: serde_json::Value| {
+        Request::post("/mcp")
+            .header(header::AUTHORIZATION, "Bearer good")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string(),
+            ))
+            .unwrap()
+    };
+    let list = app.handle(request("tools/list", json!({}))).await;
+    assert_eq!(list.headers()[header::CACHE_CONTROL], "private, no-store");
+    let bytes = to_bytes(list.into_body(), 65536).await.unwrap();
+    let list: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["name"], "Status");
+    for (name, scope) in [
+        ("put_city_photo", "weather/photos:write"),
+        ("GetCity", "cities/read"),
+    ] {
+        let response = app
+            .handle(request("tools/call", json!({"name":name})))
+            .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            response.headers()[header::WWW_AUTHENTICATE],
+            format!(
+                r#"Bearer error="insufficient_scope", scope="weather/mcp weather/read {scope}", resource_metadata="https://api.example/.well-known/oauth-protected-resource/mcp""#
+            )
+        );
+        assert!(
+            to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+}

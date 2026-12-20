@@ -1,8 +1,23 @@
-use super::{AuthorizationServerMetadata, McpAuthorization, McpCors};
+use super::{
+    AuthorizationServerMetadata, McpAuthorization, McpCors, ToolAccessPolicy, ToolDescriptor,
+    ToolOverrides,
+};
 use crate::endpoint::EndpointGuard;
+use crate::{MaybeSendSync, Operation};
+use std::collections::{BTreeMap, BTreeSet};
+
+trait Filter: Fn(&ToolDescriptor) -> bool + MaybeSendSync {}
+impl<F: Fn(&ToolDescriptor) -> bool + MaybeSendSync> Filter for F {}
 
 /// Endpoint settings for the MCP tools carried by generated service metadata.
 pub struct McpConfig {
+    all: bool,
+    annotated: bool,
+    allowed: BTreeSet<String>,
+    denied: BTreeSet<String>,
+    overrides: BTreeMap<&'static str, ToolOverrides>,
+    filters: Vec<Box<dyn Filter>>,
+    pub(super) policy: Option<Box<dyn ToolAccessPolicy>>,
     pub(crate) max_request_bytes: usize,
     pub(crate) max_output_bytes: usize,
     pub(crate) path: String,
@@ -24,8 +39,16 @@ impl Default for McpConfig {
 }
 
 impl McpConfig {
+    /// Start with no exposed operations.
     pub fn new() -> Self {
         Self {
+            all: false,
+            annotated: false,
+            allowed: BTreeSet::new(),
+            denied: BTreeSet::new(),
+            overrides: BTreeMap::new(),
+            filters: Vec::new(),
+            policy: None,
             max_request_bytes: 1024 * 1024,
             max_output_bytes: 1024 * 1024,
             path: "/mcp".into(),
@@ -40,6 +63,98 @@ impl McpConfig {
             authorization_server: None,
         }
     }
+    /// Include operations marked with `@mcp`.
+    pub fn allow_annotated(mut self) -> Self {
+        self.annotated = true;
+        self
+    }
+
+    /// Include every generated external tool, as in 0.10.x.
+    pub fn allow_all_external(mut self) -> Self {
+        self.all = true;
+        self
+    }
+
+    /// Include one generated operation by marker type.
+    pub fn tool<O: Operation>(self) -> Self {
+        self.allow_operations([O::INFO.name])
+    }
+
+    /// Include one operation and override its modeled tool settings.
+    pub fn tool_with<O: Operation>(mut self, settings: ToolOverrides) -> Self {
+        self.overrides.insert(O::INFO.name, settings);
+        self.tool::<O>()
+    }
+
+    /// Include modeled operation names (before tool renaming).
+    pub fn allow_operations(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.allowed.extend(names.into_iter().map(Into::into));
+        self
+    }
+
+    /// Exclude operation names regardless of builder order.
+    pub fn deny_operations(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.denied.extend(names.into_iter().map(Into::into));
+        self
+    }
+
+    /// Keep only enabled tools whose effective descriptors pass this predicate.
+    pub fn filter(
+        mut self,
+        predicate: impl Fn(&ToolDescriptor) -> bool + MaybeSendSync + 'static,
+    ) -> Self {
+        self.filters.push(Box::new(predicate));
+        self
+    }
+
+    pub fn tool_access_policy(mut self, policy: impl ToolAccessPolicy) -> Self {
+        self.policy = Some(Box::new(policy));
+        self
+    }
+
+    pub(super) fn select(
+        &self,
+        descriptors: &[ToolDescriptor],
+    ) -> Result<Vec<ToolDescriptor>, String> {
+        let missing: Vec<_> = self
+            .allowed
+            .iter()
+            .filter(|name| !descriptors.iter().any(|d| d.operation == *name))
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!(
+                "MCP operations {missing:?} unavailable in MCP_TOOLS (unknown, internal, @sender or ServerStream)"
+            ));
+        }
+        let mut selected = Vec::new();
+        for d in descriptors {
+            if self.denied.contains(d.operation)
+                || !(self.all
+                    || self.annotated && d.annotated
+                    || self.allowed.contains(d.operation))
+            {
+                continue;
+            }
+            let mut d = d.clone();
+            if let Some(o) = self.overrides.get(d.operation) {
+                d.name = o.name.unwrap_or(d.name);
+                d.title = o.title.or(d.title);
+                d.destructive = o.destructive.unwrap_or(d.destructive);
+                d.open_world = o.open_world.or(d.open_world);
+                d.required_scope = o.required_scope.or(d.required_scope);
+            }
+            if self.filters.iter().all(|keep| keep(&d)) {
+                if d.required_scope
+                    .is_some_and(|s| !super::oauth_discovery::valid_scope(s))
+                {
+                    return Err(format!("invalid MCP OAuth scope for {}", d.operation));
+                }
+                selected.push(d);
+            }
+        }
+        Ok(selected)
+    }
+
     /// Limit the complete JSON-RPC request envelope in bytes (default 1 MiB).
     pub fn max_request_bytes(mut self, bytes: usize) -> Self {
         self.max_request_bytes = bytes;
