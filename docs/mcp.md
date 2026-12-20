@@ -304,7 +304,9 @@ the JSON passed into or returned from tool calls. Servers still retain their
 full ordinary API. External projection diagnostics fail descriptor generation;
 there is no Internal audience option for MCP. A sender-signed operation
 (`@sender`, decision 81) is no tool: a third party calls it and signs the
-exact request, which an agent cannot.
+exact request, which an agent cannot. Server-streaming operations also stay
+available through the ordinary API and are omitted from `MCP_TOOLS` because
+a tool call returns a single result.
 
 JSON Schema emission is shared with OpenAPI. MCP embeds only reachable
 definitions under `$defs` instead of OpenAPI's `components/schemas`. Inputs use
@@ -339,12 +341,25 @@ POST requires `Content-Type: application/json`. GET and DELETE return HTTP 405.
 A browser deployment configures CORS outside the model (a Tower layer, for
 example) and allows POST and `MCP-Protocol-Version`. Endpoint guards also run for
 preflights; a browser deployment's guard must admit valid OPTIONS requests
-without requiring the credentials that browsers send only on the later POST. JSON-RPC batches return `-32600`. Service body limits
-apply to the entire JSON-RPC envelope; operation-specific limits also apply
-after tool identification. There is no SSE, resumability, session state,
+without requiring the credentials that browsers send only on the later POST.
+JSON-RPC batches return `-32600`. There is no SSE, resumability, session state,
 server-to-client request, resource/prompt capability, or asynchronous task API.
 Tool names exceeding 128
 characters receive collected `mcp.invalid_tool_name` diagnostics.
+
+`McpConfig::max_request_bytes` limits the entire JSON-RPC envelope to 1 MiB
+by default. The smaller of this and the service body limit applies while reading
+the request. A smaller `operation_body_limit` still applies to the buffered
+envelope once the tool is identified.
+
+`McpConfig::max_output_bytes` defaults to 1 MiB of serialized JSON for a
+successful tool result. It applies both to the initial operation JSON (including
+internal fields) before parsing and to the External JSON after projection.
+The limit excludes the response envelope and the second copy in
+`content[0].text`. An oversized
+result returns `isError: true` with advice to narrow the query and no result
+data. The server records a serialization failure. The operation has already
+run, so check the outcome before retrying a write.
 
 `ToolDescriptor` and `ToolRegistry` are reusable independently of HTTP. A later
 stdio transport can resolve a tool to its operation, prepare arguments, invoke

@@ -3,6 +3,8 @@ use crate::endpoint::EndpointGuard;
 
 /// Endpoint settings for the MCP tools carried by generated service metadata.
 pub struct McpConfig {
+    pub(crate) max_request_bytes: usize,
+    pub(crate) max_output_bytes: usize,
     pub(crate) path: String,
     pub(crate) origins: Vec<String>,
     pub(crate) any_origin: bool,
@@ -22,6 +24,8 @@ impl Default for McpConfig {
 impl McpConfig {
     pub fn new() -> Self {
         Self {
+            max_request_bytes: 1024 * 1024,
+            max_output_bytes: 1024 * 1024,
             path: "/mcp".into(),
             origins: Vec::new(),
             any_origin: false,
@@ -31,6 +35,16 @@ impl McpConfig {
             server_version: String::new(),
             authorization_server: None,
         }
+    }
+    /// Limit the complete JSON-RPC request envelope in bytes (default 1 MiB).
+    pub fn max_request_bytes(mut self, bytes: usize) -> Self {
+        self.max_request_bytes = bytes;
+        self
+    }
+    /// Limit serialized tool output before and after External projection (default 1 MiB).
+    pub fn max_output_bytes(mut self, bytes: usize) -> Self {
+        self.max_output_bytes = bytes;
+        self
     }
     pub fn path(mut self, path: impl Into<String>) -> Self {
         self.path = path.into();

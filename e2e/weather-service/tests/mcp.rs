@@ -552,3 +552,68 @@ async fn endpoint_and_operation_auth_remain_http_refusals() {
         assert!(body.is_empty());
     }
 }
+
+#[tokio::test]
+async fn envelope_limit_stops_reading_before_the_service_buffer_fills() {
+    use futures_util::{StreamExt, stream};
+    let ping = rpc("ping", json!({})).to_string();
+    let app = service(McpConfig::new().max_request_bytes(ping.len()));
+    assert_eq!(request(&app, "POST", &ping, &[]).await.0, StatusCode::OK);
+    struct ReadEnvelope;
+    impl crucible_server_runtime_rust::Middleware for ReadEnvelope {
+        fn before<'a>(
+            &'a self,
+            job: &'a mut crucible_server_runtime_rust::Job,
+        ) -> Hook<'a, crucible_server_runtime_rust::Result<()>> {
+            Hook::wait(job.read_body())
+        }
+    }
+    let eager = weather_service::builder(Arc::new(MemoryCities::default()))
+        .mcp(McpConfig::new().max_request_bytes(ping.len()))
+        .middleware(ReadEnvelope)
+        .build()
+        .unwrap();
+    for (app, limit) in [
+        (app, ping.len()),
+        (eager, ping.len()),
+        (service(McpConfig::new()), 1024 * 1024),
+    ] {
+        let chunks = stream::iter([Ok::<_, std::io::Error>(vec![b' '; limit + 1])])
+            .chain(stream::once(async { panic!("polled past the MCP limit") }));
+        let response = app
+            .handle(
+                Request::post("/mcp")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from_stream(chunks))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(String::from_utf8_lossy(&body).contains(&format!("larger than {limit} bytes")));
+    }
+}
+
+#[tokio::test]
+async fn tool_output_limit_counts_serialized_bytes_and_withholds_both_copies() {
+    let app = service(McpConfig::new().max_output_bytes(2));
+    let ping = send(&app, rpc("tools/call", json!({"name":"Ping"}))).await;
+    assert_eq!(ping["result"]["content"][0]["text"], "{}");
+    let message = rpc(
+        "tools/call",
+        json!({
+            "name":"CreateCity",
+            "arguments":{"name":"SecretCity","expectedRevision":12,"clientToken":"stable"}
+        }),
+    );
+    let result = send(&app, message).await;
+    assert_eq!(result["result"]["isError"], true);
+    assert!(result["result"].get("structuredContent").is_none());
+    assert!(!result.to_string().contains("SecretCity"));
+    assert!(
+        result["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("byte limit")
+    );
+}

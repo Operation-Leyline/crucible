@@ -135,7 +135,8 @@ stream_item, stream_end, stream_heartbeat}` opt a protocol into encoding them.
 Lambda adapter (the event helper requires the `lambda` feature). See the guide
 for host restrictions.
 
-`mcp::McpConfig::{new, path, allowed_origins, allow_any_origin, endpoint_guard,
+`mcp::McpConfig::{new, max_request_bytes, max_output_bytes, path, allowed_origins,
+allow_any_origin, endpoint_guard,
 authorization, authorization_server_metadata, server_info}`, `mcp::AuthorizationServerMetadata`
 and the `EndpointGuard`/`McpAuthorization` interfaces are additive service
 configuration APIs. `authorization` derives discovery and

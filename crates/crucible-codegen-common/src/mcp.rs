@@ -1,6 +1,6 @@
 //! Shared MCP descriptor emission from an already selected audience.
 use crate::json_schema;
-use crucible_ir::ir::{Service, Shape};
+use crucible_ir::ir::{ResponseMode, Service, Shape};
 use crucible_ir::{Diagnostics, ShapeId};
 use std::collections::BTreeSet;
 
@@ -23,7 +23,8 @@ pub fn emit(
     for op in operations {
         // A third party calls it and signs the exact request (decision
         // 81): an agent has no signature to send.
-        if op.sender.is_some() {
+        // A tool returns one JSON result and cannot carry a server stream.
+        if op.sender.is_some() || op.response_mode == ResponseMode::ServerStream {
             continue;
         }
         if op.name().len() > 128 {

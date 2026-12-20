@@ -54,6 +54,7 @@ impl McpProtocol {
         if !self.owns(job.request()) {
             return Ok(ProtocolMatch::Declined);
         }
+        job.select_body_limit(job.body_limit.min(self.config.max_request_bytes))?;
         job.read_body().await?;
         let message: Value = match serde_json::from_slice(job.body()) {
             Ok(value) => value,
@@ -223,15 +224,7 @@ impl Protocol for McpProtocol {
             if let Some(discovery) = &self.discovery
                 && job.request().uri.path() == discovery.path
             {
-                job.respond(if matches!(job.request().method.as_str(), "GET" | "HEAD") {
-                    discovery.response()
-                } else {
-                    response_with(
-                        StatusCode::METHOD_NOT_ALLOWED,
-                        [(header::ALLOW, HeaderValue::from_static("GET, HEAD"))],
-                        Body::empty(),
-                    )
-                });
+                job.respond(discovery.response(&job.request().method));
                 return Ok(());
             }
             // Authorization server metadata is public for the same reason.
@@ -286,6 +279,8 @@ impl Protocol for McpProtocol {
                 job.respond(response_with(StatusCode::BAD_REQUEST, [], Body::empty()));
                 return Ok(());
             }
+            // Transport middleware can call read_body before identification.
+            job.select_body_limit(job.body_limit.min(self.config.max_request_bytes))?;
             let content_type = job
                 .request()
                 .headers
@@ -356,28 +351,45 @@ impl Protocol for McpProtocol {
         };
         match job.resolution() {
             Some(Resolution::Success(output)) => {
-                let mut bytes = Vec::new();
-                let serialized = output
-                    .write_json(&mut bytes)
+                let limit = self.config.max_output_bytes;
+                let mut sink = LimitedOutput {
+                    bytes: Vec::new(),
+                    limit,
+                };
+                // Bound the wire representation before parsing it. Operations
+                // without output use the MCP empty object even on this pass.
+                let serialized = if job
+                    .context()
+                    .operation_metadata()
+                    .is_some_and(|m| !m.has_output)
+                {
+                    Ok(json!({}))
+                } else {
+                    output
+                        .write_json_to(&mut sink)
+                        .and_then(|_| serde_json::from_slice(&sink.bytes))
+                };
+                if let Err(error) = &serialized
+                    && error.io_error_kind() == Some(std::io::ErrorKind::FileTooLarge)
+                {
+                    return output_too_large(call.id, limit);
+                }
+                let checked = serialized
                     .map_err(|e| e.to_string())
-                    .and_then(|_| serde_json::from_slice(&bytes).map_err(|e| e.to_string()));
-                let checked = serialized.and_then(|v| {
-                    let value = if job
-                        .context()
-                        .operation_metadata()
-                        .is_some_and(|m| !m.has_output)
-                    {
-                        json!({})
-                    } else {
-                        v
-                    };
-                    self.registry().output(&call.tool, value)
-                });
+                    .and_then(|value| self.registry().output(&call.tool, value));
                 match checked {
-                    Ok(output) => rpc_result(
-                        call.id,
-                        json!({"structuredContent":output,"content":[{"type":"text","text":output.to_string()}],"isError":false}),
-                    ),
+                    Ok(output) => {
+                        // Projection and JSON normalization can change the length.
+                        sink.bytes.clear();
+                        if serde_json::to_writer(&mut sink, &output).is_err() {
+                            return output_too_large(call.id, limit);
+                        }
+                        let text = String::from_utf8(sink.bytes).expect("serialized JSON is UTF-8");
+                        rpc_result(
+                            call.id,
+                            json!({"structuredContent":output,"content":[{"type":"text","text":text}],"isError":false}),
+                        )
+                    }
                     Err(error) => {
                         let mut response =
                             rpc_error(call.id, -32603, "Output does not conform to outputSchema");
@@ -444,7 +456,39 @@ impl Protocol for McpProtocol {
     }
 }
 
-fn metadata_response(method: &Method, document: &str) -> Response {
+fn output_too_large(id: Value, limit: usize) -> Response {
+    let message = "Tool output exceeds the byte limit. Request fewer results or narrow the query.";
+    let mut response = rpc_result(
+        id,
+        json!({"content":[{"type":"text","text":message}],"isError":true}),
+    );
+    response
+        .extensions_mut()
+        .insert(crate::protocol::SerializationFailure(format!(
+            "MCP tool output exceeds {limit} bytes"
+        )));
+    response
+}
+
+struct LimitedOutput {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl std::io::Write for LimitedOutput {
+    fn write(&mut self, chunk: &[u8]) -> std::io::Result<usize> {
+        if chunk.len() > self.limit - self.bytes.len() {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        self.bytes.write(chunk)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(super) fn metadata_response(method: &Method, document: &str) -> Response {
     if !matches!(method.as_str(), "GET" | "HEAD") {
         return response_with(
             StatusCode::METHOD_NOT_ALLOWED,
