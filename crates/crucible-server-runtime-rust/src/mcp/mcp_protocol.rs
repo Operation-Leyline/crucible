@@ -54,6 +54,7 @@ impl McpProtocol {
         if !self.owns(job.request()) {
             return Ok(ProtocolMatch::Declined);
         }
+        job.select_body_limit(job.body_limit.min(self.config.max_request_bytes))?;
         job.read_body().await?;
         let message: Value = match serde_json::from_slice(job.body()) {
             Ok(value) => value,
@@ -223,15 +224,7 @@ impl Protocol for McpProtocol {
             if let Some(discovery) = &self.discovery
                 && job.request().uri.path() == discovery.path
             {
-                job.respond(if matches!(job.request().method.as_str(), "GET" | "HEAD") {
-                    discovery.response()
-                } else {
-                    response_with(
-                        StatusCode::METHOD_NOT_ALLOWED,
-                        [(header::ALLOW, HeaderValue::from_static("GET, HEAD"))],
-                        Body::empty(),
-                    )
-                });
+                job.respond(discovery.response(&job.request().method));
                 return Ok(());
             }
             // Authorization server metadata is public for the same reason.
@@ -374,10 +367,38 @@ impl Protocol for McpProtocol {
                     self.registry().output(&call.tool, value)
                 });
                 match checked {
-                    Ok(output) => rpc_result(
-                        call.id,
-                        json!({"structuredContent":output,"content":[{"type":"text","text":output.to_string()}],"isError":false}),
-                    ),
+                    Ok(output) => {
+                        // Reuse the wire buffer, bounding the projected JSON before
+                        // duplicating it in the MCP response.
+                        bytes.clear();
+                        let limit = self.config.max_output_bytes;
+                        if serde_json::to_writer(
+                            LimitedOutput {
+                                bytes: &mut bytes,
+                                limit,
+                            },
+                            &output,
+                        )
+                        .is_err()
+                        {
+                            let message = "Tool output exceeds the byte limit. Request fewer results or narrow the query.";
+                            let mut response = rpc_result(
+                                call.id,
+                                json!({"content":[{"type":"text","text":message}],"isError":true}),
+                            );
+                            response.extensions_mut().insert(
+                                crate::protocol::SerializationFailure(format!(
+                                    "MCP tool output exceeds {limit} bytes"
+                                )),
+                            );
+                            return response;
+                        }
+                        let text = String::from_utf8(bytes).expect("serialized JSON is UTF-8");
+                        rpc_result(
+                            call.id,
+                            json!({"structuredContent":output,"content":[{"type":"text","text":text}],"isError":false}),
+                        )
+                    }
                     Err(error) => {
                         let mut response =
                             rpc_error(call.id, -32603, "Output does not conform to outputSchema");
@@ -444,7 +465,25 @@ impl Protocol for McpProtocol {
     }
 }
 
-fn metadata_response(method: &Method, document: &str) -> Response {
+struct LimitedOutput<'a> {
+    bytes: &'a mut Vec<u8>,
+    limit: usize,
+}
+
+impl std::io::Write for LimitedOutput<'_> {
+    fn write(&mut self, chunk: &[u8]) -> std::io::Result<usize> {
+        if chunk.len() > self.limit - self.bytes.len() {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        self.bytes.write(chunk)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(super) fn metadata_response(method: &Method, document: &str) -> Response {
     if !matches!(method.as_str(), "GET" | "HEAD") {
         return response_with(
             StatusCode::METHOD_NOT_ALLOWED,

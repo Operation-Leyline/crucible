@@ -17,6 +17,14 @@ version's section when it is prepared.
 
 ### Added
 
+- MCP servers can set `McpConfig::max_request_bytes` for the JSON-RPC envelope
+  and `McpConfig::max_output_bytes` for serialized tool results. Each defaults
+  to 1 MiB. Oversized results return a tool error without exposing result data.
+  Services with public server streams can enable `.mcp()`. Streaming operations
+  stay available over HTTP and are omitted from the tools. Protected resource
+  metadata now shares the public cache and CORS headers of authorization server
+  metadata.
+
 - Public resources can use internal lifecycle operations. External
   projection keeps the resource and omits those operations, their slots,
   and shapes reached only through them. The internal audience keeps the

@@ -153,7 +153,11 @@ fn main() {
     println!("cargo::rerun-if-changed={streams}");
     std::fs::write(
         out.join("versioned_stream.rs"),
-        crucible_build::model(streams).server().render().unwrap(),
+        crucible_build::model(streams)
+            .server()
+            .mcp()
+            .render()
+            .unwrap(),
     )
     .unwrap();
     // The same model with an addition that reaches a hooked shape: an

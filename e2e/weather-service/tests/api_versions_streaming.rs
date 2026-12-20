@@ -302,3 +302,8 @@ async fn the_total_deadline_stops_a_pending_migration_hook() {
     assert_eq!(handler.hook_drops.load(Ordering::SeqCst), 1);
     assert_eq!(handler.producer_drops.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn public_streams_compile_with_mcp_but_are_not_tools() {
+    assert!(streams::SERVICE.mcp_tools.unwrap().is_empty());
+}

@@ -5,7 +5,7 @@ use serde_json::json;
 use url::Url;
 
 use super::McpAuthorization;
-use crate::body::{Body, Response, response_with};
+use crate::body::Response;
 
 pub(super) struct OAuthDiscovery {
     pub path: String,
@@ -79,15 +79,8 @@ impl OAuthDiscovery {
         })
     }
 
-    pub fn response(&self) -> Response {
-        response_with(
-            StatusCode::OK,
-            [(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("application/json"),
-            )],
-            Body::from(self.body.clone()),
-        )
+    pub fn response(&self, method: &http::Method) -> Response {
+        super::mcp_protocol::metadata_response(method, &self.body)
     }
 
     pub fn decorate(&self, response: &mut Response) {

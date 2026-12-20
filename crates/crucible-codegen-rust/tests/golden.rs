@@ -22,7 +22,7 @@ fn response_stream_server_bindings_match_golden() {
 
 /// Streaming is refused only when an enabled adapter can see it.
 #[test]
-fn only_adapter_visible_streams_are_diagnosed() {
+fn mcp_omits_streams_while_the_server_and_explorer_keep_them() {
     use crucible_ir::Audience;
     let internal = common::load_with("server-stream", |package| {
         for file in &mut package.files {
@@ -54,11 +54,14 @@ fn only_adapter_visible_streams_are_diagnosed() {
         ..Options::default()
     };
     let service = common::load("server-stream");
-    let errors = generate(&service, &options).unwrap_err();
-    assert!(
-        errors.to_string().contains("not yet supported by MCP"),
-        "{errors}"
-    );
+    let code = generate(&service, &options).unwrap();
+    assert!(code.contains("server-stream"));
+    assert!(code.contains("pub trait WatchOperation"));
+    assert!(code.contains("pub trait PublishOperation"));
+    let (_, tools) = code.split_once("pub static MCP_TOOLS").unwrap();
+    assert!(tools.contains(r#"operation: "Read""#));
+    assert!(!tools.contains(r#"operation: "Watch""#));
+    assert!(!tools.contains(r#"operation: "Publish""#));
 }
 
 /// Additive operations reach older projections even without a frozen operation.
