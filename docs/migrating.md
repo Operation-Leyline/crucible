@@ -26,6 +26,20 @@ release.
 
 ## 0.10.x to 0.11.0
 
+**Choose the tools served over HTTP.** `McpConfig::new()` and
+`McpConfig::default()` now expose zero operations. To keep the 0.10.x catalog,
+use `McpConfig::new().allow_all_external()`. To review new operations before
+exposure, use `.allow_annotated()` with `@mcp`, `.tool::<O>()`, or
+`.allow_operations(["GetCity"])`. A shim cannot preserve two defaults for
+the same constructor.
+
+The built-in authenticators installed with `.authorization(...)` verify
+credentials, enforce endpoint scopes and store the verified `Principal` in
+`Context`. A custom `.endpoint_guard(...)` must establish the principal and
+enforce its own endpoint scope policy. After checking visibility and before
+dispatch, MCP rejects scoped calls if the principal or required tool grant
+is missing. See [choosing HTTP tools](mcp.md#choosing-http-tools).
+
 Regenerate Rust MCP bindings and service CLIs together with the runtime.
 `crucible_wire::mcp::ToolDescriptor` is now `#[non_exhaustive]` so new
 metadata can be added without breaking construction again. Include `..` in

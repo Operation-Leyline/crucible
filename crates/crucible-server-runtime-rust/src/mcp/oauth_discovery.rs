@@ -15,12 +15,13 @@ pub(super) struct OAuthDiscovery {
 }
 
 impl OAuthDiscovery {
-    pub fn new(
-        authorization: &dyn McpAuthorization,
+    pub fn new<'a>(
+        authorization: &'a dyn McpAuthorization,
         // The service's own metadata issuer; it stands in for the token issuers
         // so clients discover metadata that advertises PKCE.
         authorization_server: Option<&str>,
         endpoint: &str,
+        tool_scopes: impl Iterator<Item = &'a str>,
     ) -> Result<Self, String> {
         let resource = Url::parse(authorization.resource()).map_err(|e| e.to_string())?;
         if resource.scheme() != "https"
@@ -58,7 +59,8 @@ impl OAuthDiscovery {
             }
         }
         let required: BTreeSet<_> = authorization.required_scopes().into_iter().collect();
-        let supported = required.clone();
+        let mut supported = required.clone();
+        supported.extend(tool_scopes);
         if supported.iter().any(|scope| !valid_scope(scope)) {
             return Err("MCP OAuth scopes must be RFC 6749 scope tokens".into());
         }
@@ -77,6 +79,14 @@ impl OAuthDiscovery {
             metadata_url: metadata.to_string(),
             scopes: required.into_iter().collect::<Vec<_>>().join(" "),
         })
+    }
+
+    pub fn step_up(&self, scope: &str) -> HeaderValue {
+        let mut scopes: Vec<_> = self.scopes.split_ascii_whitespace().collect();
+        if !scopes.contains(&scope) {
+            scopes.push(scope);
+        }
+        crate::endpoint::bearer_challenge::bearer_challenge(Some("insufficient_scope"), &scopes)
     }
 
     pub fn response(&self, method: &http::Method) -> Response {
@@ -113,7 +123,7 @@ impl OAuthDiscovery {
     }
 }
 
-fn valid_scope(scope: &str) -> bool {
+pub(super) fn valid_scope(scope: &str) -> bool {
     !scope.is_empty()
         && scope
             .bytes()

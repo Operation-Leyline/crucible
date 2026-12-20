@@ -307,3 +307,13 @@ async fn the_total_deadline_stops_a_pending_migration_hook() {
 fn public_streams_compile_with_mcp_but_are_not_tools() {
     assert!(streams::SERVICE.mcp_tools.unwrap().is_empty());
 }
+
+#[test]
+fn mcp_rejects_streaming_operations() {
+    let err = builder(Arc::new(Handler::default()))
+        .mcp(crucible_server_runtime_rust::mcp::McpConfig::new().allow_operations(["Watch"]))
+        .build()
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("Watch"), "{err}");
+}

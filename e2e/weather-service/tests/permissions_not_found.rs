@@ -463,7 +463,7 @@ async fn shadowing_a_denied_listing_refuses_nothing_and_shows_nothing() {
 async fn an_mcp_tool_call_gets_the_services_404_as_a_tool_error() {
     let service = Crucible::builder(operations())
         .protocol(JsonProtocol)
-        .mcp(McpConfig::new())
+        .mcp(McpConfig::new().allow_all_external())
         .interceptor(permissions())
         .build()
         .unwrap();

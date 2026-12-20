@@ -2,9 +2,9 @@ use http::request::Parts;
 use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 
-use super::{McpCors, McpRequest, ToolDescriptor, ToolRegistry};
+use super::{McpCors, McpRequest, ToolDescriptor, ToolRegistry, ToolSummary};
 use crate::body::{Body, Response, response_with};
-use crate::endpoint::EndpointAdmission;
+use crate::endpoint::{EndpointAdmission, Principal, bearer_challenge::bearer_challenge};
 use crate::protocol::{Answers, OperationPredicate, Protocol, ProtocolMatch, Route};
 use crate::{FrameworkError, Hook, Job, Operations, Prepare, Resolution, Result};
 
@@ -21,7 +21,8 @@ struct Call {
 /// Use `Builder::mcp` to register this before ordinary protocols.
 pub(crate) struct McpProtocol {
     descriptors: Option<&'static [ToolDescriptor]>,
-    registry: Option<ToolRegistry>,
+    registry: Option<ToolRegistry<ToolDescriptor>>,
+    summaries: Vec<ToolSummary<'static>>,
     config: super::McpConfig,
     discovery: Option<super::oauth_discovery::OAuthDiscovery>,
     /// Well-known path and serialized document, built once in `prepare`.
@@ -36,13 +37,51 @@ impl McpProtocol {
         Self {
             descriptors,
             registry: None,
+            summaries: Vec::new(),
             config,
             discovery: None,
             metadata: None,
         }
     }
-    fn registry(&self) -> &ToolRegistry {
+    fn registry(&self) -> &ToolRegistry<ToolDescriptor> {
         self.registry.as_ref().expect("MCP prepared by builder")
+    }
+
+    async fn list(&self, context: &crate::Context, id: Value) -> Response {
+        let decisions = match &self.config.policy {
+            Some(policy) => Some(policy.visible_tools(context, &self.summaries).await),
+            None => None,
+        };
+        let principal = context.attribute::<Principal>();
+        let registry = self.registry();
+        let tools = registry
+            .descriptors()
+            .enumerate()
+            .filter(|(i, d)| {
+                decisions
+                    .as_ref()
+                    .is_none_or(|mask| mask.get(*i) == Some(&true))
+                    && d.required_scope.is_none_or(|scope| {
+                        principal.as_ref().is_none_or(|p| p.scopes.contains(scope))
+                    })
+            })
+            .map(|(i, _)| registry.list()["tools"][i].clone())
+            .collect();
+        let mut result = json!({});
+        result["tools"] = Value::Array(tools);
+        rpc_result(id, result)
+    }
+
+    fn insufficient_scope(&self, scope: &str) -> Response {
+        let challenge = match &self.discovery {
+            Some(discovery) => discovery.step_up(scope),
+            None => bearer_challenge(Some("insufficient_scope"), &[scope]),
+        };
+        response_with(
+            StatusCode::FORBIDDEN,
+            [(header::WWW_AUTHENTICATE, challenge)],
+            Body::empty(),
+        )
     }
 
     async fn identify_request(
@@ -109,25 +148,47 @@ impl McpProtocol {
             }
             "ping" => rpc_result(id, json!({})),
             "tools/list" => {
-                if params.get("cursor").is_some() {
+                let mut response = if params.get("cursor").is_some() {
                     rpc_error(id, -32602, "tools/list pagination is not supported")
                 } else {
-                    rpc_result(id, self.registry().list().clone())
-                }
+                    self.list(job.context(), id).await
+                };
+                response.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("private, no-store"),
+                );
+                response
             }
             "tools/call" => {
                 let arguments = params
                     .get("arguments")
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                let descriptor = params["name"]
-                    .as_str()
-                    .and_then(|n| self.registry().descriptor(n));
+                let descriptor = params["name"].as_str().and_then(|n| self.registry().get(n));
                 if let Some(descriptor) = descriptor
                     && arguments.is_object()
                     && let Some(entry) = operations.entry(descriptor.operation)
                     && applies(entry.info)
                 {
+                    if let Some(policy) = &self.config.policy
+                        && policy
+                            .visible_tools(job.context(), &[descriptor.into()])
+                            .await
+                            .first()
+                            != Some(&true)
+                    {
+                        job.respond(rpc_error(id, -32602, "Unknown tool"));
+                        return Ok(ProtocolMatch::Claimed(None));
+                    }
+                    if let Some(scope) = descriptor.required_scope
+                        && !job
+                            .context()
+                            .attribute::<Principal>()
+                            .is_some_and(|p| p.scopes.contains(scope))
+                    {
+                        job.respond(self.insufficient_scope(scope));
+                        return Ok(ProtocolMatch::Claimed(None));
+                    }
                     job.context().set_attribute(Call {
                         id,
                         tool: descriptor.name.into(),
@@ -139,7 +200,7 @@ impl McpProtocol {
                         rejection: None,
                     })));
                 }
-                rpc_error(id, -32602, "Unknown tool or invalid arguments")
+                rpc_error(id, -32602, "Unknown tool")
             }
             _ => rpc_error(id, -32601, "Method not found"),
         };
@@ -186,7 +247,8 @@ impl Protocol for McpProtocol {
         let descriptors = self.descriptors.ok_or(
             "MCP descriptors were not generated; enable .mcp() in the service build script",
         )?;
-        let registry = ToolRegistry::new(descriptors)?;
+        let registry = ToolRegistry::from_descriptors(self.config.select(descriptors)?)?;
+        self.summaries = registry.descriptors().map(ToolSummary::from).collect();
         if self.config.guard.is_some() && self.config.authorization.is_some() {
             return Err("MCP endpoint_guard and authorization cannot be combined".into());
         }
@@ -202,10 +264,11 @@ impl Protocol for McpProtocol {
                         .as_ref()
                         .map(|m| m.issuer()),
                     &self.config.path,
+                    registry.descriptors().filter_map(|d| d.required_scope),
                 )
             })
             .transpose()?;
-        for descriptor in descriptors {
+        for descriptor in registry.descriptors() {
             if !prepare
                 .operations()
                 .any(|op| op.name == descriptor.operation && !op.internal)
@@ -436,10 +499,7 @@ impl Protocol for McpProtocol {
                 }
             }
             Some(Resolution::Modelled(error)) => {
-                let descriptor = self
-                    .registry()
-                    .descriptor(&call.tool)
-                    .expect("selected tool");
+                let descriptor = self.registry().get(&call.tool).expect("selected tool");
                 let Some(external) = descriptor
                     .errors
                     .iter()

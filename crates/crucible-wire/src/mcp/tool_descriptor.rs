@@ -1,5 +1,5 @@
 /// Generated once from the External audience of the lowered IR.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 #[must_use]
 pub struct ToolDescriptor {

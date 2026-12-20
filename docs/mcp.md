@@ -27,6 +27,8 @@ use crucible_server_runtime_rust::{Crucible, mcp::McpConfig};
 let service = Crucible::builder(weather::operations(implementation))
     .defaults()
     .mcp(McpConfig::new()
+        .tool::<weather::GetCity>()
+        .tool::<weather::ListCities>()
         .server_info("Weather", "1.0")
         .allowed_origins(["https://agent.example.com"]))
     .build()?;
@@ -85,10 +87,59 @@ when supplied. Set `openWorld: false` for a tool that interacts only with a
 closed domain. Explicit `destructive` overrides the default even on a read.
 These hints help agents decide when to ask for confirmation.
 
-**Exposure and authorization are unchanged.** Unannotated eligible tools
-remain available. `scope` records a single OAuth scope token in
-`ToolDescriptor::required_scope`. Neither transport enforces it. Continue
-to enforce access through your service's authorization checks.
+## Choosing HTTP tools
+
+In 0.11.0, `McpConfig::new()` and `Default` serve an empty catalog.
+The following configuration includes annotated operations and two named
+operations, then keeps only reads other than `GetCityPhoto`.
+
+```rust
+let config = McpConfig::new()
+    .allow_annotated()
+    .tool::<weather::GetCity>()
+    .allow_operations(["ListCities"])
+    .deny_operations(["GetCityPhoto"])
+    .filter(|d| d.read_only);
+```
+
+Allow rules combine by union. Denials and all filters apply last, regardless
+of builder order. Allow and deny lists use modeled operation names, even
+when a tool has been renamed. Use `.allow_all_external()` for the 0.10.x
+catalog, including future eligible operations. Explicitly allowing an
+unknown, internal, sender-signed or streaming operation fails service build.
+
+Use `tool_with` to include an operation and replace individual settings.
+Filters see the effective descriptor. The service checks name syntax,
+uniqueness and OAuth scope syntax at build time.
+
+```rust
+use crucible_server_runtime_rust::mcp::{McpConfig, ToolOverrides};
+
+let config = McpConfig::new().tool_with::<weather::GetCity>(ToolOverrides {
+    name: Some("lookup_city"),
+    title: Some("Look up a city"),
+    required_scope: Some("weather/cities:read"),
+    ..Default::default()
+});
+```
+
+A tool's `scope` is one OAuth scope token. Install an endpoint authenticator
+that sets the verified `crucible_auth::Principal` before dispatch. With a
+principal, `tools/list` omits tools outside its scopes. Without a principal,
+discovery shows the selected tools, but calls to scoped tools still fail.
+A missing grant returns HTTP 403 with a Bearer `insufficient_scope` challenge.
+With `authorization`, the challenge includes the endpoint scopes followed by
+the additional tool scope and the protected-resource metadata URL.
+
+For caller-specific visibility, pass a `ToolAccessPolicy` to
+`.tool_access_policy(policy)`. Its async `visible_tools` receives the request
+context and one batch of `ToolSummary` values in catalog order. Return one
+boolean per tool. Missing decisions hide the corresponding tools. Calls
+check the target again in a one-element batch before checking scope.
+Hidden and unexposed names both return JSON-RPC `-32602` (`Unknown tool`).
+List responses carry `Cache-Control: private, no-store`. Keep operation-level
+authorization in place, including checks that depend on arguments.
+These HTTP settings leave the local stdio CLI unchanged.
 
 ## Authentication and endpoint admission
 
@@ -111,7 +162,7 @@ use axum::response::IntoResponse;
 use crucible_server_runtime_rust::endpoint::EndpointAdmission;
 use crucible_server_runtime_rust::mcp::McpConfig;
 
-let config = McpConfig::new()
+let config = McpConfig::new().allow_annotated()
     .endpoint_guard(|parts: &Parts| {
         // Replace this fixed comparison with your application's verifier.
         if parts.headers.get("authorization").is_some_and(|v| v == "Bearer good") {
@@ -145,7 +196,7 @@ For `/agents/mcp`, the location is
 `/.well-known/oauth-protected-resource/agents/mcp`. Only this path-suffixed
 document is registered, so other resources can publish their own metadata.
 It contains `resource`, sorted and deduplicated `authorization_servers`,
-`scopes_supported` from the endpoint's required scope, and `bearer_methods_supported: ["header"]`.
+`scopes_supported` from the sorted, deduplicated union of endpoint and statically exposed tool scopes, and `bearer_methods_supported: ["header"]`.
 Metadata is prepared once at construction, without reading raw model traits.
 
 An unauthenticated request gets HTTP 401 before body parsing, with:
@@ -196,7 +247,7 @@ let authorization = OpaqueMcpAuthenticator::new(
     ["https://issuer.example.com"],
     ["weather/mcp"],
 )?;
-let config = McpConfig::new().authorization(authorization);
+let config = McpConfig::new().allow_annotated().authorization(authorization);
 ```
 
 This uses the same protected-resource discovery, single Authorization header,
@@ -246,7 +297,7 @@ let authorization = McpAuthenticator::new(
 )?;
 let service = Crucible::builder(weather::operations(implementation))
     .defaults()
-    .mcp(McpConfig::new().authorization(authorization))
+    .mcp(McpConfig::new().allow_annotated().authorization(authorization))
     .build()?;
 ```
 
@@ -301,7 +352,7 @@ tokens; nothing is fetched or proxied at request time.
 use crucible_server_runtime_rust::mcp::{AuthorizationServerMetadata, McpConfig};
 
 // `authorization` is the McpAuthenticator from "Configuring Cognito" above.
-let config = McpConfig::new()
+let config = McpConfig::new().allow_annotated()
     .authorization(authorization)
     .authorization_server_metadata(
         // The service's public origin, then the user pool domain (host name only).
@@ -410,7 +461,7 @@ For browser clients opt into preflight on the MCP endpoint:
 ```rust
 use crucible_server_runtime_rust::mcp::{McpConfig, McpCors};
 
-let config = McpConfig::new()
+let config = McpConfig::new().allow_annotated()
     .allowed_hosts(["api.example.com", "localhost:8080"])
     .allowed_origins(["https://agent.example.com"])
     .cors(McpCors::new());

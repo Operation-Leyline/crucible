@@ -296,7 +296,7 @@ copying it.
 
 Generate static public tool descriptions with `.mcp()` on the service build
 helper, then opt in at runtime with
-`.mcp(McpConfig::new())` on the service builder. MCP serves
+`.mcp(McpConfig::new().allow_annotated())` on the service builder. MCP serves
 the descriptors carried by generated `SERVICE.mcp_tools`; runtime setup does
 not pass the descriptor constant separately. It handles
 stateless JSON-RPC requests on `/mcp` alongside the modeled protocols. Tool calls
