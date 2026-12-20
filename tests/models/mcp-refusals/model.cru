@@ -1,0 +1,54 @@
+service Invalid {
+    version "1"
+    protocol json
+    operations [Hidden, Hook, Watch, Alias, Existing, InvalidName, Wrong]
+}
+
+@mcp
+internal operation Hidden {
+    http POST "/hidden"
+}
+
+@mcp
+@sender("Partner", signature: signature)
+anonymous operation Hook {
+    http POST "/hook"
+    input {
+        @header("Signature")
+        signature: string
+    }
+}
+
+@mcp
+operation Watch {
+    http POST "/watch"
+    output stream Event
+}
+
+union Event {
+    update: string
+}
+
+@mcp(name: "Existing")
+operation Alias {
+    http POST "/alias"
+}
+
+operation Existing {
+    http POST "/existing"
+}
+
+@mcp(name: "invalid name", scope: "two scopes")
+operation InvalidName {
+    http POST "/invalid"
+}
+
+@mcp(name: "a", name: "b", destructive: "false", openWorld: maybe, unknown: 1)
+operation Wrong {
+    http POST "/wrong"
+}
+
+@mcp
+structure Misplaced {
+    value: string
+}

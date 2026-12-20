@@ -79,6 +79,7 @@ pub(crate) fn connect_operation(channel: &Channel) -> Operation {
         traits: BTreeMap::new(),
         requirements: channel.requirements.clone(),
         sender: None,
+        mcp: None,
         granted_by: Vec::new(),
         assigns: None,
         assignment_roles: Vec::new(),

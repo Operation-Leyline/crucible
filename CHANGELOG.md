@@ -17,6 +17,10 @@ version's section when it is prepared.
 
 ### Added
 
+- Operations can declare [`@mcp`](docs/mcp.md#describing-a-tool) tool names,
+  titles, destructive and open-world hints, and scope metadata. HTTP and stdio
+  keep the same exposure and authorization defaults.
+
 - MCP servers can enable browser preflight and readable OAuth challenges with
   `McpConfig::cors(McpCors::new())`, restrict Host with `allowed_hosts`, and
   identify MCP calls in middleware with `mcp::is_mcp_request`. In `crucible-auth`,
@@ -101,6 +105,14 @@ version's section when it is prepared.
   A JSON body field with the same name cannot supply a missing header. (#414)
 - Reduce Ruby and PHP response decoding work: Ruby skips a redundant key scan of parsed JSON objects, and PHP
   projects only modeled structure fields before binding headers. (#543)
+
+### Migration
+
+- **0.11.0** makes `crucible_wire::mcp::ToolDescriptor` non-exhaustive.
+  Struct literals and exhaustive patterns cannot be shimmed. Regenerate MCP
+  bindings, replace literals with `ToolDescriptor::new(name, operation, input_schema)`
+  and `with_*` builders, and add `..` to patterns. See the
+  [migration guide](docs/migrating.md#010x-to-0110).
 
 ## [0.10.1] - 2026-12-02
 

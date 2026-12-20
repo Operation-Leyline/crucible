@@ -48,7 +48,7 @@ claude mcp add --transport http weather https://api.example.com/mcp
 ```
 
 The endpoint supports `initialize`, `notifications/initialized`, `ping`,
-`tools/list`, and `tools/call`. Tool names are the operation names,
+`tools/list`, and `tools/call`. Tool names default to the operation names,
 including their case. A call takes a JSON object containing the operation's
 whole input, including members ordinarily bound to labels, queries, or headers.
 Blobs use base64 and timestamps use the generated model's document encoding.
@@ -56,6 +56,39 @@ Blobs use base64 and timestamps use the generated model's document encoding.
 For a paginated operation, pass the output token into the modeled input token
 parameter on the next call. Weather's `ListCities` takes `nextToken` and
 `maxResults`. Tool discovery returns the whole list; it has no cursor paging.
+
+## Describing a tool
+
+Use bare `@mcp` to mark an operation, or supply any of these named arguments.
+
+```cru
+@mcp(
+    name: "create_city",
+    title: "Create City",
+    destructive: false,
+    openWorld: false,
+    scope: "weather/cities:write",
+)
+operation CreateCity {
+    http POST "/cities"
+    input { name: string }
+}
+```
+
+Clients call `create_city`. The service dispatches `CreateCity` through its usual
+middleware and handler. Names must match `[A-Za-z0-9_.-]{1,128}` and be unique
+within the service, including operations using their default names.
+Only external, single-result operations without `@sender` can carry `@mcp`.
+
+HTTP and stdio discovery include `title` and `annotations.openWorldHint` only
+when supplied. Set `openWorld: false` for a tool that interacts only with a
+closed domain. Explicit `destructive` overrides the default even on a read.
+These hints help agents decide when to ask for confirmation.
+
+**Exposure and authorization are unchanged.** Unannotated eligible tools
+remain available. `scope` records a single OAuth scope token in
+`ToolDescriptor::required_scope`. Neither transport enforces it. Continue
+to enforce access through your service's authorization checks.
 
 ## Authentication and endpoint admission
 
@@ -350,8 +383,8 @@ object as `structuredContent` and its serialized JSON as a text content block.
 Empty outputs become `{}`. Validators compile once at service construction;
 every published output is checked against its `outputSchema`.
 
-Annotations describe `@readonly`, `@idempotent`, and idempotency tokens.
-`destructiveHint` is true for operations that are not readonly. Agents should
+Annotations describe `readonly`, `idempotent`, and idempotency tokens.
+By default, `destructiveHint` is false for readonly operations and true for writes. Agents should
 apply their own confirmation policy for writes. MCP does not generate
 idempotency tokens: supply the modeled token when replaying a logical write.
 
@@ -400,7 +433,7 @@ Without `cors`, OPTIONS still passes through the guard and gets 405 if admitted.
 
 JSON-RPC batches return `-32600`. There is no SSE, resumability, session state,
 server-to-client request, resource/prompt capability, or asynchronous task API.
-Tool names exceeding 128
+Unannotated operation names exceeding 128
 characters receive collected `mcp.invalid_tool_name` diagnostics.
 
 `McpConfig::max_request_bytes` limits the entire JSON-RPC envelope to 1 MiB

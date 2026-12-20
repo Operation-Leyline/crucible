@@ -1,4 +1,5 @@
 /// Stores a city's photo exactly as sent.
+@mcp(name: "put_city_photo", title: "Store City Photo", destructive: false, openWorld: false, scope: "weather/photos:write")
 idempotent operation PutCityPhoto on City {
     http PUT "/cities/{cityId}/photo"
     input {

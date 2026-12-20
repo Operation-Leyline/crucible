@@ -59,13 +59,13 @@ fn strict_inputs_remain_strict_after_external_projection() {
     let descriptors = code.split("pub static MCP_TOOLS").nth(1).unwrap();
     let get = descriptors
         .lines()
-        .find(|l| l.contains("name: \"GetCity\""))
+        .find(|l| l.contains("ToolDescriptor::new(\"GetCity\""))
         .unwrap();
     let literal = get
-        .split("input_schema: ")
+        .split(r#""GetCity", "GetCity", "#)
         .nth(1)
         .unwrap()
-        .split(", output_schema:")
+        .split(").with_description(")
         .next()
         .unwrap();
     let text: String = serde_json::from_str(literal).unwrap();
@@ -83,4 +83,31 @@ fn server_keeps_internal_api_but_descriptors_use_external_projection() {
     let descriptors = code.split("pub static MCP_TOOLS").nth(1).unwrap();
     assert!(!descriptors.contains("Secret"));
     assert!(!descriptors.contains("privateValue"));
+}
+
+#[test]
+fn explicit_destructive_wins_even_on_a_read_and_streams_are_diagnosed() {
+    let mut service = common::load("server-stream");
+    for op in &mut service.operations {
+        op.mcp = Some(crucible_ir::ir::McpTool {
+            destructive: Some(true),
+            ..Default::default()
+        });
+    }
+    let mut diagnostics = crucible_ir::Diagnostics::default();
+    let code = crucible_codegen_common::mcp::emit(
+        &service,
+        &Default::default(),
+        &mut diagnostics,
+        "runtime",
+    );
+    assert_eq!(diagnostics.len(), 2);
+    assert!(
+        diagnostics
+            .iter()
+            .all(|d| d.message.starts_with("mcp.streaming:"))
+    );
+    assert_eq!(code.matches("ToolDescriptor::new").count(), 1);
+    assert!(code.contains(".with_read_only(true)"));
+    assert!(code.contains(".with_destructive(true)"));
 }

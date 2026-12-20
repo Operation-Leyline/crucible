@@ -1134,6 +1134,9 @@ pub struct Operation {
     /// `public`, and clients do not call it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender: Option<Sender>,
+    /// Explicit MCP metadata (decision 86), including bare `@mcp`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<McpTool>,
     /// Which roles satisfy each clause of `requirements` (docs/roles.md
     /// §5): one entry per clause of the server contract, in source order;
     /// empty for a service without roles. Settled by
@@ -1154,6 +1157,21 @@ pub struct Operation {
     /// assignment paths; contains catalogue role symbols only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assignment_roles: Vec<String>,
+}
+
+/// Optional arguments of an operation's `@mcp` annotation.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct McpTool {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destructive: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_world: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 /// A sender-signed operation's caller (decision 81).
@@ -1188,6 +1206,14 @@ pub struct ExampleError {
 }
 
 impl Operation {
+    /// Tool discovery and calls use this name while dispatch uses `name()`.
+    pub fn mcp_name(&self) -> &str {
+        self.mcp
+            .as_ref()
+            .and_then(|m| m.name.as_deref())
+            .unwrap_or_else(|| self.name())
+    }
+
     pub fn name(&self) -> &str {
         self.id.name()
     }

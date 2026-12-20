@@ -13,6 +13,7 @@ release.
 
 | From | To | CHANGELOG | Section |
 |---|---|---|---|
+| 0.10.x | 0.11.0 | [Unreleased](../CHANGELOG.md#unreleased) | [0.10.x to 0.11.0](#010x-to-0110) |
 | 0.9.x | 0.10.0 | [0.10.0](../CHANGELOG.md#0100---2026-12-02) | [0.9.0 to 0.10.0](#090-to-0100) |
 | 0.8.x | 0.9.0 | [0.9.0](../CHANGELOG.md#090---2026-11-04) | [0.8.0 to 0.9.0](#080-to-090) |
 | 0.7.x | 0.8.0 | [0.8.0](../CHANGELOG.md#080---2026-10-18) | [0.7.0 to 0.8.0](#070-to-080) |
@@ -22,6 +23,28 @@ release.
 | 0.3.x | 0.4.0 | [0.4.0](../CHANGELOG.md#040---2026-10-08) | [0.3.0 to 0.4.0](#030-to-040) |
 | 0.2.x | 0.3.0 | [0.3.0](../CHANGELOG.md#030---2026-10-07) | [0.2.0 to 0.3.0](#020-to-030) |
 | 0.1.x | 0.2.0 | [0.2.0](../CHANGELOG.md#020---2026-10-06) | [0.1.0 to 0.2.0](#010-to-020) |
+
+## 0.10.x to 0.11.0
+
+Regenerate Rust MCP bindings and service CLIs together with the runtime.
+`crucible_wire::mcp::ToolDescriptor` is now `#[non_exhaustive]` so new
+metadata can be added without breaking construction again. Include `..` in
+patterns. Rust cannot provide a compatibility shim for old struct literals.
+For hand-written descriptors, pass the advertised tool name, canonical
+operation name and JSON input schema to the constructor, then set the
+remaining fields with const builders.
+
+```rust
+use crucible_wire::mcp::ToolDescriptor;
+
+const LOOKUP: ToolDescriptor = ToolDescriptor::new("lookup", "Lookup", r#"{"type":"object"}"#)
+    .with_read_only(true)
+    .with_destructive(false);
+```
+
+The constructor defaults to a potentially destructive write. Generated
+descriptors infer both flags from the model and honor explicit
+[`@mcp` metadata](mcp.md#describing-a-tool).
 
 ## 0.9.0 to 0.10.0
 

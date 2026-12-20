@@ -146,6 +146,10 @@ allow_unbound_cognito_tokens}` composes configured access-token verifiers and a
 service-owned endpoint scope. Audience binding is the default; unbound Cognito
 tokens require explicit compatibility opt-in. See [MCP authentication](mcp.md#oauth-discovery-and-access-tokens).
 
+`crucible_wire::mcp::ToolDescriptor` is non-exhaustive from 0.11.0. Use
+`ToolDescriptor::new` and its const `with_*` methods for hand-written tools.
+The advertised `name` may differ from the canonical `operation` used for dispatch.
+
 ## Extension interfaces and request views
 
 Services extend the pipeline through `Middleware`, `OperationAwareMiddleware`,

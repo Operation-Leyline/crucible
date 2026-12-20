@@ -8,11 +8,10 @@
 use crucible_wire::mcp::{ToolDescriptor, ToolRegistry};
 use serde_json::json;
 
-static TOOLS: [ToolDescriptor; 1] = [ToolDescriptor {
-    name: "Configure",
-    operation: "Configure",
-    description: "",
-    input_schema: r##"{
+static TOOLS: [ToolDescriptor; 1] = [ToolDescriptor::new(
+    "Configure",
+    "Configure",
+    r##"{
         "type": "object",
         "properties": {
             "settings": {"type": "object", "additionalProperties": {"$ref": "#/$defs/Setting"}},
@@ -22,12 +21,7 @@ static TOOLS: [ToolDescriptor; 1] = [ToolDescriptor {
         "additionalProperties": false,
         "$defs": {"Setting": {"type": "object", "properties": {"limit": {"type": "integer"}}}}
     }"##,
-    output_schema: None,
-    read_only: false,
-    idempotent: false,
-    destructive: false,
-    errors: &[],
-}];
+)];
 
 fn rejection(arguments: serde_json::Value) -> String {
     let registry = ToolRegistry::new(&TOOLS).unwrap();

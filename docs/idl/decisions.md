@@ -1911,6 +1911,23 @@ references are to the code as of the design.
     syntax cannot silently produce a different runtime contract.
     *Amends:* decisions 53–59 and 76–79.
 
+## MCP tools
+
+86. **`@mcp` marks an operation and optionally describes its tool.** It
+    carries values (27a). Bare `@mcp` records an empty `McpTool`. The named
+    arguments are strings `name`, `title`, `scope` and booleans `destructive`,
+    `openWorld`, each optional and given at most once. Like `@sender` (81),
+    `Operation::mcp` and its optional fields default to absent and serialize
+    only when present, so older snapshots freeze unchanged.
+    Internal operations and services (`mcp.internal`), sender-signed operations
+    (`mcp.sender`) and server streams (`mcp.streaming`) cannot opt in.
+    The tool name defaults to the operation name. It must match
+    `[A-Za-z0-9_.-]{1,128}` and be unique among the service's tools, including
+    fallback names (`mcp.name`). A scope is one RFC 6749 §3.3 scope token
+    (`mcp.scope`). The tool name never changes operation dispatch.
+    *Why:* only the author knows whether a write can destroy data or interact
+    with the outside world. See [Serving MCP](../mcp.md).
+
 ## Settled in the syntax pass
 
 - Annotations versus keywords: decision 27a. Optionality is `name?:`.
