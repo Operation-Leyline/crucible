@@ -152,8 +152,9 @@ impl LogSink for TracingSink {
         macro_rules! emit {
             ($level:expr) => {
                 tracing::event!(target: "crucible_server_runtime_rust::service_log", $level,
-                    request_id = record.request_id, operation = record.mcp_tool.as_ref().filter(|t|t.custom).map_or(record.operation,|t|t.name.as_str()),
-                    mcp_tool = record.mcp_tool.as_ref().map(|t|t.name.as_str()),
+                    request_id = record.request_id, operation = record.operation,
+                    mcp_tool = record.mcp_tool.as_ref().map(|t| t.name.as_str()),
+                    mcp_custom = record.mcp_tool.as_ref().map(|t| t.custom),
                     status = record.status, outcome = record.outcome,
                     latency_ms = record.latency_ms, error_type = record.error,
                     cause = record.cause.as_deref(),

@@ -146,7 +146,9 @@ impl McpProtocol {
             Ok(Err(ToolCallError::Refusal(
                 error @ (FrameworkError::Unauthenticated | FrameworkError::Forbidden),
             ))) => return Err(error.into()),
-            Ok(Err(ToolCallError::Refusal(_))) => rpc_error(id, -32603, "Internal error"),
+            Ok(Err(ToolCallError::Refusal(error))) => {
+                internal_error(id, format!("Invalid MCP refusal: {}", error.name()))
+            }
             // Panic messages may interpolate arbitrary arguments.
             Err(_) => internal_error(id, "MCP handler panicked".into()),
             Ok(Err(ToolCallError::Internal(error))) => internal_error(id, error.chain()),
@@ -596,14 +598,14 @@ impl Protocol for McpProtocol {
             Some(Resolution::Modelled(error)) => {
                 let Some(RegisteredTool::Modeled(descriptor)) = self.registry().entry(&call.tool)
                 else {
-                    return rpc_error(call.id, -32603, "Internal error");
+                    return internal_error(call.id, "Missing modeled MCP descriptor".into());
                 };
                 let Some(external) = descriptor
                     .errors
                     .iter()
                     .find(|e| e.name == error.info().name)
                 else {
-                    return rpc_error(call.id, -32603, "Internal error");
+                    return internal_error(call.id, "Modeled error is not exposed by MCP".into());
                 };
                 let fields = error.to_json();
                 let message = external
@@ -639,7 +641,8 @@ impl Protocol for McpProtocol {
                 }
                 response
             }
-            _ => rpc_error(call.id, -32603, "Internal error"),
+            Some(Resolution::Internal(error)) => internal_error(call.id, error.chain()),
+            _ => internal_error(call.id, "Unexpected MCP operation outcome".into()),
         }
     }
     fn decorate_response(&self, response: &mut Response) {

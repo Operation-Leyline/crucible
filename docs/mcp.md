@@ -230,7 +230,12 @@ only client-safe strings. `InvalidArguments` returns a generic JSON-RPC -32602.
 or 403. `Internal` and handler panics return -32603. Keep sensitive data out of
 internal causes, which can appear in service logs. `LogRecord::mcp_tool` and
 `RequestRecord::mcp_tool` carry the registered name and a `custom` flag.
-Custom arguments and results are excluded from payload logging.
+The default tracing sink emits these as `mcp_tool` and `mcp_custom`. The
+`operation` field reports the modeled operation or the placeholder `mcp` for
+custom calls, even when a custom tool shares a REST operation’s name.
+Custom arguments and results are excluded from payload logging. Internal
+JSON-RPC errors count as faults in metrics and failures-only logs even when
+the HTTP status is 200.
 
 ## Authentication and endpoint admission
 

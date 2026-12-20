@@ -32,6 +32,9 @@ impl CustomToolHandler for Describe {
                 name: "Missing".into(),
                 message: "No graph".into(),
             }),
+            Some("invalid-refusal") => Err(ToolCallError::Refusal(FrameworkError::Conflict {
+                message: "private conflict",
+            })),
             Some("401") => Err(ToolCallError::Refusal(FrameworkError::Unauthenticated)),
             Some("403") => Err(ToolCallError::Refusal(FrameworkError::Forbidden)),
             Some("bad") => Ok(json!({"indexes":"private output"})),
@@ -114,11 +117,10 @@ impl LogSink for Records {
 }
 impl Recorder for Records {
     fn record(&self, r: &RequestRecord<'_>) {
-        assert!(r.operation.is_none());
         self.0
             .lock()
             .unwrap()
-            .push(json!({"tool":r.mcp_tool,"class":r.class,"error":r.error,"status":r.status}));
+            .push(json!({"operation":r.operation.map(|op|op.name),"tool":r.mcp_tool,"class":r.class,"error":r.error,"status":r.status}));
     }
 }
 
@@ -429,19 +431,23 @@ async fn failures_only_logs_and_metrics_record_rpc_faults() {
         .mcp(config().allow_any_origin())
         .build()
         .unwrap();
-    for mode in ["internal", "panic"] {
+    for mode in ["internal", "panic", "invalid-refusal"] {
         let response = rpc(&app, call(json!({"mode":mode}))).await;
-        assert_eq!(response["error"]["code"], -32603);
+        assert_eq!(
+            response["error"],
+            json!({"code":-32603,"message":"Internal error"})
+        );
     }
     let logs = logs.0.lock().unwrap();
     let metrics = metrics.0.lock().unwrap();
-    assert_eq!(logs.len(), 2);
-    assert_eq!(metrics.len(), 2);
+    assert_eq!(logs.len(), 3);
+    assert_eq!(metrics.len(), 3);
     for (log, metric) in logs.iter().zip(metrics.iter()) {
         assert_eq!(log["outcome"], "fault");
         assert_eq!(log["error"], "InternalFailure");
         assert_eq!(log["status"], 200);
         assert_eq!(log["mcpTool"]["name"], "describe");
+        assert!(metric["operation"].is_null());
         assert_eq!(metric["class"], "fault");
         assert_eq!(metric["status"], 200);
         assert_eq!(metric["error"], "InternalFailure");
@@ -449,6 +455,7 @@ async fn failures_only_logs_and_metrics_record_rpc_faults() {
     }
     assert!(logs[0]["cause"].as_str().unwrap().contains("private cause"));
     assert_eq!(logs[1]["cause"], "MCP handler panicked");
+    assert_eq!(logs[2]["cause"], "Invalid MCP refusal: ConflictException");
 }
 
 #[tokio::test(start_paused = true)]
@@ -477,4 +484,42 @@ async fn unauthenticated_custom_refusal_challenges_without_discovery() {
     let (status, headers, _) = request(&app, call(json!({"mode":"401"})), "").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(headers[header::WWW_AUTHENTICATE], "Bearer");
+}
+
+#[tokio::test]
+async fn modeled_internal_errors_retain_their_cause_only_in_logs() {
+    let logs = Records::default();
+    let metrics = Records::default();
+    let app = weather_service::builder(Arc::new(MemoryCities::default()))
+        .middleware(ServiceLog::errors_only().sink(logs.clone()))
+        .middleware(Metrics::new(metrics.clone()))
+        .operation_middleware(crucible_server_runtime_rust::before_fn(|_| {
+            Err(Error::internal("private modeled cause"))
+        }))
+        .mcp(
+            McpConfig::new()
+                .allow_any_origin()
+                .tool::<weather::GetCity>(),
+        )
+        .build()
+        .unwrap();
+    let mut msg = call(json!({"cityId":"c-00000001"}));
+    msg["params"]["name"] = json!("GetCity");
+    let response = rpc(&app, msg).await;
+    assert_eq!(
+        response["error"],
+        json!({"code":-32603,"message":"Internal error"})
+    );
+    let logs = logs.0.lock().unwrap();
+    assert_eq!(logs[0]["outcome"], "fault");
+    assert!(
+        logs[0]["cause"]
+            .as_str()
+            .unwrap()
+            .contains("private modeled cause")
+    );
+    let metrics = metrics.0.lock().unwrap();
+    assert_eq!(metrics[0]["operation"], "GetCity");
+    assert_eq!(metrics[0]["class"], "fault");
+    assert_eq!(metrics[0]["tool"], json!({"name":"GetCity","custom":false}));
 }

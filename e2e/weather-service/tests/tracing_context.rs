@@ -6,6 +6,9 @@ use std::sync::{Arc, Mutex};
 use axum::body::Body;
 use axum::http::Request;
 use crucible_server_runtime_rust::before_fn;
+use crucible_server_runtime_rust::mcp::{
+    CustomTool, CustomToolHandler, McpConfig, ToolCallError, ToolContext,
+};
 use crucible_server_runtime_rust::middlewares::{LogPolicy, ServiceLog};
 use crucible_server_runtime_rust::{Context, Crucible, InvokeProtocol, JsonProtocol};
 use serde_json::{Value, json};
@@ -21,6 +24,14 @@ fn reflect<I: serde::Serialize, O: serde::de::DeserializeOwned>(input: &I) -> O 
 }
 
 struct Echo;
+
+#[crucible_server_runtime_rust::async_trait]
+impl CustomToolHandler for Echo {
+    async fn call(&self, _: ToolContext, args: Value) -> Result<Value, ToolCallError> {
+        Ok(args)
+    }
+}
+
 impl api::EchoOperation for Echo {
     async fn echo(
         &self,
@@ -87,6 +98,13 @@ async fn tracing_has_structured_fields_levels_and_request_context_without_duplic
             }
             Ok(())
         }))
+        // The custom tool and REST operation share a name but have distinct handlers.
+        .mcp(McpConfig::new().custom_tool(CustomTool::new(
+            "Echo",
+            "Echo JSON",
+            json!({"type":"object"}),
+            Echo,
+        )))
         .protocol(JsonProtocol)
         .protocol(InvokeProtocol)
         .build()
@@ -104,6 +122,21 @@ async fn tracing_has_structured_fields_levels_and_request_context_without_duplic
                     .unwrap(),
             )
             .await;
+        let call = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "Echo"}
+        });
+        let response = service
+            .handle(
+                Request::post("/mcp")
+                    .header("content-type", "application/json")
+                    .body(Body::from(call.to_string()))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), 200);
     }
     .await;
     let bytes = buffer.0.lock().unwrap().clone();
@@ -115,7 +148,15 @@ async fn tracing_has_structured_fields_levels_and_request_context_without_duplic
         .iter()
         .filter(|e| e["target"] == "crucible_server_runtime_rust::service_log")
         .collect();
-    assert_eq!(completed.len(), 3, "{events:?}");
+    assert_eq!(completed.len(), 4, "{events:?}");
+    let rest = &completed[2]["fields"];
+    assert_eq!(rest["operation"], "Echo");
+    assert!(rest.get("mcp_tool").is_none());
+    assert!(rest.get("mcp_custom").is_none());
+    let custom = &completed[3]["fields"];
+    assert_eq!(custom["operation"], "mcp");
+    assert_eq!(custom["mcp_tool"], "Echo");
+    assert_eq!(custom["mcp_custom"], true);
     assert_eq!(completed[0]["fields"]["status"], 200);
     assert!(completed[0]["fields"]["latency_ms"].is_number());
     assert_eq!(completed[1]["level"], "WARN");
