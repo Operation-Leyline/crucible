@@ -393,8 +393,9 @@ authentication. It must request POST and may request Content-Type, Authorization
 and MCP-Protocol-Version. Add a header with
 `McpCors::new().allow_header(HeaderName::from_static("x-extra"))` using
 `axum::http::HeaderName`. Browsers may cache the permission for 600 seconds.
-Responses reflect the matched origin, vary by Origin and expose WWW-Authenticate
-and X-Request-Id, so clients can read `resource_metadata` even on a 401 or 403.
+After Host and Origin checks pass, responses reflect the matched origin,
+vary by Origin and expose WWW-Authenticate and X-Request-Id. This lets clients
+read `resource_metadata` on 401 and 403 authentication challenges.
 Without `cors`, OPTIONS still passes through the guard and gets 405 if admitted.
 
 JSON-RPC batches return `-32600`. There is no SSE, resumability, session state,
