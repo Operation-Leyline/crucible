@@ -31,8 +31,9 @@ release.
 use `McpConfig::new().allow_all_external()`. To review new operations before
 exposure, use `.allow_annotated()` with `@mcp`, `.tool::<O>()`, or
 `.allow_operations(["GetCity"])`. A shim cannot preserve two defaults for
-the same constructor. Scoped calls now require a verified principal with
-the grant at endpoint admission. See [choosing HTTP tools](mcp.md#choosing-http-tools).
+the same constructor. Endpoint admission verifies the principal and endpoint
+scopes. For scoped calls, MCP checks the principal's tool grant after visibility
+and before dispatch. See [choosing HTTP tools](mcp.md#choosing-http-tools).
 
 Regenerate Rust MCP bindings and service CLIs together with the runtime.
 `crucible_wire::mcp::ToolDescriptor` is now `#[non_exhaustive]` so new
