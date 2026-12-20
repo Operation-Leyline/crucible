@@ -24,6 +24,7 @@ impl CustomToolHandler for Describe {
         assert!(is_mcp_request(&ctx.context));
         assert!(!ctx.context.request_id().is_empty());
         match args["mode"].as_str() {
+            Some("wait") => std::future::pending().await,
             Some("panic") => panic!("private panic"),
             Some("internal") => Err(ToolCallError::Internal(Error::internal("private cause"))),
             Some("invalid") => Err(ToolCallError::InvalidArguments("private argument".into())),
@@ -114,7 +115,10 @@ impl LogSink for Records {
 impl Recorder for Records {
     fn record(&self, r: &RequestRecord<'_>) {
         assert!(r.operation.is_none());
-        self.0.lock().unwrap().push(json!(r.mcp_tool));
+        self.0
+            .lock()
+            .unwrap()
+            .push(json!({"tool":r.mcp_tool,"class":r.class,"error":r.error,"status":r.status}));
     }
 }
 
@@ -162,7 +166,7 @@ async fn custom_only_with_no_generated_descriptors_or_operations() {
         result["structuredContent"].to_string()
     );
     let attribution = json!({"name":"describe","custom":true});
-    assert_eq!(metrics.0.lock().unwrap()[1], attribution);
+    assert_eq!(metrics.0.lock().unwrap()[1]["tool"], attribution);
     for mode in ["bad", "internal", "panic"] {
         let response = rpc(&app, call(json!({"mode":mode}))).await;
         assert_eq!(response["error"]["code"], -32603);
@@ -373,9 +377,25 @@ async fn transport_and_output_limits() {
         config().max_output_bytes(8),
         McpConfig::new().custom_tool(tool("describe").max_output_bytes(8)),
     ] {
-        let response = rpc(&service(cfg.allow_any_origin()), msg.clone()).await;
-        assert_eq!(response["result"]["isError"], true);
-        assert!(!response.to_string().contains("private"));
+        let app = service(cfg.allow_any_origin());
+        // The invalid output must hit the limit before schema validation.
+        for request in [
+            msg.clone(),
+            call(json!({"mode":"bad"})),
+            call(json!({"mode":"tool"})),
+        ] {
+            let response = rpc(&app, request).await;
+            assert_eq!(response["result"]["isError"], true);
+            assert!(
+                response["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("byte limit")
+            );
+            for secret in ["private", "Missing", "No graph"] {
+                assert!(!response.to_string().contains(secret));
+            }
+        }
     }
 }
 
@@ -397,4 +417,64 @@ async fn default_hints_and_per_tool_override_without_output_schema() {
     );
     assert!(tool.get("outputSchema").is_none());
     assert_eq!(rpc(&app, call(json!({}))).await["result"]["isError"], false);
+}
+
+#[tokio::test]
+async fn failures_only_logs_and_metrics_record_rpc_faults() {
+    let logs = Records::default();
+    let metrics = Records::default();
+    let app = weather_service::builder(Arc::new(MemoryCities::default()))
+        .middleware(ServiceLog::errors_only().sink(logs.clone()))
+        .middleware(Metrics::new(metrics.clone()))
+        .mcp(config().allow_any_origin())
+        .build()
+        .unwrap();
+    for mode in ["internal", "panic"] {
+        let response = rpc(&app, call(json!({"mode":mode}))).await;
+        assert_eq!(response["error"]["code"], -32603);
+    }
+    let logs = logs.0.lock().unwrap();
+    let metrics = metrics.0.lock().unwrap();
+    assert_eq!(logs.len(), 2);
+    assert_eq!(metrics.len(), 2);
+    for (log, metric) in logs.iter().zip(metrics.iter()) {
+        assert_eq!(log["outcome"], "fault");
+        assert_eq!(log["error"], "InternalFailure");
+        assert_eq!(log["status"], 200);
+        assert_eq!(log["mcpTool"]["name"], "describe");
+        assert_eq!(metric["class"], "fault");
+        assert_eq!(metric["status"], 200);
+        assert_eq!(metric["error"], "InternalFailure");
+        assert_eq!(metric["tool"], log["mcpTool"]);
+    }
+    assert!(logs[0]["cause"].as_str().unwrap().contains("private cause"));
+    assert_eq!(logs[1]["cause"], "MCP handler panicked");
+}
+
+#[tokio::test(start_paused = true)]
+async fn timeout_during_custom_handler_preserves_cors() {
+    let app = Crucible::builder(weather::operations(Arc::new(
+        weather_service::Weather::new(Arc::new(MemoryCities::default())),
+    )))
+    .defaults()
+    .request_timeout(std::time::Duration::from_secs(1))
+    .mcp(secured())
+    .build()
+    .unwrap();
+    let (status, headers, body) = request(&app, call(json!({"mode":"wait"})), "full").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body["__type"], "InternalFailure");
+    assert_eq!(
+        headers[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        "https://agent.example"
+    );
+    assert_eq!(headers[header::VARY], "Origin");
+}
+
+#[tokio::test]
+async fn unauthenticated_custom_refusal_challenges_without_discovery() {
+    let app = service(config().allow_any_origin());
+    let (status, headers, _) = request(&app, call(json!({"mode":"401"})), "").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(headers[header::WWW_AUTHENTICATE], "Bearer");
 }

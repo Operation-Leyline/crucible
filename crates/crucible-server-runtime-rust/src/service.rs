@@ -829,20 +829,24 @@ impl Crucible {
             }
         }
         job.input = None;
-        *selected = inner.fallback;
         let operations = match self.version(job) {
             Ok(operations) => operations,
             Err(error) => {
                 // Refused in the envelope of the protocol the request is for.
-                if let Some(owner) = inner.protocols.iter().position(|p| p.owns(job.request())) {
-                    *selected = owner;
-                }
+                *selected = inner
+                    .protocols
+                    .iter()
+                    .position(|p| p.owns(job.request()))
+                    .unwrap_or(inner.fallback);
                 return Err(error);
             }
         };
         let mut route = None;
         for (index, protocol) in inner.protocols.iter().enumerate() {
             match protocol.identify(job, operations).resolve().await {
+                // Keep the admitted owner's response decorator if a deadline
+                // cancels identification before the protocol can claim the call.
+                Ok(ProtocolMatch::Declined) if index == *selected => *selected = inner.fallback,
                 Ok(ProtocolMatch::Declined) => {}
                 Ok(ProtocolMatch::Claimed(found)) => {
                     *selected = index;

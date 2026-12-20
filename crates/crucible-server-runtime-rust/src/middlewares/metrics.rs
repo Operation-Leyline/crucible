@@ -62,11 +62,7 @@ impl<R: Recorder> Middleware for Metrics<R> {
             mcp_tool: job.context().attribute(),
             operation,
             status,
-            class: match status {
-                0..400 => "success",
-                400..500 => "error",
-                _ => "fault",
-            },
+            class: super::response_class(response),
             error,
             latency: job.context().elapsed(),
             stream: None,

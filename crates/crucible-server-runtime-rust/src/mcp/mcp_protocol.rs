@@ -117,7 +117,17 @@ impl McpProtocol {
             limit,
         };
         Ok(match result {
-            Ok(Ok(output)) => checked_output(id, self.registry().output(name, output), sink),
+            Ok(Ok(output)) => {
+                // Bound validation work first. Custom JSON has no projection,
+                // so the exact bytes we checked can also serve as text.
+                if serde_json::to_writer(&mut sink, &output).is_err() {
+                    return Ok(output_too_large(id, limit));
+                }
+                match self.registry().output(name, output) {
+                    Ok(output) => success_output(id, output, sink),
+                    Err(error) => invalid_output(id, error),
+                }
+            }
             Ok(Err(ToolCallError::Tool { name, message })) => {
                 if serde_json::to_writer(&mut sink, &json!({"name":name,"message":message}))
                     .is_err()
@@ -571,7 +581,17 @@ impl Protocol for McpProtocol {
                 let checked = serialized
                     .map_err(|e| e.to_string())
                     .and_then(|value| self.registry().output(&call.tool, value));
-                checked_output(call.id, checked, sink)
+                match checked {
+                    Ok(output) => {
+                        // Projection and JSON normalization can change the length.
+                        sink.bytes.clear();
+                        if serde_json::to_writer(&mut sink, &output).is_err() {
+                            return output_too_large(call.id, limit);
+                        }
+                        success_output(call.id, output, sink)
+                    }
+                    Err(error) => invalid_output(call.id, error),
+                }
             }
             Some(Resolution::Modelled(error)) => {
                 let Some(RegisteredTool::Modeled(descriptor)) = self.registry().entry(&call.tool)
@@ -625,6 +645,16 @@ impl Protocol for McpProtocol {
     fn decorate_response(&self, response: &mut Response) {
         if let Some(discovery) = &self.discovery {
             discovery.decorate(response);
+        } else if response.status() == StatusCode::UNAUTHORIZED
+            && crate::Context::current()
+                .attribute::<McpToolCall>()
+                .is_some_and(|call| call.custom)
+        {
+            // Custom tools have no operation metadata to supply the default challenge.
+            response
+                .headers_mut()
+                .entry(header::WWW_AUTHENTICATE)
+                .or_insert(HeaderValue::from_static("Bearer"));
         }
         if self.config.cors.is_some()
             && let Some(McpRequest(Some(origin))) =
@@ -643,33 +673,20 @@ fn internal_error(id: Value, cause: String) -> Response {
     response
 }
 
-fn checked_output(
-    id: Value,
-    checked: std::result::Result<Value, String>,
-    mut sink: LimitedOutput,
-) -> Response {
-    let limit = sink.limit;
-    match checked {
-        Ok(output) => {
-            // Projection and JSON normalization can change the length.
-            sink.bytes.clear();
-            if serde_json::to_writer(&mut sink, &output).is_err() {
-                return output_too_large(id, limit);
-            }
-            let text = String::from_utf8(sink.bytes).expect("serialized JSON is UTF-8");
-            rpc_result(
-                id,
-                json!({"structuredContent":output,"content":[{"type":"text","text":text}],"isError":false}),
-            )
-        }
-        Err(error) => {
-            let mut response = rpc_error(id, -32603, "Output does not conform to outputSchema");
-            response
-                .extensions_mut()
-                .insert(crate::protocol::SerializationFailure(error));
-            response
-        }
-    }
+fn success_output(id: Value, output: Value, sink: LimitedOutput) -> Response {
+    let text = String::from_utf8(sink.bytes).expect("serialized JSON is UTF-8");
+    rpc_result(
+        id,
+        json!({"structuredContent":output,"content":[{"type":"text","text":text}],"isError":false}),
+    )
+}
+
+fn invalid_output(id: Value, error: String) -> Response {
+    let mut response = rpc_error(id, -32603, "Output does not conform to outputSchema");
+    response
+        .extensions_mut()
+        .insert(crate::protocol::SerializationFailure(error));
+    response
 }
 
 fn output_too_large(id: Value, limit: usize) -> Response {

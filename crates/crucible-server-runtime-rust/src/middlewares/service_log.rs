@@ -220,11 +220,7 @@ impl ServiceLog {
 
     fn record<'a>(&self, job: &'a Job, policy: &LogPolicy, response: &Response) -> LogRecord<'a> {
         let status = response.status().as_u16();
-        let outcome = match status {
-            0..400 => "success",
-            400..500 => "error",
-            _ => "fault",
-        };
+        let outcome = super::response_class(response);
         let resolution = job.resolution();
         let mcp_tool = job.context().attribute::<crate::mcp::McpToolCall>();
         let mut record = LogRecord {
@@ -315,7 +311,7 @@ impl Middleware for ServiceLog {
             return;
         }
         let policy = self.policy(job);
-        let succeeded = response.status().as_u16() < 400;
+        let succeeded = super::response_class(response) == "success";
         if (succeeded && policy.successes) || (!succeeded && policy.failures) {
             self.sink.write(&self.record(job, policy, response));
         }
