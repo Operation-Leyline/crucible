@@ -41,7 +41,7 @@ impl McpConfig {
         self.max_request_bytes = bytes;
         self
     }
-    /// Limit the serialized External tool result before adding its text copy in bytes (default 1 MiB).
+    /// Limit serialized tool output before and after External projection (default 1 MiB).
     pub fn max_output_bytes(mut self, bytes: usize) -> Self {
         self.max_output_bytes = bytes;
         self

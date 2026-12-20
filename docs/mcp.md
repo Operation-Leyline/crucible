@@ -353,8 +353,10 @@ the request. A smaller `operation_body_limit` still applies to the buffered
 envelope once the tool is identified.
 
 `McpConfig::max_output_bytes` defaults to 1 MiB of serialized JSON for a
-successful tool result after External projection. The limit excludes the
-response envelope and the second copy in `content[0].text`. An oversized
+successful tool result. It applies both to the initial operation JSON (including
+internal fields) before parsing and to the External JSON after projection.
+The limit excludes the response envelope and the second copy in
+`content[0].text`. An oversized
 result returns `isError: true` with advice to narrow the query and no result
 data. The server records a serialization failure. The operation has already
 run, so check the outcome before retrying a write.

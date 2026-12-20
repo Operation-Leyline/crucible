@@ -559,7 +559,25 @@ async fn envelope_limit_stops_reading_before_the_service_buffer_fills() {
     let ping = rpc("ping", json!({})).to_string();
     let app = service(McpConfig::new().max_request_bytes(ping.len()));
     assert_eq!(request(&app, "POST", &ping, &[]).await.0, StatusCode::OK);
-    for (app, limit) in [(app, ping.len()), (service(McpConfig::new()), 1024 * 1024)] {
+    struct ReadEnvelope;
+    impl crucible_server_runtime_rust::Middleware for ReadEnvelope {
+        fn before<'a>(
+            &'a self,
+            job: &'a mut crucible_server_runtime_rust::Job,
+        ) -> Hook<'a, crucible_server_runtime_rust::Result<()>> {
+            Hook::wait(job.read_body())
+        }
+    }
+    let eager = weather_service::builder(Arc::new(MemoryCities::default()))
+        .mcp(McpConfig::new().max_request_bytes(ping.len()))
+        .middleware(ReadEnvelope)
+        .build()
+        .unwrap();
+    for (app, limit) in [
+        (app, ping.len()),
+        (eager, ping.len()),
+        (service(McpConfig::new()), 1024 * 1024),
+    ] {
         let chunks = stream::iter([Ok::<_, std::io::Error>(vec![b' '; limit + 1])])
             .chain(stream::once(async { panic!("polled past the MCP limit") }));
         let response = app
