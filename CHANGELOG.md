@@ -64,6 +64,10 @@ version's section when it is prepared.
 
 ### Fixed
 
+- Public resources can use internal lifecycle operations. External
+  projection keeps the resource and omits those operations, their slots,
+  and shapes reached only through them. The internal audience keeps the
+  full lifecycle.
 - Generated SDK guides and call snippets, in every language, and the raw
   request's guide say that the input values a call shows (from the model's
   example or a generated sample) are placeholders to replace with the

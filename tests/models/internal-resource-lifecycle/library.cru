@@ -1,0 +1,105 @@
+service Library {
+    version "1"
+    protocol json
+    resources [Shelf]
+}
+
+string ShelfId
+string BookId
+
+resource Shelf {
+    id shelfId: ShelfId
+}
+
+resource Book in Shelf {
+    id bookId: BookId
+}
+
+structure ShelfRecord for Shelf {
+    $shelfId
+}
+
+list ShelfRecords: ShelfRecord
+
+structure BookDetails {
+    note: string
+}
+
+internal operation CreateShelf creates Shelf {
+    http POST "/shelves" -> 201
+    output {
+        $shelfId
+    }
+}
+
+internal operation GetShelf reads Shelf {
+    http GET "/shelves/{shelfId}"
+    input {
+        $shelfId
+    }
+    output {
+        shelf: ShelfRecord
+    }
+}
+
+internal operation UpdateShelf updates Shelf {
+    http PATCH "/shelves/{shelfId}"
+    input {
+        $shelfId
+    }
+}
+
+internal operation DeleteShelf deletes Shelf {
+    http DELETE "/shelves/{shelfId}"
+    input {
+        $shelfId
+    }
+}
+
+internal operation ListShelves lists Shelf {
+    http GET "/shelves"
+    output {
+        shelves: ShelfRecords
+    }
+}
+
+readonly operation GetShelfStatus on Shelf {
+    http GET "/shelves/{shelfId}/status"
+    input {
+        $shelfId
+    }
+    output {
+        available: boolean
+    }
+}
+
+operation GetBook reads Book {
+    http GET "/shelves/{shelfId}/books/{bookId}"
+    input {
+        $shelfId
+        $bookId
+    }
+    output {
+        $bookId
+    }
+}
+
+internal operation PutBook puts Book {
+    http PUT "/shelves/{shelfId}/books/{bookId}"
+    input {
+        $shelfId
+        $bookId
+        details: BookDetails
+    }
+    output {
+        $bookId
+    }
+}
+
+internal operation DeleteBook deletes Book {
+    http DELETE "/shelves/{shelfId}/books/{bookId}"
+    input {
+        $shelfId
+        $bookId
+    }
+}

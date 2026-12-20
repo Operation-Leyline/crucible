@@ -242,21 +242,17 @@ fn external(service: &Service, lenient: bool) -> Result<Service, Diagnostics> {
     }
     result.resources.retain(|id, _| resources.contains(id));
     result.resource_roots.retain(|id| resources.contains(id));
-    let mut diagnostics = Diagnostics::default();
     for resource in result.resources.values_mut() {
         resource.resources.retain(|id| resources.contains(id));
-        for (name, slot) in [
-            ("create", &mut resource.lifecycle.create),
-            ("put", &mut resource.lifecycle.put),
-            ("read", &mut resource.lifecycle.read),
-            ("update", &mut resource.lifecycle.update),
-            ("delete", &mut resource.lifecycle.delete),
-            ("list", &mut resource.lifecycle.list),
+        for slot in [
+            &mut resource.lifecycle.create,
+            &mut resource.lifecycle.put,
+            &mut resource.lifecycle.read,
+            &mut resource.lifecycle.update,
+            &mut resource.lifecycle.delete,
+            &mut resource.lifecycle.list,
         ] {
-            if let Some(id) = slot.as_ref()
-                && !operations.contains(id)
-            {
-                diagnostics.push(&resource.id, format!("audience.resource_lifecycle: external resource {name} lifecycle requires removed internal operation {id}"));
+            if slot.as_ref().is_some_and(|id| !operations.contains(id)) {
                 *slot = None;
             }
         }
@@ -266,6 +262,7 @@ fn external(service: &Service, lenient: bool) -> Result<Service, Diagnostics> {
             .retain(|id| operations.contains(id));
         resource.bindings.retain(|id, _| operations.contains(id));
     }
+    let mut diagnostics = Diagnostics::default();
     let mut reached = BTreeSet::new();
     let mut pending: Vec<_> = result
         .operations

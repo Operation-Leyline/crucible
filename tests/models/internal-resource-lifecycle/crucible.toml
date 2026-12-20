@@ -1,0 +1,13 @@
+schema_version = 1
+
+# Audience projection of mixed and fully internal lifecycle roles on public
+# resources (decision 67), exercised in the compiler and shared codegen tests.
+[model]
+namespace = "example.lifecycle"
+language = 1
+sources = ["."]
+imports = []
+
+[model.naming]
+input = "{Operation}Input"
+output = "{Operation}Output"
