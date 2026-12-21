@@ -2,7 +2,10 @@ use http::request::Parts;
 use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 
-use super::{McpCors, McpRequest, ToolDescriptor, ToolRegistry, ToolSummary};
+use super::{
+    CustomTool, McpCors, McpRequest, McpToolCall, ToolCallError, ToolContext, ToolDescriptor,
+    ToolRegistry, registered_tool::RegisteredTool,
+};
 use crate::body::{Body, Response, response_with};
 use crate::endpoint::{EndpointAdmission, Principal, bearer_challenge::bearer_challenge};
 use crate::protocol::{Answers, OperationPredicate, Protocol, ProtocolMatch, Route};
@@ -21,8 +24,7 @@ struct Call {
 /// Use `Builder::mcp` to register this before ordinary protocols.
 pub(crate) struct McpProtocol {
     descriptors: Option<&'static [ToolDescriptor]>,
-    registry: Option<ToolRegistry<ToolDescriptor>>,
-    summaries: Vec<ToolSummary<'static>>,
+    registry: Option<ToolRegistry<RegisteredTool>>,
     config: super::McpConfig,
     discovery: Option<super::oauth_discovery::OAuthDiscovery>,
     /// Well-known path and serialized document, built once in `prepare`.
@@ -37,31 +39,37 @@ impl McpProtocol {
         Self {
             descriptors,
             registry: None,
-            summaries: Vec::new(),
             config,
             discovery: None,
             metadata: None,
         }
     }
-    fn registry(&self) -> &ToolRegistry<ToolDescriptor> {
+    fn registry(&self) -> &ToolRegistry<RegisteredTool> {
         self.registry.as_ref().expect("MCP prepared by builder")
     }
 
     async fn list(&self, context: &crate::Context, id: Value) -> Response {
         let decisions = match &self.config.policy {
-            Some(policy) => Some(policy.visible_tools(context, &self.summaries).await),
+            Some(policy) => {
+                let summaries: Vec<_> = self
+                    .registry()
+                    .entries()
+                    .map(RegisteredTool::summary)
+                    .collect();
+                Some(policy.visible_tools(context, &summaries).await)
+            }
             None => None,
         };
         let principal = context.attribute::<Principal>();
         let registry = self.registry();
         let tools = registry
-            .descriptors()
+            .entries()
             .enumerate()
             .filter(|(i, d)| {
                 decisions
                     .as_ref()
                     .is_none_or(|mask| mask.get(*i) == Some(&true))
-                    && d.required_scope.is_none_or(|scope| {
+                    && d.scope().is_none_or(|scope| {
                         principal.as_ref().is_none_or(|p| p.scopes.contains(scope))
                     })
             })
@@ -82,6 +90,69 @@ impl McpProtocol {
             [(header::WWW_AUTHENTICATE, challenge)],
             Body::empty(),
         )
+    }
+
+    async fn custom_call(
+        &self,
+        job: &mut Job,
+        tool: &CustomTool,
+        id: Value,
+        arguments: Value,
+    ) -> Result<Response> {
+        let name = tool.summary().name;
+        let arguments = match self.registry().arguments(name, arguments) {
+            Ok(args) => args,
+            Err(message) => return Ok(rpc_error(id, -32602, &message)),
+        };
+        let ctx = ToolContext {
+            context: job.context().clone(),
+        };
+        let result =
+            crate::service::recover_async(async { tool.handler.call(ctx, arguments).await }).await;
+        let limit = tool
+            .max_output_bytes
+            .unwrap_or(self.config.max_output_bytes);
+        let mut sink = LimitedOutput {
+            bytes: Vec::new(),
+            limit,
+        };
+        Ok(match result {
+            Ok(Ok(output)) => {
+                // Bound validation work first. Custom JSON has no projection,
+                // so the exact bytes we checked can also serve as text.
+                if serde_json::to_writer(&mut sink, &output).is_err() {
+                    return Ok(output_too_large(id, limit));
+                }
+                match self.registry().output(name, output) {
+                    Ok(output) => success_output(id, output, sink),
+                    Err(error) => invalid_output(id, error),
+                }
+            }
+            Ok(Err(ToolCallError::Tool { name, message })) => {
+                if serde_json::to_writer(&mut sink, &json!({"name":name,"message":message}))
+                    .is_err()
+                {
+                    return Ok(output_too_large(id, limit));
+                }
+                let text = String::from_utf8(sink.bytes).expect("serialized JSON is UTF-8");
+                rpc_result(
+                    id,
+                    json!({"content":[{"type":"text","text":text}],"isError":true}),
+                )
+            }
+            Ok(Err(ToolCallError::InvalidArguments(_))) => {
+                rpc_error(id, -32602, "Invalid arguments")
+            }
+            Ok(Err(ToolCallError::Refusal(
+                error @ (FrameworkError::Unauthenticated | FrameworkError::Forbidden),
+            ))) => return Err(error.into()),
+            Ok(Err(ToolCallError::Refusal(error))) => {
+                internal_error(id, format!("Invalid MCP refusal: {}", error.name()))
+            }
+            // Panic messages may interpolate arbitrary arguments.
+            Err(_) => internal_error(id, "MCP handler panicked".into()),
+            Ok(Err(ToolCallError::Internal(error))) => internal_error(id, error.chain()),
+        })
     }
 
     async fn identify_request(
@@ -164,15 +235,23 @@ impl McpProtocol {
                     .get("arguments")
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                let descriptor = params["name"].as_str().and_then(|n| self.registry().get(n));
-                if let Some(descriptor) = descriptor
-                    && arguments.is_object()
-                    && let Some(entry) = operations.entry(descriptor.operation)
-                    && applies(entry.info)
+                if let Some(tool) = params["name"]
+                    .as_str()
+                    .and_then(|n| self.registry().entry(n))
                 {
+                    let summary = tool.summary();
+                    if let RegisteredTool::Modeled(d) = tool
+                        && (!arguments.is_object()
+                            || !operations
+                                .entry(d.operation)
+                                .is_some_and(|entry| applies(entry.info)))
+                    {
+                        job.respond(rpc_error(id, -32602, "Unknown tool"));
+                        return Ok(ProtocolMatch::Claimed(None));
+                    }
                     if let Some(policy) = &self.config.policy
                         && policy
-                            .visible_tools(job.context(), &[descriptor.into()])
+                            .visible_tools(job.context(), &[tool.summary()])
                             .await
                             .first()
                             != Some(&true)
@@ -180,7 +259,11 @@ impl McpProtocol {
                         job.respond(rpc_error(id, -32602, "Unknown tool"));
                         return Ok(ProtocolMatch::Claimed(None));
                     }
-                    if let Some(scope) = descriptor.required_scope
+                    job.context().set_attribute(McpToolCall {
+                        name: summary.name.to_owned(),
+                        custom: summary.operation.is_none(),
+                    });
+                    if let Some(scope) = tool.scope()
                         && !job
                             .context()
                             .attribute::<Principal>()
@@ -189,6 +272,14 @@ impl McpProtocol {
                         job.respond(self.insufficient_scope(scope));
                         return Ok(ProtocolMatch::Claimed(None));
                     }
+                    let descriptor = match tool {
+                        RegisteredTool::Modeled(d) => d,
+                        RegisteredTool::Custom(custom) => {
+                            let response = self.custom_call(job, custom, id, arguments).await?;
+                            job.respond(response);
+                            return Ok(ProtocolMatch::Claimed(None));
+                        }
+                    };
                     job.context().set_attribute(Call {
                         id,
                         tool: descriptor.name.into(),
@@ -244,11 +335,25 @@ impl Protocol for McpProtocol {
             }
             self.metadata = Some((path, metadata.document()));
         }
-        let descriptors = self.descriptors.ok_or(
-            "MCP descriptors were not generated; enable .mcp() in the service build script",
-        )?;
-        let registry = ToolRegistry::from_descriptors(self.config.select(descriptors)?)?;
-        self.summaries = registry.descriptors().map(ToolSummary::from).collect();
+        if self.descriptors.is_none() && self.config.custom.is_empty() {
+            return Err(
+                "MCP descriptors were not generated; enable .mcp() in the service build script"
+                    .into(),
+            );
+        }
+        let modeled = self
+            .config
+            .select(self.descriptors.unwrap_or_default())?
+            .into_iter()
+            .map(|d| {
+                let listing = d.listing()?;
+                Ok((RegisteredTool::Modeled(d), listing, true))
+            });
+        let custom = self.config.custom.drain(..).map(|tool| {
+            let listing = tool.listing()?;
+            Ok((RegisteredTool::Custom(tool), listing, false))
+        });
+        let registry = ToolRegistry::from_entries(modeled.chain(custom))?;
         if self.config.guard.is_some() && self.config.authorization.is_some() {
             return Err("MCP endpoint_guard and authorization cannot be combined".into());
         }
@@ -264,11 +369,14 @@ impl Protocol for McpProtocol {
                         .as_ref()
                         .map(|m| m.issuer()),
                     &self.config.path,
-                    registry.descriptors().filter_map(|d| d.required_scope),
+                    registry.entries().filter_map(RegisteredTool::scope),
                 )
             })
             .transpose()?;
-        for descriptor in registry.descriptors() {
+        for tool in registry.entries() {
+            let RegisteredTool::Modeled(descriptor) = tool else {
+                continue;
+            };
             if !prepare
                 .operations()
                 .any(|op| op.name == descriptor.operation && !op.internal)
@@ -482,30 +590,22 @@ impl Protocol for McpProtocol {
                         if serde_json::to_writer(&mut sink, &output).is_err() {
                             return output_too_large(call.id, limit);
                         }
-                        let text = String::from_utf8(sink.bytes).expect("serialized JSON is UTF-8");
-                        rpc_result(
-                            call.id,
-                            json!({"structuredContent":output,"content":[{"type":"text","text":text}],"isError":false}),
-                        )
+                        success_output(call.id, output, sink)
                     }
-                    Err(error) => {
-                        let mut response =
-                            rpc_error(call.id, -32603, "Output does not conform to outputSchema");
-                        response
-                            .extensions_mut()
-                            .insert(crate::protocol::SerializationFailure(error));
-                        response
-                    }
+                    Err(error) => invalid_output(call.id, error),
                 }
             }
             Some(Resolution::Modelled(error)) => {
-                let descriptor = self.registry().get(&call.tool).expect("selected tool");
+                let Some(RegisteredTool::Modeled(descriptor)) = self.registry().entry(&call.tool)
+                else {
+                    return internal_error(call.id, "Missing modeled MCP descriptor".into());
+                };
                 let Some(external) = descriptor
                     .errors
                     .iter()
                     .find(|e| e.name == error.info().name)
                 else {
-                    return rpc_error(call.id, -32603, "Internal error");
+                    return internal_error(call.id, "Modeled error is not exposed by MCP".into());
                 };
                 let fields = error.to_json();
                 let message = external
@@ -541,12 +641,23 @@ impl Protocol for McpProtocol {
                 }
                 response
             }
-            _ => rpc_error(call.id, -32603, "Internal error"),
+            Some(Resolution::Internal(error)) => internal_error(call.id, error.chain()),
+            _ => internal_error(call.id, "Unexpected MCP operation outcome".into()),
         }
     }
     fn decorate_response(&self, response: &mut Response) {
         if let Some(discovery) = &self.discovery {
             discovery.decorate(response);
+        } else if response.status() == StatusCode::UNAUTHORIZED
+            && crate::Context::current()
+                .attribute::<McpToolCall>()
+                .is_some_and(|call| call.custom)
+        {
+            // Custom tools have no operation metadata to supply the default challenge.
+            response
+                .headers_mut()
+                .entry(header::WWW_AUTHENTICATE)
+                .or_insert(HeaderValue::from_static("Bearer"));
         }
         if self.config.cors.is_some()
             && let Some(McpRequest(Some(origin))) =
@@ -555,6 +666,30 @@ impl Protocol for McpProtocol {
             McpCors::decorate(response, origin);
         }
     }
+}
+
+fn internal_error(id: Value, cause: String) -> Response {
+    let mut response = rpc_error(id, -32603, "Internal error");
+    response
+        .extensions_mut()
+        .insert(crate::protocol::SerializationFailure(cause));
+    response
+}
+
+fn success_output(id: Value, output: Value, sink: LimitedOutput) -> Response {
+    let text = String::from_utf8(sink.bytes).expect("serialized JSON is UTF-8");
+    rpc_result(
+        id,
+        json!({"structuredContent":output,"content":[{"type":"text","text":text}],"isError":false}),
+    )
+}
+
+fn invalid_output(id: Value, error: String) -> Response {
+    let mut response = rpc_error(id, -32603, "Output does not conform to outputSchema");
+    response
+        .extensions_mut()
+        .insert(crate::protocol::SerializationFailure(error));
+    response
 }
 
 fn output_too_large(id: Value, limit: usize) -> Response {

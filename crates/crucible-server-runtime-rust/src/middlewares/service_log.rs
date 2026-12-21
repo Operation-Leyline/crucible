@@ -113,6 +113,9 @@ impl LogPolicy {
 #[non_exhaustive]
 pub struct LogRecord<'a> {
     pub request_id: &'a str,
+    /// MCP tool attribution, including calls without a modeled operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_tool: Option<crate::mcp::McpToolCall>,
     pub operation: &'static str,
     pub status: u16,
     pub outcome: &'static str,
@@ -150,6 +153,8 @@ impl LogSink for TracingSink {
             ($level:expr) => {
                 tracing::event!(target: "crucible_server_runtime_rust::service_log", $level,
                     request_id = record.request_id, operation = record.operation,
+                    mcp_tool = record.mcp_tool.as_ref().map(|t| t.name.as_str()),
+                    mcp_custom = record.mcp_tool.as_ref().map(|t| t.custom),
                     status = record.status, outcome = record.outcome,
                     latency_ms = record.latency_ms, error_type = record.error,
                     cause = record.cause.as_deref(),
@@ -216,15 +221,17 @@ impl ServiceLog {
 
     fn record<'a>(&self, job: &'a Job, policy: &LogPolicy, response: &Response) -> LogRecord<'a> {
         let status = response.status().as_u16();
-        let outcome = match status {
-            0..400 => "success",
-            400..500 => "error",
-            _ => "fault",
-        };
+        let outcome = super::response_class(response);
         let resolution = job.resolution();
+        let mcp_tool = job.context().attribute::<crate::mcp::McpToolCall>();
         let mut record = LogRecord {
             request_id: job.context().request_id(),
-            operation: job.operation().map_or("unknown", |op| op.name),
+            operation: job
+                .operation()
+                .map_or(if mcp_tool.is_some() { "mcp" } else { "unknown" }, |op| {
+                    op.name
+                }),
+            mcp_tool,
             status,
             outcome,
             latency_ms: job.context().elapsed().as_secs_f64() * 1000.0,
@@ -305,7 +312,7 @@ impl Middleware for ServiceLog {
             return;
         }
         let policy = self.policy(job);
-        let succeeded = response.status().as_u16() < 400;
+        let succeeded = super::response_class(response) == "success";
         if (succeeded && policy.successes) || (!succeeded && policy.failures) {
             self.sink.write(&self.record(job, policy, response));
         }

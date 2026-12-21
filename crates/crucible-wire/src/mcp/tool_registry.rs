@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 struct Tool<D> {
     descriptor: D,
+    project: bool,
     input: Value,
     output: Option<Value>,
     input_validator: jsonschema::Validator,
@@ -13,7 +14,7 @@ struct Tool<D> {
 /// Parsed descriptions and compiled validators, reusable by other MCP transports.
 /// Dispatch uses the descriptor's operation name through the normal service pipeline.
 pub struct ToolRegistry<D = &'static ToolDescriptor> {
-    tools: BTreeMap<&'static str, Tool<D>>,
+    tools: BTreeMap<String, Tool<D>>,
     list: Value,
 }
 
@@ -29,29 +30,64 @@ impl ToolRegistry {
 impl<D: std::borrow::Borrow<ToolDescriptor>> ToolRegistry<D> {
     #[doc(hidden)]
     pub fn from_descriptors(descriptors: impl IntoIterator<Item = D>) -> Result<Self, String> {
+        Self::from_entries(descriptors.into_iter().map(|item| {
+            let listing = item.borrow().listing()?;
+            Ok((item, listing, true))
+        }))
+    }
+    #[doc(hidden)]
+    pub fn descriptors(&self) -> impl Iterator<Item = &ToolDescriptor> {
+        self.tools.values().map(|t| t.descriptor.borrow())
+    }
+    #[doc(hidden)]
+    pub fn get(&self, name: &str) -> Option<&ToolDescriptor> {
+        self.tools.get(name).map(|t| t.descriptor.borrow())
+    }
+}
+
+impl ToolDescriptor {
+    #[doc(hidden)]
+    pub fn listing(&self) -> Result<Value, String> {
+        let input: Value = serde_json::from_str(self.input_schema).map_err(|e| e.to_string())?;
+        let mut value = json!({"name":self.name, "description":self.description, "inputSchema":input,
+            "annotations":{"readOnlyHint":self.read_only,"idempotentHint":self.idempotent,"destructiveHint":self.destructive}});
+        if let Some(title) = self.title {
+            value["title"] = title.into();
+        }
+        if let Some(open_world) = self.open_world {
+            value["annotations"]["openWorldHint"] = open_world.into();
+        }
+        if let Some(output) = self.output_schema {
+            value["outputSchema"] = serde_json::from_str(output).map_err(|e| e.to_string())?;
+        }
+        Ok(value)
+    }
+}
+
+impl<D> ToolRegistry<D> {
+    /// Only generated bindings need projection to the External audience.
+    #[doc(hidden)]
+    pub fn from_entries(
+        entries: impl IntoIterator<Item = Result<(D, Value, bool), String>>,
+    ) -> Result<Self, String> {
         let mut tools = BTreeMap::new();
-        for item in descriptors {
-            let descriptor = item.borrow();
-            let name = descriptor.name;
-            if descriptor.name.is_empty()
-                || descriptor.name.len() > 128
-                || !descriptor
-                    .name
+        let mut listings = BTreeMap::new();
+        for entry in entries {
+            let (item, listing, project) = entry?;
+            let name = listing["name"].as_str().unwrap_or_default();
+            if name.is_empty()
+                || name.len() > 128
+                || !name
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
             {
-                return Err(format!("invalid MCP tool name {:?}", descriptor.name));
+                return Err(format!("invalid MCP tool name {name:?}"));
             }
-            let input: Value =
-                serde_json::from_str(descriptor.input_schema).map_err(|e| e.to_string())?;
+            let input = listing["inputSchema"].clone();
             if input["type"] != "object" {
                 return Err("MCP inputSchema must have type object".into());
             }
-            let output: Option<Value> = descriptor
-                .output_schema
-                .map(serde_json::from_str)
-                .transpose()
-                .map_err(|e| e.to_string())?;
+            let output = listing.get("outputSchema").cloned();
             if output.as_ref().is_some_and(|s| s["type"] != "object") {
                 return Err("MCP outputSchema must have type object".into());
             }
@@ -63,24 +99,18 @@ impl<D: std::borrow::Borrow<ToolDescriptor>> ToolRegistry<D> {
                 .map_err(|e| e.to_string())?;
             let tool = Tool {
                 descriptor: item,
+                project,
                 input,
                 output,
                 input_validator,
                 output_validator,
             };
-            if tools.insert(name, tool).is_some() {
+            if tools.insert(name.to_owned(), tool).is_some() {
                 return Err(format!("duplicate MCP tool {name}"));
             }
+            listings.insert(name.to_owned(), listing);
         }
-        let list = json!({"tools": tools.values().map(|tool| {
-            let d = tool.descriptor.borrow();
-            let mut value = json!({"name":d.name, "description":d.description, "inputSchema":tool.input,
-                "annotations":{"readOnlyHint":d.read_only,"idempotentHint":d.idempotent,"destructiveHint":d.destructive}});
-            if let Some(title) = d.title { value["title"] = title.into(); }
-            if let Some(open_world) = d.open_world { value["annotations"]["openWorldHint"] = open_world.into(); }
-            if let Some(output) = &tool.output { value["outputSchema"] = output.clone(); }
-            value
-        }).collect::<Vec<_>>()});
+        let list = json!({"tools": listings.into_values().collect::<Vec<_>>()});
         Ok(Self { tools, list })
     }
 
@@ -88,26 +118,30 @@ impl<D: std::borrow::Borrow<ToolDescriptor>> ToolRegistry<D> {
         &self.list
     }
     #[doc(hidden)]
-    pub fn descriptors(&self) -> impl Iterator<Item = &ToolDescriptor> {
-        self.tools.values().map(|t| t.descriptor.borrow())
+    pub fn entries(&self) -> impl Iterator<Item = &D> {
+        self.tools.values().map(|t| &t.descriptor)
     }
     #[doc(hidden)]
-    pub fn get(&self, name: &str) -> Option<&ToolDescriptor> {
-        self.tools.get(name).map(|t| t.descriptor.borrow())
+    pub fn entry(&self, name: &str) -> Option<&D> {
+        self.tools.get(name).map(|t| &t.descriptor)
     }
     pub fn arguments(&self, name: &str, arguments: Value) -> Result<Value, String> {
         let tool = self.tools.get(name).ok_or("unknown tool")?;
         tool.input_validator
             .validate(&arguments)
             .map_err(|e| schema_failure(&tool.input, &e))?;
-        Ok(project(&tool.input, &tool.input, arguments))
+        Ok(if tool.project {
+            project(&tool.input, &tool.input, arguments)
+        } else {
+            arguments
+        })
     }
     /// Publish only the External document members and enforce the advertised schema.
     pub fn output(&self, name: &str, output: Value) -> Result<Value, String> {
         let tool = self.tools.get(name).ok_or("unknown tool")?;
         let output = match &tool.output {
-            Some(schema) => project(schema, schema, output),
-            None => output,
+            Some(schema) if tool.project => project(schema, schema, output),
+            _ => output,
         };
         // A validator is compiled exactly when there is an output schema.
         if let (Some(validator), Some(schema)) = (&tool.output_validator, &tool.output) {
