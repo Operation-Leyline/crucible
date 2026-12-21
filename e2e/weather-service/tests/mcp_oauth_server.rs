@@ -212,6 +212,7 @@ async fn exercise(
     assert_eq!(discovery["headers"]["content-type"], JSON);
     let meta = payload(&discovery);
     assert_eq!(meta["issuer"], ISSUER);
+    assert_eq!(meta["response_modes_supported"], json!(["query"]));
     assert_eq!(
         meta["scopes_supported"],
         json!(["weather/mcp", "weather/photos:write"])
@@ -307,12 +308,14 @@ async fn exercise(
             .await,
         json!({"error":"unsupported_grant_type"})
     );
-    let registration = json!({"client_name":"Weather client","redirect_uris":[CALLBACK],"token_endpoint_auth_method":"none"}).to_string();
+    let registration =
+        json!({"redirect_uris":[CALLBACK],"token_endpoint_auth_method":"none"}).to_string();
     let invalid = json!({"redirect_uris":[CALLBACK],"token_endpoint_auth_method":null});
     host.post("/oauth/register", JSON, &invalid.to_string(), 400)
         .await;
     let client = host.post("/oauth/register", JSON, &registration, 201).await;
     host.post("/oauth/register", JSON, &registration, 429).await;
+    assert!(client.get("client_name").is_none());
     let id = client["client_id"].as_str().unwrap();
     assert!(id.starts_with("dcr_"));
     let path = authorization(id, CALLBACK);
@@ -325,18 +328,21 @@ async fn exercise(
         host.get(&bad, 400).await;
     }
     let invalid_scope = path.replace("weather%2Fmcp", "forbidden");
-    let invalid = host.get(&invalid_scope, 302).await;
-    let callback = Url::parse(invalid["headers"]["location"].as_str().unwrap()).unwrap();
-    assert_eq!(callback.origin().ascii_serialization(), ORIGIN);
-    assert_eq!(param(&callback, "error"), "invalid_scope");
-    assert_eq!(param(&callback, "state"), "one & two");
-    assert_eq!(param(&callback, "iss"), ISSUER);
-    assert_eq!(invalid["headers"]["referrer-policy"], "no-referrer");
-    host.get(
-        &invalid_scope.replace("client.example", "evil.example"),
-        400,
-    )
-    .await;
+    for (request, expected) in [
+        (invalid_scope, "invalid_scope"),
+        (path.replace("response_type=code&", ""), "invalid_request"),
+        (format!("{path}&response_mode=fragment"), "invalid_request"),
+    ] {
+        let invalid = host.get(&request, 302).await;
+        let callback = Url::parse(invalid["headers"]["location"].as_str().unwrap()).unwrap();
+        assert_eq!(callback.as_str().split_once('?').unwrap().0, CALLBACK);
+        assert_eq!(param(&callback, "error"), expected);
+        assert_eq!(param(&callback, "state"), "one & two");
+        assert_eq!(param(&callback, "iss"), ISSUER);
+        assert_eq!(invalid["headers"]["referrer-policy"], "no-referrer");
+        host.get(&request.replace("client.example", "evil.example"), 400)
+            .await;
+    }
 
     // Cache freshness controls lookup only. Consent retains its full lifetime.
     let cached = host.get(&authorization(CLIENT_URL, CALLBACK), 302).await;
@@ -348,33 +354,7 @@ async fn exercise(
     let denied = core.deny_transaction(&cached_tx).await.unwrap();
     assert_eq!(param(&denied.redirect_url, "error"), "access_denied");
 
-    let res = host.get(&path, 302).await;
-    assert_eq!(res["headers"]["referrer-policy"], "no-referrer");
-    let location = Url::parse(res["headers"]["location"].as_str().unwrap()).unwrap();
-    assert_eq!(
-        location.origin().ascii_serialization(),
-        "https://console.example"
-    );
-    let tx = param(&location, "tx");
-    assert!(tx.starts_with("otx_"));
-    let inspected = core.inspect_transaction(&tx).await.unwrap();
-    assert_eq!(inspected.client_id, id);
-    let decision = core
-        .approve_transaction(
-            &tx,
-            Approval {
-                subject: "service-account".into(),
-                approved_scopes: inspected.scopes,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(param(&decision.redirect_url, "iss"), ISSUER);
-    assert_eq!(param(&decision.redirect_url, "state"), "one & two");
-    let code = param(&decision.redirect_url, "code");
-    let exchange = format!(
-        "grant_type=authorization_code&client_id={id}&code={code}&code_verifier={VERIFIER}&redirect_uri={CALLBACK}&resource={RESOURCE}"
-    );
+    let exchange = approved_form(&host, &core, &path, id).await;
     for auth in ["client_secret", "client_assertion"] {
         let invalid = format!("{exchange}&{auth}=secret");
         assert_eq!(
@@ -382,16 +362,22 @@ async fn exercise(
             json!({"error":"invalid_client"})
         );
     }
-    let basic = host
-        .send(
-            "POST",
-            "/oauth/token",
-            json!({"authorization":"Basic dGVzdA==","content-type":FORM}),
-            &exchange,
-            400,
-        )
-        .await;
-    assert_eq!(payload(&basic), json!({"error":"invalid_client"}));
+    for scheme in ["Basic", "Bearer"] {
+        let denied = host
+            .send(
+                "POST",
+                "/oauth/token",
+                json!({"authorization":format!("{scheme} dGVzdA=="),"content-type":FORM}),
+                &exchange,
+                401,
+            )
+            .await;
+        assert_eq!(payload(&denied), json!({"error":"invalid_client"}));
+        assert_eq!(
+            denied["headers"]["www-authenticate"],
+            format!(r#"{scheme} realm="oauth""#)
+        );
+    }
     let first = host.post("/oauth/token", FORM, &exchange, 200).await;
     assert_eq!(first["expires_in"], 300);
     let token = first["access_token"].as_str().unwrap();
@@ -442,6 +428,49 @@ async fn exercise(
         host.post("/oauth/revoke", FORM, &format!("token={value}"), 200)
             .await;
     }
+    let exchange = approved_form(&host, &core, &format!("{path}&response_mode=query"), id).await;
+    let live = host.post("/oauth/token", FORM, &exchange, 200).await;
+    let access = live["access_token"].as_str().unwrap();
+    for (client_id, status) in [("dcr_other", 200), (id, 401)] {
+        let form = format!("token={access}&client_id={client_id}");
+        host.post("/oauth/revoke", FORM, &form, 200).await;
+        host.rpc(access, "tools/list", json!({}), status).await;
+    }
+}
+
+async fn approved_form(
+    host: &Host,
+    core: &OAuthCore<MemoryOAuthStore>,
+    path: &str,
+    id: &str,
+) -> String {
+    let res = host.get(path, 302).await;
+    assert_eq!(res["headers"]["referrer-policy"], "no-referrer");
+    let location = Url::parse(res["headers"]["location"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        location.origin().ascii_serialization(),
+        "https://console.example"
+    );
+    let tx = param(&location, "tx");
+    assert!(tx.starts_with("otx_"));
+    let inspected = core.inspect_transaction(&tx).await.unwrap();
+    assert_eq!(inspected.client_id, id);
+    let decision = core
+        .approve_transaction(
+            &tx,
+            Approval {
+                subject: "service-account".into(),
+                approved_scopes: inspected.scopes,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(param(&decision.redirect_url, "iss"), ISSUER);
+    assert_eq!(param(&decision.redirect_url, "state"), "one & two");
+    let code = param(&decision.redirect_url, "code");
+    format!(
+        "grant_type=authorization_code&client_id={id}&code={code}&code_verifier={VERIFIER}&redirect_uri={CALLBACK}&resource={RESOURCE}"
+    )
 }
 
 async fn run(lambda: bool) {
@@ -574,6 +603,37 @@ async fn admission_caps_the_stream_before_transport_middleware_reads() {
         .unwrap();
     let response = app.handle(req).await;
     assert_eq!(response.status(), 400);
+    let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!({"error":"invalid_request"})
+    );
+}
+
+#[tokio::test]
+async fn middleware_client_errors_keep_their_status_in_the_oauth_envelope() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use crucible_server_runtime_rust::{FrameworkError, raw_before_fn};
+    let core = OAuthCore::new(
+        Arc::new(MemoryOAuthStore::default()),
+        OAuthConfig::new(ISSUER, "https://console.example/consent".parse().unwrap()),
+    );
+    let app = weather_service::builder(Arc::new(MemoryCities::default()))
+        .protocol(OAuthServer::new(Arc::new(core)))
+        .middleware(raw_before_fn(|_| {
+            Err(FrameworkError::UnknownOperation.into())
+        }))
+        .build()
+        .unwrap();
+    let req = Request::post("/oauth/token")
+        .header("content-type", FORM)
+        .body(Body::from("grant_type=refresh_token&refresh_token=unknown"))
+        .unwrap();
+    let response = app.handle(req).await;
+    assert_eq!(response.status(), 404);
     let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
     assert_eq!(
         serde_json::from_slice::<Value>(&bytes).unwrap(),

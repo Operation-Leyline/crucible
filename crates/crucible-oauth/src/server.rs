@@ -175,9 +175,12 @@ impl<S: OAuthStore> OAuthServer<S> {
                 .as_str()
                 .ok_or(OAuthError::InvalidClient)?;
             let client = self.client(id).await?;
-            let result = match AuthorizeRequest::deserialize(&fields) {
-                Ok(req) => self.core.authorize_start(&client, req).await,
-                Err(_) => Err(OAuthError::InvalidRequest),
+            let result = match (
+                fields["response_mode"].as_str(),
+                AuthorizeRequest::deserialize(&fields),
+            ) {
+                (None | Some("query"), Ok(req)) => self.core.authorize_start(&client, req).await,
+                _ => Err(OAuthError::InvalidRequest),
             };
             let location = match result {
                 Ok(tx) => tx.redirect_url,
@@ -231,7 +234,13 @@ impl<S: OAuthStore> OAuthServer<S> {
                 .core
                 .register_dcr(metadata.into_registration(), &key)
                 .await?;
-            return Ok(json_response(StatusCode::CREATED, json!(registration)));
+            let mut response = json!(registration);
+            if let Value::Object(fields) = &mut response
+                && registration.client_name.is_none()
+            {
+                fields.remove("client_name");
+            }
+            return Ok(json_response(StatusCode::CREATED, response));
         }
         let form = params(job.body())?;
         if job.request().uri.path() == REVOKE {
@@ -247,10 +256,22 @@ impl<S: OAuthStore> OAuthServer<S> {
             Some("authorization_code" | "refresh_token") => {}
             _ => return Err(OAuthError::UnsupportedGrantType),
         }
-        if job.request().headers.contains_key(header::AUTHORIZATION)
-            || form.get("client_secret").is_some()
-            || form.get("client_assertion").is_some()
-        {
+        if job.request().headers.contains_key(header::AUTHORIZATION) {
+            // RFC 6749 §5.2. Reflect only the scheme, never credentials.
+            let scheme = single(job.request(), header::AUTHORIZATION)
+                .and_then(|value| value.split_once(' '))
+                .map(|(scheme, _)| scheme)
+                .filter(|s| s.len() <= 64 && HeaderName::from_bytes(s.as_bytes()).is_ok())
+                .ok_or(OAuthError::InvalidClient)?;
+            let mut response = error(StatusCode::UNAUTHORIZED, OAuthError::InvalidClient);
+            let challenge = HeaderValue::from_str(&format!(r#"{scheme} realm="oauth""#))
+                .map_err(|_| OAuthError::InvalidClient)?;
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, challenge);
+            return Ok(response);
+        }
+        if form.get("client_secret").is_some() || form.get("client_assertion").is_some() {
             return Err(OAuthError::InvalidClient);
         }
         let request = serde_json::from_value(form).map_err(|_| OAuthError::InvalidRequest)?;
@@ -309,6 +330,7 @@ impl<S: OAuthStore> Protocol for OAuthServer<S> {
         let mut doc = json!({
             "issuer":config.issuer, "authorization_endpoint":format!("{origin}{AUTHORIZE}"),
             "token_endpoint":format!("{origin}{TOKEN}"), "revocation_endpoint":format!("{origin}{REVOKE}"),
+            "response_modes_supported":["query"],
             "response_types_supported":["code"], "grant_types_supported":["authorization_code","refresh_token"],
             "code_challenge_methods_supported":["S256"], "token_endpoint_auth_methods_supported":["none"],
             "revocation_endpoint_auth_methods_supported": ["none"],

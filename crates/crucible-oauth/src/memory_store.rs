@@ -366,11 +366,15 @@ pub(crate) mod tests {
     // A poisoned lock makes even a single unexpected read observable.
     pub(crate) fn unavailable() -> Arc<MemoryOAuthStore> {
         let store = Arc::new(MemoryOAuthStore::default());
+        poison(&store);
+        store
+    }
+
+    pub(crate) fn poison(store: &MemoryOAuthStore) {
         let _ = std::panic::catch_unwind(|| {
             let _guard = store.0.lock().unwrap();
             panic!("simulate store failure");
         });
-        store
     }
 
     #[test]

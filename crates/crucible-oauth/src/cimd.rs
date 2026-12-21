@@ -76,6 +76,9 @@ impl CimdPolicy {
     }
 
     /// Apply policy before even consulting a shared cache.
+    ///
+    /// Run inside a Tokio runtime with I/O and time enabled. A cache miss
+    /// uses its DNS resolver, socket driver and timeout timer.
     pub async fn resolve(
         &self,
         store: &dyn CimdStore,
@@ -490,6 +493,45 @@ mod tests {
                 .await;
             assert_eq!(result.unwrap_err(), expected);
         }
+    }
+
+    #[tokio::test]
+    async fn fresh_negative_yields_to_a_concurrent_success() {
+        let policy = CimdPolicy::allow_any_https_host();
+        let store = MemoryOAuthStore::default();
+        let clock = ManualClock::new(10);
+        let slow = policy.resolve_with(&store, &clock, ID, async |_| {
+            tokio::task::yield_now().await;
+            Some((record(), 600))
+        });
+        let failure = policy.resolve_with(&store, &clock, ID, async |_| None);
+        let (success, failed) = tokio::join!(biased;slow,failure);
+        assert_eq!(failed.unwrap_err(), OAuthError::InvalidClient);
+        assert_eq!(success.unwrap().client_id, ID);
+        let entry = store.get_cimd(ID).await.unwrap().unwrap();
+        assert_eq!(entry.client.unwrap().client_id, ID);
+        assert_eq!(entry.fresh_until, 610);
+    }
+
+    #[tokio::test]
+    async fn failed_cache_write_surfaces_after_a_valid_fetch() {
+        let store = MemoryOAuthStore::default();
+        let result = CimdPolicy::allow_any_https_host()
+            .resolve_with(&store, &ManualClock::new(10), ID, async |_| {
+                crate::memory_store::tests::poison(&store);
+                Some((record(), 600))
+            })
+            .await;
+        assert_eq!(result.unwrap_err(), OAuthError::TemporarilyUnavailable);
+    }
+
+    #[tokio::test]
+    async fn absent_cache_control_defaults_to_one_hour() {
+        let response = http::Response::builder()
+            .header("content-type", JSON)
+            .body(metadata().to_string())
+            .unwrap();
+        assert_eq!(document(response.into(), ID).await.unwrap().1, 3600);
     }
 
     fn record() -> ClientRecord {
