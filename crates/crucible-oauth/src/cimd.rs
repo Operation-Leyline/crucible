@@ -1,0 +1,513 @@
+//! Client ID Metadata Documents for public clients.
+use crate::{
+    ClientKind, ClientRecord, Clock, DcrPolicy, DcrRegistrationRequest, OAuthError, OAuthStore,
+    StoreResult,
+};
+use async_trait::async_trait;
+use http::{HeaderMap, header};
+use serde::{Deserialize, Serialize};
+use std::{
+    net::{IpAddr, SocketAddr},
+    time::Duration,
+};
+use url::Url;
+
+const TIMEOUT: Duration = Duration::from_secs(3);
+const MAX_BYTES: usize = 16 * 1024;
+
+/// Freshness is independent of the authorization lifetime. A missing client
+/// represents a short-lived negative result.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct CimdEntry {
+    pub client: Option<ClientRecord>,
+    pub fresh_until: u64,
+}
+
+/// The optional, replaceable cache in the issuer's OAuth store. Keep these
+/// keys separate from the insert-only DCR registry.
+#[async_trait]
+pub trait CimdStore: OAuthStore {
+    async fn get_cimd(&self, id: &str) -> StoreResult<Option<CimdEntry>>;
+    async fn put_cimd(&self, id: &str, entry: CimdEntry) -> StoreResult<()>;
+}
+
+pub struct CimdPolicy {
+    prefixes: Option<Vec<Url>>,
+}
+
+impl CimdPolicy {
+    /// Permit only these exact HTTPS origins and path prefixes. A prefix
+    /// ending in "/" allows descendants. Otherwise match on a segment boundary.
+    pub fn allowlist(
+        prefixes: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Result<Self, OAuthError> {
+        let prefixes = prefixes
+            .into_iter()
+            .map(|p| parse(p.as_ref()).ok_or(OAuthError::InvalidClient))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            prefixes: Some(prefixes),
+        })
+    }
+
+    /// Opt in to fetching from arbitrary public HTTPS domains.
+    pub fn allow_any_https_host() -> Self {
+        Self { prefixes: None }
+    }
+
+    fn allowed(&self, id: &str) -> Option<Url> {
+        let url = parse(id)?;
+        if url.path() == "/"
+            || self.prefixes.as_ref().is_some_and(|list| {
+                !list.iter().any(|p| {
+                    url.origin() == p.origin()
+                        && url.path().strip_prefix(p.path()).is_some_and(|rest| {
+                            p.path().ends_with('/') || rest.is_empty() || rest.starts_with('/')
+                        })
+                })
+            })
+        {
+            return None;
+        }
+        Some(url)
+    }
+
+    /// Apply policy before even consulting a shared cache.
+    pub async fn resolve(
+        &self,
+        store: &dyn CimdStore,
+        clock: &dyn Clock,
+        id: &str,
+    ) -> Result<ClientRecord, OAuthError> {
+        self.resolve_with(store, clock, id, fetch).await
+    }
+
+    async fn resolve_with(
+        &self,
+        store: &dyn CimdStore,
+        clock: &dyn Clock,
+        id: &str,
+        load: impl AsyncFnOnce(Url) -> Option<(ClientRecord, u64)>,
+    ) -> Result<ClientRecord, OAuthError> {
+        let url = self.allowed(id).ok_or(OAuthError::InvalidClient)?;
+        let entry = match store.get_cimd(id).await? {
+            Some(hit) if clock.now() < hit.fresh_until => hit,
+            _ => {
+                let result = tokio::time::timeout(TIMEOUT, load(url))
+                    .await
+                    .ok()
+                    .flatten();
+                let entry = cache_entry(result, clock.now());
+                store.put_cimd(id, entry.clone()).await?;
+                entry
+            }
+        };
+        entry
+            .client
+            .filter(|c| c.kind == ClientKind::Cimd && c.client_id == id)
+            .ok_or(OAuthError::InvalidClient)
+    }
+}
+
+fn cache_entry(result: Option<(ClientRecord, u64)>, now: u64) -> CimdEntry {
+    let (client, ttl) = match result {
+        Some((record, ttl)) => (Some(record), ttl.clamp(300, 86400)),
+        None => (None, 60),
+    };
+    CimdEntry {
+        client,
+        fresh_until: now.saturating_add(ttl),
+    }
+}
+
+fn parse(raw: &str) -> Option<Url> {
+    if raw.len() > 2048 {
+        return None;
+    }
+    let url = Url::parse(raw).ok()?;
+    let domain = url.domain()?;
+    // Reject ambiguous path escapes as well as dot segments normalized by URL
+    // parsing. An upstream that decodes separators must not escape a prefix.
+    if url.as_str() != raw
+        || url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || domain.len() > 253
+        || !domain.contains('.')
+        || domain.split('.').any(|l| {
+            l.is_empty()
+                || l.len() > 63
+                || l.starts_with('-')
+                || l.ends_with('-')
+                || !l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        || url.path().split('%').skip(1).any(|s| {
+            s.get(..2)
+                .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+                .is_none_or(|b| matches!(b, 0..=31 | b'/' | b'\\' | b'%' | b'.'))
+        })
+    {
+        return None;
+    }
+    Some(url)
+}
+
+fn public(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => !matches!(
+            ip.octets(),
+            [0 | 10 | 127 | 224..=255, ..]
+                | [100, 64..=127, ..]
+                | [169, 254, ..]
+                | [172, 16..=31, ..]
+                | [192, 168, ..]
+                | [192, 0, 0 | 2, _]
+                | [192, 88, 99, _]
+                | [198, 18 | 19, ..]
+                | [198, 51, 100, _]
+                | [203, 0, 113, _]
+        ),
+        // Only globally routed unicast, excluding transition, documentation
+        // and special-purpose networks. IPv4-mapped addresses went through V4.
+        IpAddr::V6(ip) => {
+            matches!(ip.segments(), [0x2000..=0x3fff, ..])
+                && !matches!(
+                    ip.segments(),
+                    [0x2001, 0..=0x1ff | 0xdb8, ..] | [0x2002, ..] | [0x3fff, 0..=0xfff, ..]
+                )
+        }
+    }
+}
+
+fn valid_addresses(addrs: &[SocketAddr]) -> bool {
+    !addrs.is_empty() && addrs.iter().all(|a| public(a.ip()))
+}
+
+async fn fetch(url: Url) -> Option<(ClientRecord, u64)> {
+    let host = url.domain()?;
+    let addrs: Vec<_> = tokio::net::lookup_host((host, url.port_or_known_default()?))
+        .await
+        .ok()?
+        .collect();
+    if !valid_addresses(&addrs) {
+        return None;
+    }
+    let response = pinned_client(host, &addrs)?
+        .get(url.clone())
+        .send()
+        .await
+        .ok()?;
+    document(response, url.as_str()).await
+}
+
+fn pinned_client(host: &str, addrs: &[SocketAddr]) -> Option<reqwest::Client> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    // No ambient proxy or shared pool may perform a second DNS resolution.
+    reqwest::Client::builder()
+        .no_proxy()
+        .resolve_to_addrs(host, addrs)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(TIMEOUT)
+        .build()
+        .ok()
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    client_id: String,
+    #[serde(flatten)]
+    registration: DcrRegistrationRequest,
+}
+
+async fn document(mut response: reqwest::Response, id: &str) -> Option<(ClientRecord, u64)> {
+    if response.status() != 200 {
+        return None;
+    }
+    let mut types = response.headers().get_all(header::CONTENT_TYPE).iter();
+    let media = types.next()?.to_str().ok()?;
+    if types.next().is_some()
+        || media.contains(',')
+        || !media
+            .split(';')
+            .next()?
+            .trim()
+            .eq_ignore_ascii_case("application/json")
+    {
+        return None;
+    }
+    let ttl = max_age(response.headers());
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if chunk.len() > MAX_BYTES - bytes.len() {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let Metadata {
+        client_id,
+        registration,
+    } = serde_json::from_slice(&bytes).ok()?;
+    if client_id != id {
+        return None;
+    }
+    registration.validate(&DcrPolicy::default()).ok()?;
+    Some((
+        ClientRecord {
+            kind: ClientKind::Cimd,
+            client_id,
+            client_name: registration.client_name,
+            redirect_uris: registration.redirect_uris,
+            // The grant TTL bounds each session. Metadata freshness only gates new requests.
+            expires_at: u64::MAX,
+        },
+        ttl,
+    ))
+}
+
+fn max_age(headers: &HeaderMap) -> u64 {
+    headers
+        .get_all(header::CACHE_CONTROL)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .filter_map(|d| {
+            let (name, value) = d.split_once('=')?;
+            if !name.trim().eq_ignore_ascii_case("max-age") {
+                return None;
+            }
+            value.trim().trim_matches('"').parse().ok()
+        })
+        .min()
+        .unwrap_or(3600)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CimdPolicy, CimdStore, MAX_BYTES, document, pinned_client, public, valid_addresses,
+    };
+    use crate::{ClientKind, ClientRecord, ManualClock, MemoryOAuthStore, OAuthError};
+    use serde_json::{Value, json};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    const ID: &str = "https://client.example/clients/metadata";
+    const JSON: &str = "application/json";
+
+    #[test]
+    fn canonical_domain_and_prefix() {
+        let any = CimdPolicy::allow_any_https_host();
+        for id in [
+            "http://client.example/a",
+            "https://client.example",
+            "https://client.example/",
+            "https://USER@client.example/a",
+            "https://client.example/a?",
+            "https://client.example/a#",
+            "https://client.example/a/./b",
+            "https://client.example/a/../b",
+            "https://client.example/a/%2e%2e/b",
+            "https://client.example/a/%252e%252e/b",
+            "https://client.example/a/%2f..",
+            "https://Client.example/a",
+            "https://client.example:443/a",
+            "https://127.0.0.1/a",
+            "https://[::1]/a",
+            "https://[::ffff:169.254.169.254]/a",
+            "https://2130706433/a",
+            "https://client.example/bad%",
+        ] {
+            assert!(any.allowed(id).is_none(), "{id}");
+        }
+        assert!(any.allowed(ID).is_some());
+        let policy =
+            CimdPolicy::allowlist(["https://client.example/clients", "https://chatgpt.com/"])
+                .unwrap();
+        assert!(policy.allowed(ID).is_some());
+        assert!(policy.allowed("https://chatgpt.com/x").is_some());
+        for id in [
+            "https://client.example/clients2",
+            "https://client.example:8443/clients/x",
+            "https://sub.client.example/clients/x",
+            "https://client.example.evil/clients/x",
+        ] {
+            assert!(policy.allowed(id).is_none());
+        }
+        assert!(CimdPolicy::allowlist(["http://example.com/"]).is_err());
+    }
+
+    #[test]
+    fn reject_the_entire_answer_for_any_nonpublic_address() {
+        let good = "8.8.8.8:443".parse().unwrap();
+        assert!(!valid_addresses(&[]));
+        assert!(valid_addresses(&[
+            good,
+            "[2606:4700:4700::1111]:443".parse().unwrap()
+        ]));
+        for ip in [
+            "0.1.2.3",
+            "10.0.0.1",
+            "100.64.0.1",
+            "100.127.255.255",
+            "127.1.2.3",
+            "169.254.169.254",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.1.1",
+            "224.0.0.1",
+            "240.0.0.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "fc00::1",
+            "fd00::1",
+            "fe80::1",
+            "ff00::1",
+            "::ffff:169.254.169.254",
+            "::ffff:127.0.0.1",
+            "64:ff9b::a9fe:a9fe",
+            "2002:7f00:1::",
+        ] {
+            let bad = std::net::SocketAddr::new(ip.parse().unwrap(), 443);
+            assert!(!valid_addresses(&[good, bad]), "{ip}");
+        }
+        assert!(public("::ffff:8.8.8.8".parse().unwrap()));
+    }
+
+    fn metadata() -> Value {
+        json!({"client_id":ID,"redirect_uris":["https://client.example/cb"]})
+    }
+
+    // Exercise the actual pinned transport and streaming reader without
+    // permitting loopback or plaintext in the policy's fetch path.
+    async fn mock(status: u16, media: &str, body: String) -> Option<(ClientRecord, u64)> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 2048];
+            let mut n = 0;
+            while !request[..n].ends_with(b"\r\n\r\n") {
+                let read = stream.read(&mut request[n..]).await.unwrap();
+                assert!(read > 0);
+                n += read;
+            }
+            let mut reply = format!(
+                "HTTP/1.1 {status} Test\r\nContent-Type: {media}\r\nLocation: /other\r\nCache-Control: public, MAX-AGE=701\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+            );
+            for chunk in body.as_bytes().chunks(1024) {
+                reply.push_str(&format!(
+                    "{:x}\r\n{}\r\n",
+                    chunk.len(),
+                    std::str::from_utf8(chunk).unwrap()
+                ));
+            }
+            reply.push_str("0\r\n\r\n");
+            stream.write_all(reply.as_bytes()).await.unwrap();
+        });
+        let response = pinned_client("mock.invalid", &[address])
+            .unwrap()
+            .get("http://mock.invalid/id")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        server.await.unwrap();
+        document(response, ID).await
+    }
+
+    #[tokio::test]
+    async fn pinned_transport_rejects_redirects_wrong_types_and_oversized_chunked_bodies() {
+        let valid = metadata().to_string();
+        assert!(mock(302, JSON, valid.clone()).await.is_none());
+        assert!(mock(200, "text/html", valid.clone()).await.is_none());
+        let exact = format!("{valid}{}", " ".repeat(MAX_BYTES - valid.len()));
+        let (record, ttl) = mock(200, "application/json; charset=utf-8", exact.clone())
+            .await
+            .unwrap();
+        assert_eq!(record.client_id, ID);
+        assert_eq!(ttl, 701);
+        assert!(mock(200, JSON, format!("{exact} ")).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn check_public_client_identity_and_bounds() {
+        for (key, value) in [
+            ("client_id", json!("https://client.example/other")),
+            ("token_endpoint_auth_method", json!("client_secret_basic")),
+            ("token_endpoint_auth_method", Value::Null),
+            (
+                "redirect_uris",
+                json!(["https://client.example/cb", "http://evil.example/cb"]),
+            ),
+            ("redirect_uris", json!(vec!["https://client.example/cb"; 6])),
+            ("client_name", json!("x".repeat(129))),
+        ] {
+            let mut doc = metadata();
+            doc[key] = value;
+            assert!(mock(200, JSON, doc.to_string()).await.is_none(), "{key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn policy_precedes_cache_and_network_and_expired_entries_are_replaced() {
+        let policy = CimdPolicy::allow_any_https_host();
+        let restricted = CimdPolicy::allowlist(["https://other.example/"]).unwrap();
+        let store = MemoryOAuthStore::default();
+        let clock = ManualClock::new(10);
+        for (max_age, ttl) in [(0, 300), (600, 600), (1000000, 86400)] {
+            let record = policy
+                .resolve_with(&store, &clock, ID, async |_| {
+                    Some((
+                        ClientRecord {
+                            client_id: ID.into(),
+                            kind: ClientKind::Cimd,
+                            client_name: None,
+                            redirect_uris: vec!["https://client.example/cb".into()],
+                            expires_at: u64::MAX,
+                        },
+                        max_age,
+                    ))
+                })
+                .await
+                .unwrap();
+            assert_eq!(record.expires_at, u64::MAX);
+            clock.advance(ttl - 1);
+            assert!(
+                policy
+                    .resolve_with(&store, &clock, ID, async |_| panic!())
+                    .await
+                    .is_ok()
+            );
+            assert_eq!(
+                restricted
+                    .resolve_with(&store, &clock, ID, async |_| panic!())
+                    .await
+                    .unwrap_err(),
+                OAuthError::InvalidClient
+            );
+            clock.advance(1);
+            assert!(
+                policy
+                    .resolve_with(&store, &clock, ID, async |_| None)
+                    .await
+                    .is_err()
+            );
+            assert!(store.get_cimd(ID).await.unwrap().unwrap().client.is_none());
+            clock.advance(59);
+            assert!(
+                policy
+                    .resolve_with(&store, &clock, ID, async |_| panic!())
+                    .await
+                    .is_err()
+            );
+            clock.advance(1);
+        }
+    }
+}

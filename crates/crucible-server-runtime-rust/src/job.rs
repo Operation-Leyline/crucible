@@ -103,8 +103,14 @@ impl Job {
         &self.body
     }
 
-    /// Applies the selected operation limit to buffered bytes and future reads.
-    pub(crate) fn select_body_limit(&mut self, limit: usize) -> Result<()> {
+    /// Tighten the limit on buffered bytes and future reads. Call during
+    /// protocol admission, before transport middleware can read the body.
+    pub fn select_body_limit(&mut self, limit: usize) -> Result<()> {
+        self.set_body_limit(self.body_limit.min(limit))
+    }
+
+    // Only the orchestrator can raise the limit for a selected operation.
+    pub(crate) fn set_body_limit(&mut self, limit: usize) -> Result<()> {
         self.body_limit = limit;
         if self.body.len() > limit {
             let rejection =

@@ -164,7 +164,7 @@ impl McpProtocol {
         if !self.owns(job.request()) {
             return Ok(ProtocolMatch::Declined);
         }
-        job.select_body_limit(job.body_limit.min(self.config.max_request_bytes))?;
+        job.select_body_limit(self.config.max_request_bytes)?;
         job.read_body().await?;
         let message: Value = match serde_json::from_slice(job.body()) {
             Ok(value) => value,
@@ -486,7 +486,7 @@ impl Protocol for McpProtocol {
                 return Ok(());
             }
             // Transport middleware can call read_body before identification.
-            job.select_body_limit(job.body_limit.min(self.config.max_request_bytes))?;
+            job.select_body_limit(self.config.max_request_bytes)?;
             let content_type = job
                 .request()
                 .headers

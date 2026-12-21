@@ -17,6 +17,12 @@ version's section when it is prepared.
 
 ### Added
 
+- [Host an OAuth authorization server](docs/mcp.md#hosting-an-oauth-authorization-server)
+  alongside MCP with `crucible-oauth`. Its default native features expose
+  `OAuthServer`, optional dynamic registration and allowlisted client metadata
+  fetching. Disable default features for the standalone core.
+  `Job::select_body_limit` lets protocols tighten the body limit at admission.
+
 - Register [MCP-only tools](docs/mcp.md#mcp-only-tools) with
   `McpConfig::custom_tool`, `CustomTool` and `CustomToolHandler`, including on
   services without generated MCP descriptors. Service logs and metrics expose

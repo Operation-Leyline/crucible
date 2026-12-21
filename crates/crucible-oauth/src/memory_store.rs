@@ -17,6 +17,8 @@ pub struct MemoryOAuthStore(Mutex<Records>);
 
 #[derive(Default)]
 struct Records {
+    #[cfg(all(feature = "cimd", not(target_arch = "wasm32")))]
+    cimd: HashMap<String, crate::CimdEntry>,
     clients: HashMap<String, ClientRecord>,
     transactions: HashMap<String, ConsentTransaction>,
     codes: HashMap<String, AuthCodeRecord>,
@@ -208,8 +210,20 @@ impl OAuthStore for MemoryOAuthStore {
     }
 }
 
+#[cfg(all(feature = "cimd", not(target_arch = "wasm32")))]
+#[async_trait]
+impl crate::CimdStore for MemoryOAuthStore {
+    async fn get_cimd(&self, id: &str) -> StoreResult<Option<crate::CimdEntry>> {
+        Ok(self.lock()?.cimd.get(id).cloned())
+    }
+    async fn put_cimd(&self, id: &str, entry: crate::CimdEntry) -> StoreResult<()> {
+        self.lock()?.cimd.insert(id.to_owned(), entry);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::MemoryOAuthStore;
     use crate::{
         Approval, Clock, ConsentTransaction, GrantStatus, ManualClock, OAuthConfig, OAuthCore,
@@ -338,7 +352,7 @@ mod tests {
     }
 
     // A poisoned lock makes even a single unexpected read observable.
-    fn unavailable() -> Arc<MemoryOAuthStore> {
+    pub(crate) fn unavailable() -> Arc<MemoryOAuthStore> {
         let store = Arc::new(MemoryOAuthStore::default());
         let _ = std::panic::catch_unwind(|| {
             let _guard = store.0.lock().unwrap();

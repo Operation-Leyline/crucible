@@ -311,9 +311,9 @@ This discovery and challenge behavior follows the fetched
 [MCP authorization specification, 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
 and its [authorization server discovery requirements](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/authorization-server-discovery),
 also present in [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization).
-The supported JSON-RPC transport versions remain those listed below. Crucible
-does not implement an authorization server or client registration; for an
-identity provider without either, see
+The supported JSON-RPC transport versions remain those listed below. For a local issuer, see
+[Hosting an OAuth authorization server](#hosting-an-oauth-authorization-server).
+For a provider without dynamic registration, see
 [Identity providers without dynamic client registration](#identity-providers-without-dynamic-client-registration-cognito). Clients
 obtain tokens from the advertised issuer and send them in `Authorization` on
 each request. Query tokens are ignored; duplicate credential headers are refused.
@@ -353,6 +353,130 @@ Use `crucible_server_runtime_rust::mcp::is_mcp_request(&context)` in middleware
 to skip an API-only authenticator chain and preserve the MCP principal.
 The marker is available during endpoint admission and tool execution. It
 identifies the protocol and provides no proof of authentication.
+
+### Hosting an OAuth authorization server
+
+Use `crucible-oauth` to issue opaque tokens for your own service. The native
+`server` and `cimd` features are enabled by default. For a transport-independent
+core use `default-features = false`. No cloud SDK is required.
+
+In this example `store` implements `OAuthStore` and its optional `CimdStore`
+extension. Pass the store and a `DcrRateLimiter` by `Arc`. Implement
+`GrantAuthorizer::check_grant` to recheck the subject on every MCP request.
+Return `GrantCheck::Deny` for a disabled account (401), `Unavailable` on outage
+(503), or `Allow` with an access principal. The verifier intersects the
+principal's scopes with those of the access token.
+
+```rust
+use std::sync::Arc;
+use crucible_auth::OpaqueMcpAuthenticator;
+use crucible_oauth::{CimdPolicy, OAuthConfig, OAuthCore, OAuthServer};
+use crucible_server_runtime_rust::{Crucible, mcp::McpConfig};
+
+let issuer = "https://api.example.com";
+let resource = "https://api.example.com/mcp";
+let mut config = OAuthConfig::new(issuer, "https://console.example.com/consent".parse()?);
+config.resources.insert(resource.into());
+config.scopes = ["weather/mcp".into(), "weather/photos:write".into()].into();
+let core = Arc::new(OAuthCore::new(store, config).with_rate_limiter(limiter));
+let oauth = OAuthServer::new(core.clone())
+    .allowed_hosts(["api.example.com"])
+    .allowed_origins(["https://agent.example.com"])
+    .cimd(CimdPolicy::allowlist(["https://claude.ai/", "https://chatgpt.com/"])?)
+    .enable_dcr();
+let auth = OpaqueMcpAuthenticator::new(
+    resource, oauth.token_verifier(policy), [issuer], ["weather/mcp"],
+)?;
+let service = Crucible::builder(weather::operations(implementation))
+    .protocol(oauth)
+    .defaults()
+    .mcp(McpConfig::new().allow_annotated().authorization(auth))
+    .build()?;
+```
+
+`.mcp(...)` installs the MCP protocol and protected-resource discovery.
+Leave `.authorization_server_metadata(...)` unset when the OAuth protocol
+owns discovery. Reserve the following paths and mount OAuth before any
+catch-all routes. The public issuer determines the endpoint origin.
+
+| Request | Behavior |
+|---|---|
+| GET or HEAD `/.well-known/oauth-authorization-server` | Public [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414.html#section-3.1) discovery. For issuer `https://api.example.com/tenant` append `/tenant` to this path. |
+| POST `/oauth/register` | Optional public-client registration with a JSON object. Defaults limit the name to 128 characters and callbacks to five. The rate limiter receives the socket peer IP or `unknown` when unavailable, including on Lambda. Apply per-caller limits at a trusted edge behind proxies. |
+| GET `/oauth/authorize` | Supply `response_type=code`, client ID, registered redirect URI, resource, scope, S256 challenge and optional state. Invalid clients and callbacks receive a direct 400. Success redirects to the console with a ten-minute transaction. |
+| POST `/oauth/token` | Form-encoded `authorization_code` with client ID and verifier, or `refresh_token`. Store the replacement refresh token before the next use. Reuse revokes the entire family, including live five-minute access tokens. |
+| POST `/oauth/revoke` | Form-encoded `token`, optionally `client_id`. Known and unknown tokens both get 200. Retry a 503 as described in [RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.2.1). |
+
+Keep the shared `core` for the authenticated console. Inspect the transaction,
+display the client ID and requested permissions, and treat display names as
+untrusted. Bind the decision to the session, guard against CSRF, and derive
+the subject and approved scope subset from trusted application state. Call
+`core.approve_transaction(&tx, approval).await?` or
+`core.deny_transaction(&tx).await?` once and redirect to the result's
+`redirect_url`. It carries the issuer and any state. Suppress caching, referrers
+and logging of secrets on the console and at the edge.
+
+All OAuth POST bodies are limited to 16 KiB. Use HTTPS at the public edge.
+Host checks require one exact host including any port, ignoring case. Only
+listed origins may submit browser POSTs or preflight them with Content-Type.
+Configure MCP browser access separately.
+
+Client ID Metadata Documents (CIMD) use canonical HTTPS URLs on exact origins
+and path segment prefixes. Choose the narrowest trusted prefix. The explicit
+`CimdPolicy::allow_any_https_host()` option permits arbitrary public domains.
+The fetcher validates all DNS answers, [pins the addresses](https://docs.rs/reqwest/0.13.5/reqwest/struct.ClientBuilder.html#method.resolve_to_addrs)
+and disables proxies and redirects. It allows two seconds to connect and
+three seconds overall, and reads up to 16 KiB of JSON. Cache successful
+lookups for the advertised max-age (one hour by default), bounded to five
+minutes through 24 hours, and failures for one minute. Cache expiry requires
+a fresh document for new authorizations. It does not shorten existing grants.
+Restrict outbound traffic and rate-limit lookups at the deployment boundary.
+
+#### DynamoDB single-table reference
+
+Keep one issuer per namespace. One possible partition key is
+`<issuer digest>#<kind>#<id>`, with no sort key. Use lowercase SHA-256 hex
+digests of raw secrets as supplied by the core. Store only the record, never
+the original secret. Use strongly consistent base-table reads in one Region.
+
+| Kind | ID | TTL for cleanup |
+|---|---|---|
+| CLIENT | DCR client ID | Client expiry |
+| CIMD | Digest of the exact client URL | `fresh_until`, including negative entries |
+| TX, CODE | Transaction or code digest | Record expiry |
+| GRANT | Grant ID | `max_expires_at` |
+| AT | Access token digest | Access expiry |
+| RT | Refresh token digest | **Grant** expiry, including rotated tokens |
+
+[DynamoDB TTL deletion is asynchronous](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html).
+Check `now < expires_at` on use. Keep the refresh idle deadline separate from
+its cleanup TTL. Use `attribute_not_exists(pk)` for inserts except replaceable
+CIMD entries. Use [transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html)
+for the following changes.
+
+1. Delete TX with `expires_at > :now` and put CODE atomically on approval.
+   Denial only deletes TX under the same condition. Redeem CODE with
+   `DeleteItem(ReturnValues=ALL_OLD)` so even a binding failure burns it.
+2. Insert GRANT, RT and AT together. For rotation, update the old RT only if
+   active, unexpired and in this family. Advance GRANT only if active,
+   unexpired and `current_refresh_hash = :old`. Put both replacements in
+   that same transaction.
+3. On redemption, check for reuse before idle expiry. For stale RT or a lost
+   rotation race, conditionally update GRANT to revoked with reason
+   `refresh_token_reuse` while checking the spent RT or changed pointer in
+   that transaction. A canceled rotation writes nothing. Re-evaluate
+   contention inside the store and report conflict only after revocation
+   commits. Fail closed on uncertain results. Never leave revocation to
+   the caller. Read-only inspection for explicit revocation skips reuse
+   detection.
+4. For access verification, resolve the grant ID from AT, then read AT and
+   GRANT together with `TransactGetItems`. Require both live, matching records
+   and an active grant. Revoke by updating GRANT idempotently, retaining
+   the first reason. No scan or fan-out deletion is needed.
+
+The [Weather integration test](../e2e/weather-service/tests/mcp_oauth_server.rs)
+runs the same session over HTTP and Lambda with `MemoryOAuthStore`. That
+single-process store is for tests and local development.
 
 ### Configuring Cognito
 
@@ -419,7 +543,7 @@ authorization server advertises `client_id_metadata_document_supported`, then
 Dynamic Client Registration if it advertises a `registration_endpoint`
 ([Client Registration](https://modelcontextprotocol.io/specification/draft/basic/authorization/client-registration)).
 Cognito supports neither CIMD nor DCR, so each client uses the pre-registered
-route. Crucible deliberately adds no registration endpoint: every target client
+route. The Cognito metadata adapter adds no registration endpoint because every target client
 below accepts a configured client id, and a registration endpoint that returned
 one shared Cognito client could not give a client a redirect URI Cognito has not
 already registered.

@@ -25,3 +25,13 @@ pub use store::{
 };
 #[cfg(all(feature = "auth", not(target_arch = "wasm32")))]
 pub use verifier::{GrantAuthorizer, GrantCheck, OAuthTokenVerifier};
+
+#[cfg(all(feature = "cimd", not(target_arch = "wasm32")))]
+mod cimd;
+#[cfg(all(feature = "cimd", not(target_arch = "wasm32")))]
+pub use cimd::{CimdEntry, CimdPolicy, CimdStore};
+
+#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
+mod server;
+#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
+pub use server::OAuthServer;
