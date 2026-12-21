@@ -12,7 +12,10 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::{Mutex, OwnedMutexGuard};
+use tokio::{
+    sync::{Mutex, OwnedMutexGuard},
+    time::Instant,
+};
 use url::Url;
 
 const TIMEOUT: Duration = Duration::from_secs(3);
@@ -29,12 +32,19 @@ pub struct CimdEntry {
 /// The replaceable metadata cache required when enabling CIMD. Keep these
 /// keys separate from the insert-only DCR registry. Store errors propagate
 /// so an outage cannot silently disable caching and amplify outbound traffic.
+/// Implementations must bound read and write time, including retries. Cache
+/// operations run outside the network fetch deadline and can hold a slot.
 #[async_trait]
 pub trait CimdStore: OAuthStore {
     async fn get_cimd(&self, id: &str) -> StoreResult<Option<CimdEntry>>;
     /// Atomically install and return this result, or return a fresh winning
     /// entry. A success can replace a negative entry, never the reverse.
     async fn put_cimd(&self, id: &str, now: u64, entry: CimdEntry) -> StoreResult<CimdEntry>;
+}
+
+struct FetchSlot {
+    _guard: OwnedMutexGuard<()>,
+    deadline: Instant,
 }
 
 pub struct CimdPolicy {
@@ -109,7 +119,7 @@ impl CimdPolicy {
         store: &dyn CimdStore,
         clock: &dyn Clock,
         id: &str,
-        load: impl AsyncFnOnce(Url, Arc<OwnedMutexGuard<()>>) -> Option<(ClientRecord, u64)>,
+        load: impl AsyncFnOnce(Url, Arc<FetchSlot>) -> Option<(ClientRecord, u64)>,
     ) -> Result<ClientRecord, OAuthError> {
         let url = self.allowed(id).ok_or(OAuthError::InvalidClient)?;
         let cached = async || -> Result<_, OAuthError> {
@@ -129,11 +139,15 @@ impl CimdPolicy {
         if let Some(hit) = cached().await? {
             return hit.client_for(id);
         }
-        let slot = Arc::new(guard.map_err(|_| OAuthError::TemporarilyUnavailable)?);
-        let result = tokio::time::timeout(TIMEOUT, load(url, slot.clone()))
+        let slot = Arc::new(FetchSlot {
+            _guard: guard.map_err(|_| OAuthError::TemporarilyUnavailable)?,
+            deadline: Instant::now() + TIMEOUT,
+        });
+        let result = tokio::time::timeout_at(slot.deadline, load(url, slot.clone()))
             .await
             .ok()
-            .flatten();
+            .flatten()
+            .filter(|_| Instant::now() < slot.deadline);
         let now = clock.now();
         store
             .put_cimd(id, now, cache_entry(result, now))
@@ -234,13 +248,14 @@ async fn lookup(host: String, port: u16) -> Option<Vec<SocketAddr>> {
 
 async fn fetch<F>(
     url: Url,
-    slot: Arc<OwnedMutexGuard<()>>,
+    slot: Arc<FetchSlot>,
     resolve: impl FnOnce(String, u16) -> F,
     connect: impl FnOnce(&str, &[SocketAddr]) -> Option<reqwest::Client>,
 ) -> Option<(ClientRecord, u64)>
 where
     F: Future<Output = Option<Vec<SocketAddr>>> + Send + 'static,
 {
+    let deadline = slot.deadline;
     let host = url.domain()?;
     let lookup = resolve(host.to_owned(), url.port_or_known_default()?);
     // Tokio's system resolver can keep blocking after our deadline. Keep
@@ -251,10 +266,20 @@ where
     })
     .await
     .ok()??;
-    if !valid_addresses(&addrs) {
+    // A delayed poll can observe both a ready DNS task and an elapsed timer.
+    if !valid_addresses(&addrs) || Instant::now() >= deadline {
         return None;
     }
-    let response = connect(host, &addrs)?.get(url.clone()).send().await.ok()?;
+    let client = connect(host, &addrs)?;
+    let remaining = deadline
+        .checked_duration_since(Instant::now())
+        .filter(|d| !d.is_zero())?;
+    let response = client
+        .get(url.clone())
+        .timeout(remaining)
+        .send()
+        .await
+        .ok()?;
     document(response, url.as_str()).await
 }
 
@@ -319,13 +344,35 @@ fn max_age(headers: &HeaderMap) -> u64 {
         .get_all(header::CACHE_CONTROL)
         .iter()
         .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
+        .flat_map(|v| {
+            // Extensions may contain commas and escaped quotes.
+            let mut quoted = false;
+            let mut escaped = false;
+            v.split(move |c| {
+                if escaped {
+                    escaped = false;
+                } else if quoted && c == '\\' {
+                    escaped = true;
+                } else if c == '"' {
+                    quoted = !quoted;
+                }
+                !quoted && c == ','
+            })
+        })
         .filter_map(|d| {
             let (name, value) = d.split_once('=')?;
             if !name.trim().eq_ignore_ascii_case("max-age") {
                 return None;
             }
-            value.trim().trim_matches('"').parse().ok()
+            let value = value.trim();
+            let digits = value
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .unwrap_or(value);
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            Some(digits.parse().unwrap_or(u64::MAX))
         })
         .min()
         .unwrap_or(3600)
@@ -461,6 +508,41 @@ mod tests {
             Some(("client.example".to_owned(), addresses.to_vec()))
         );
         assert_eq!(result.unwrap_err(), OAuthError::InvalidClient);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn metadata_ready_at_deadline_is_not_cached_as_a_success() {
+        let policy = CimdPolicy::allow_any_https_host();
+        let store = MemoryOAuthStore::default();
+        let result = policy
+            .resolve_with(&store, &ManualClock::new(0), ID, async |_, slot| {
+                tokio::time::sleep_until(slot.deadline).await;
+                Some((record(), 600))
+            })
+            .await;
+        assert_eq!(result.unwrap_err(), OAuthError::InvalidClient);
+        assert!(store.get_cimd(ID).await.unwrap().unwrap().client.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dns_ready_at_deadline_does_not_connect_even_before_timer_poll() {
+        let slot = std::sync::Arc::new(super::FetchSlot {
+            _guard: std::sync::Arc::new(tokio::sync::Mutex::new(()))
+                .lock_owned()
+                .await,
+            deadline: tokio::time::Instant::now() + super::TIMEOUT,
+        });
+        let result = fetch(
+            ID.parse().unwrap(),
+            slot,
+            async |_, _| {
+                tokio::time::advance(super::TIMEOUT).await;
+                Some(vec!["8.8.8.8:443".parse().unwrap()])
+            },
+            |_, _| panic!("elapsed DNS started a connection"),
+        )
+        .await;
+        assert!(result.is_none());
     }
 
     #[tokio::test]
@@ -740,6 +822,21 @@ mod tests {
             .body(metadata().to_string())
             .unwrap();
         assert_eq!(document(response.into(), ID).await.unwrap().1, 3600);
+    }
+
+    #[test]
+    fn cache_control_ignores_directives_inside_quoted_extensions() {
+        for (value, expected) in [
+            (r#"example="first,max-age=600,last""#, 3600),
+            (r#"x="quoted\",max-age=600,last", max-age="720""#, 720),
+            ("max-age=900, max-age=500", 500),
+            ("max-age=+500", 3600),
+            ("max-age=18446744073709551616", u64::MAX),
+        ] {
+            let mut headers = http::HeaderMap::new();
+            headers.insert(http::header::CACHE_CONTROL, value.parse().unwrap());
+            assert_eq!(super::max_age(&headers), expected, "{value}");
+        }
     }
 
     fn record() -> ClientRecord {
