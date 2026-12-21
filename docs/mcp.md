@@ -428,7 +428,9 @@ and path segment prefixes. Choose the narrowest trusted prefix. The explicit
 `CimdPolicy::allow_any_https_host()` option permits arbitrary public domains.
 The fetcher validates all DNS answers, [pins the addresses](https://docs.rs/reqwest/0.13.5/reqwest/struct.ClientBuilder.html#method.resolve_to_addrs)
 and disables proxies and redirects. It allows two seconds to connect and
-three seconds overall, and reads up to 16 KiB of JSON. Cache successful
+three seconds per fetch, and reads up to 16 KiB of JSON. A policy shares
+16 fetch slots across cache misses. Requests for the same URL wait for the
+first fetch and recheck storage. A slot wait over three seconds returns 503. Cache successful
 lookups for the advertised max-age (one hour by default), bounded to five
 minutes through 24 hours, and failures for one minute. Cache expiry requires
 a fresh document for new authorizations. It does not shorten existing grants.
@@ -462,6 +464,8 @@ for the following changes.
 1. Delete TX with `expires_at > :now` and put CODE atomically on approval.
    Denial only deletes TX under the same condition. Redeem CODE with
    `DeleteItem(ReturnValues=ALL_OLD)` so even a binding failure burns it.
+   A timeout after consumption can leave the client without tokens. Restart
+   authorization after an uncertain exchange. Never restore or retry a spent code.
 2. Insert GRANT, RT and AT together. For rotation, update the old RT only if
    active, unexpired and in this family. Advance GRANT only if active,
    unexpired and `current_refresh_hash = :old`. Put both replacements in

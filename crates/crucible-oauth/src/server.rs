@@ -3,7 +3,8 @@ use crate::{
     OAuthTokenVerifier, TokenRequest, client_metadata::ClientMetadata, crypto,
 };
 use crucible_server_runtime_rust::{
-    Body, Context, Hook, Job, Operations, Prepare, Protocol, ProtocolMatch, Resolution, Response,
+    Body, Context, FrameworkError, Hook, Job, Operations, Prepare, Protocol, ProtocolMatch,
+    Resolution, Response,
     protocol::{Answers, Invocation},
 };
 use crucible_wire::text::percent_decode;
@@ -262,7 +263,7 @@ impl<S: OAuthStore> OAuthServer<S> {
                 .and_then(|value| value.split_once(' '))
                 .map(|(scheme, _)| scheme)
                 .filter(|s| s.len() <= 64 && HeaderName::from_bytes(s.as_bytes()).is_ok())
-                .ok_or(OAuthError::InvalidClient)?;
+                .ok_or(OAuthError::InvalidRequest)?;
             let mut response = error(StatusCode::UNAUTHORIZED, OAuthError::InvalidClient);
             let challenge = HeaderValue::from_str(&format!(r#"{scheme} realm="oauth""#))
                 .map_err(|_| OAuthError::InvalidClient)?;
@@ -386,6 +387,14 @@ impl<S: OAuthStore> Protocol for OAuthServer<S> {
             Some(Resolution::Rejected(_)) => {
                 error(StatusCode::BAD_REQUEST, OAuthError::InvalidRequest)
             }
+            Some(Resolution::Framework(FrameworkError::MethodNotAllowed { allowed })) => {
+                let mut response =
+                    error(StatusCode::METHOD_NOT_ALLOWED, OAuthError::InvalidRequest);
+                if let Ok(value) = HeaderValue::from_str(&allowed.join(", ")) {
+                    response.headers_mut().insert(header::ALLOW, value);
+                }
+                response
+            }
             Some(Resolution::Framework(err)) if err.status() < 500 => error(
                 StatusCode::from_u16(err.status()).unwrap(),
                 OAuthError::InvalidRequest,
@@ -464,6 +473,9 @@ fn params(bytes: &[u8]) -> Result<Value, OAuthError> {
             return Err(OAuthError::InvalidRequest);
         }
     }
+    // RFC 6749 §§3.1 and 3.2. Empty values count for duplicate detection
+    // before they are treated as omitted parameters.
+    map.retain(|_, value| value != "");
     Ok(Value::Object(map))
 }
 

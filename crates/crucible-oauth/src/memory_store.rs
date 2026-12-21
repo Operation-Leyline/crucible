@@ -229,6 +229,20 @@ impl crate::CimdStore for MemoryOAuthStore {
         {
             return Ok(winner.clone());
         }
+        // Bound the local development cache even for unique, failing URLs.
+        const CAPACITY: usize = 1024;
+        if db.cimd.len() >= CAPACITY && !db.cimd.contains_key(id) {
+            db.cimd.retain(|_, e| now < e.fresh_until);
+            if db.cimd.len() >= CAPACITY
+                && let Some(key) = db
+                    .cimd
+                    .iter()
+                    .min_by_key(|(_, e)| e.fresh_until)
+                    .map(|(key, _)| key.clone())
+            {
+                db.cimd.remove(&key);
+            }
+        }
         db.cimd.insert(id.to_owned(), entry.clone());
         Ok(entry)
     }
@@ -361,6 +375,40 @@ pub(crate) mod tests {
                 }
             }
         })
+    }
+
+    #[cfg(all(feature = "cimd", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn local_cache_evicts_at_capacity_and_reclaims_stale_entries() {
+        use crate::{CimdEntry, CimdStore};
+        let store = MemoryOAuthStore::default();
+        for i in 0..1025 {
+            store
+                .put_cimd(
+                    &i.to_string(),
+                    0,
+                    CimdEntry {
+                        client: None,
+                        fresh_until: 60 + i,
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        assert_eq!(store.lock().unwrap().cimd.len(), 1024);
+        assert!(store.get_cimd("0").await.unwrap().is_none());
+        store
+            .put_cimd(
+                "new",
+                2000,
+                CimdEntry {
+                    client: None,
+                    fresh_until: 2060,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(store.lock().unwrap().cimd.len(), 1);
     }
 
     // A poisoned lock makes even a single unexpected read observable.

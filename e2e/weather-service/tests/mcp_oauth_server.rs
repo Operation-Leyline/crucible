@@ -13,7 +13,7 @@ use crucible_server_runtime_rust::{
 use serde_json::{Value, json};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use url::Url;
 use weather_service::{CityStore, MemoryCities, NewCity};
@@ -47,12 +47,12 @@ impl GrantAuthorizer for Policy {
     }
 }
 
-struct OneRegistration(AtomicBool);
+struct TwoRegistrations(AtomicUsize);
 #[async_trait]
-impl DcrRateLimiter for OneRegistration {
+impl DcrRateLimiter for TwoRegistrations {
     async fn allow(&self, key: &str) -> StoreResult<bool> {
         assert!(matches!(key, "127.0.0.1" | "unknown"));
-        Ok(!self.0.swap(true, Ordering::SeqCst))
+        Ok(self.0.fetch_add(1, Ordering::SeqCst) < 2)
     }
 }
 
@@ -314,6 +314,12 @@ async fn exercise(
     host.post("/oauth/register", JSON, &invalid.to_string(), 400)
         .await;
     let client = host.post("/oauth/register", JSON, &registration, 201).await;
+    let named = json!({"redirect_uris":[CALLBACK],"client_name":"Example client"});
+    assert_eq!(
+        host.post("/oauth/register", JSON, &named.to_string(), 201)
+            .await["client_name"],
+        "Example client"
+    );
     host.post("/oauth/register", JSON, &registration, 429).await;
     assert!(client.get("client_name").is_none());
     let id = client["client_id"].as_str().unwrap();
@@ -324,6 +330,9 @@ async fn exercise(
         authorization("https://other.example/id", CALLBACK),
         authorization(id, "https://other.example/callback"),
         format!("{path}&state=second"),
+        format!("{path}&state="),
+        path.replace("response_type=code&", "")
+            .replace("one+%26+two", &"x".repeat(1025)),
     ] {
         host.get(&bad, 400).await;
     }
@@ -378,6 +387,17 @@ async fn exercise(
             format!(r#"{scheme} realm="oauth""#)
         );
     }
+    let malformed = host
+        .send(
+            "POST",
+            "/oauth/token",
+            json!({"authorization":"malformed","content-type":FORM}),
+            &exchange,
+            400,
+        )
+        .await;
+    assert_eq!(payload(&malformed), json!({"error":"invalid_request"}));
+    assert!(malformed["headers"]["www-authenticate"].is_null());
     let first = host.post("/oauth/token", FORM, &exchange, 200).await;
     assert_eq!(first["expires_in"], 300);
     let token = first["access_token"].as_str().unwrap();
@@ -413,7 +433,20 @@ async fn exercise(
         "grant_type=refresh_token&client_id={id}&refresh_token={}",
         first["refresh_token"].as_str().unwrap()
     );
-    let next = host.post("/oauth/token", FORM, &refresh, 200).await;
+    let duplicate = format!("{refresh}&scope=&scope=weather/mcp");
+    assert_eq!(
+        host.post("/oauth/token", FORM, &duplicate, 400).await,
+        json!({"error":"invalid_request"})
+    );
+    let next = host
+        .post(
+            "/oauth/token",
+            FORM,
+            &format!("{refresh}&scope=&resource"),
+            200,
+        )
+        .await;
+    assert_eq!(next["scope"], first["scope"]);
     assert_ne!(next["refresh_token"], first["refresh_token"]);
     let active = next["access_token"].as_str().unwrap();
     host.rpc(active, "tools/list", json!({}), 200).await;
@@ -498,7 +531,7 @@ async fn run(lambda: bool) {
     let core = Arc::new(
         OAuthCore::new(store, config)
             .with_clock(Arc::new(ManualClock::new(100)))
-            .with_rate_limiter(Arc::new(OneRegistration(AtomicBool::new(false)))),
+            .with_rate_limiter(Arc::new(TwoRegistrations(AtomicUsize::new(0)))),
     );
     let disabled = Arc::new(AtomicBool::new(false));
     let oauth = OAuthServer::new(core.clone())
@@ -621,22 +654,80 @@ async fn middleware_client_errors_keep_their_status_in_the_oauth_envelope() {
         Arc::new(MemoryOAuthStore::default()),
         OAuthConfig::new(ISSUER, "https://console.example/consent".parse().unwrap()),
     );
+    let core = Arc::new(core);
+    for (err, status) in [
+        (FrameworkError::UnknownOperation, 404),
+        (
+            FrameworkError::MethodNotAllowed {
+                allowed: vec!["GET", "HEAD"],
+            },
+            405,
+        ),
+    ] {
+        let app = weather_service::builder(Arc::new(MemoryCities::default()))
+            .protocol(OAuthServer::new(core.clone()))
+            .middleware(raw_before_fn(move |_| Err(err.clone().into())))
+            .build()
+            .unwrap();
+        let req = Request::post("/oauth/token")
+            .header("content-type", FORM)
+            .body(Body::from("grant_type=refresh_token&refresh_token=unknown"))
+            .unwrap();
+        let response = app.handle(req).await;
+        assert_eq!(response.status(), status);
+        if status == 405 {
+            assert_eq!(response.headers()["allow"], "GET, HEAD");
+        }
+        let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!({"error":"invalid_request"})
+        );
+    }
+}
+
+#[tokio::test]
+async fn raw_authorization_query_has_an_independent_byte_limit() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    let mut config = OAuthConfig::new(ISSUER, "https://console.example/consent".parse().unwrap());
+    config.resources.insert(RESOURCE.into());
+    config.scopes = ["weather/mcp".into(), "weather/photos:write".into()].into();
+    let core = Arc::new(OAuthCore::new(
+        Arc::new(MemoryOAuthStore::default()),
+        config,
+    ));
+    let client = core
+        .register_dcr(
+            crucible_oauth::DcrRegistrationRequest {
+                redirect_uris: vec![CALLBACK.into()],
+                ..Default::default()
+            },
+            "test",
+        )
+        .await
+        .unwrap();
     let app = weather_service::builder(Arc::new(MemoryCities::default()))
-        .protocol(OAuthServer::new(Arc::new(core)))
-        .middleware(raw_before_fn(|_| {
-            Err(FrameworkError::UnknownOperation.into())
-        }))
+        .protocol(OAuthServer::new(core))
         .build()
         .unwrap();
-    let req = Request::post("/oauth/token")
-        .header("content-type", FORM)
-        .body(Body::from("grant_type=refresh_token&refresh_token=unknown"))
-        .unwrap();
-    let response = app.handle(req).await;
-    assert_eq!(response.status(), 404);
-    let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
-    assert_eq!(
-        serde_json::from_slice::<Value>(&bytes).unwrap(),
-        json!({"error":"invalid_request"})
-    );
+    let prefix = format!("{}&pad=", authorization(&client.client_id, CALLBACK));
+    let len = prefix.split_once('?').unwrap().1.len();
+    for (size, status) in [(16384, 302), (16385, 400)] {
+        let path = format!("{prefix}{}", "x".repeat(size - len));
+        let response = app
+            .handle(Request::get(path).body(Body::empty()).unwrap())
+            .await;
+        assert_eq!(response.status(), status);
+        if status == 400 {
+            assert!(!response.headers().contains_key("location"));
+            let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&bytes).unwrap(),
+                json!({"error":"invalid_request"})
+            );
+        }
+    }
 }
