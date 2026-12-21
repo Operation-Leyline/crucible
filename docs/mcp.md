@@ -424,7 +424,9 @@ listed origins may submit browser POSTs or preflight them with Content-Type.
 Configure MCP browser access separately.
 
 Client ID Metadata Documents (CIMD) use canonical HTTPS URLs on exact origins
-and path segment prefixes. Choose the narrowest trusted prefix. The explicit
+and path segment prefixes. Choose the narrowest trusted prefix. Paths with
+literal or escaped semicolons are rejected because some servers strip path
+parameters before normalizing dot segments. The explicit
 `CimdPolicy::allow_any_https_host()` option permits arbitrary public domains.
 The fetcher validates all DNS answers, [pins the addresses](https://docs.rs/reqwest/0.13.5/reqwest/struct.ClientBuilder.html#method.resolve_to_addrs)
 and disables proxies and redirects. It allows two seconds to connect and
@@ -487,7 +489,9 @@ for the following changes.
 
 The [Weather integration test](../e2e/weather-service/tests/mcp_oauth_server.rs)
 runs the same session over HTTP and Lambda with `MemoryOAuthStore`. That
-single-process store is for tests and local development.
+single-process store retains transaction history, including abandoned consent
+requests, and is only for tests and local development. Use an expiring store
+and rate-limit authorization starts before accepting public traffic.
 
 ### Configuring Cognito
 

@@ -167,8 +167,8 @@ fn parse(raw: &str) -> Option<Url> {
     }
     let url = Url::parse(raw).ok()?;
     let domain = url.domain()?;
-    // Reject ambiguous path escapes as well as dot segments normalized by URL
-    // parsing. An upstream that decodes separators must not escape a prefix.
+    // Upstreams can decode separators or strip matrix parameters before
+    // normalizing dot segments. Neither may allow escaping a trusted prefix.
     if url.as_str() != raw
         || url.scheme() != "https"
         || !url.username().is_empty()
@@ -184,11 +184,12 @@ fn parse(raw: &str) -> Option<Url> {
                 || l.ends_with('-')
                 || !l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
         })
+        || url.path().contains(';')
         || url.path().split('%').skip(1).any(|s| {
             s.get(..2)
                 .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
                 .and_then(|h| u8::from_str_radix(h, 16).ok())
-                .is_none_or(|b| matches!(b, 0..=31 | b'/' | b'\\' | b'%' | b'.'))
+                .is_none_or(|b| matches!(b, 0..=31 | b'/' | b'\\' | b'%' | b'.' | b';'))
         })
     {
         return None;
@@ -378,6 +379,9 @@ mod tests {
         assert!(policy.allowed("https://chatgpt.com/x").is_some());
         for id in [
             "https://client.example/clients2",
+            "https://client.example/clients/..;param/outside",
+            "https://client.example/clients/..%3bparam/outside",
+            "https://client.example/clients/..%3Bparam/outside",
             "https://client.example:8443/clients/x",
             "https://sub.client.example/clients/x",
             "https://client.example.evil/clients/x",
@@ -423,6 +427,40 @@ mod tests {
             assert!(!valid_addresses(&[good, bad]), "{ip}");
         }
         assert!(public("::ffff:8.8.8.8".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn public_dns_answer_reaches_connector_unchanged() {
+        let policy = CimdPolicy::allowlist(["https://client.example/clients/"]).unwrap();
+        let addresses = [
+            "8.8.8.8:443".parse().unwrap(),
+            "[2606:4700:4700::1111]:443".parse().unwrap(),
+        ];
+        let mut received = None;
+        let result = policy
+            .resolve_with(
+                &MemoryOAuthStore::default(),
+                &ManualClock::new(0),
+                ID,
+                async |url, slot| {
+                    fetch(
+                        url,
+                        slot,
+                        async move |_, _| Some(addresses.to_vec()),
+                        |host, addrs| {
+                            received = Some((host.to_owned(), addrs.to_vec()));
+                            None // Stop before opening a real socket.
+                        },
+                    )
+                    .await
+                },
+            )
+            .await;
+        assert_eq!(
+            received,
+            Some(("client.example".to_owned(), addresses.to_vec()))
+        );
+        assert_eq!(result.unwrap_err(), OAuthError::InvalidClient);
     }
 
     #[tokio::test]
@@ -647,6 +685,21 @@ mod tests {
                 .await
                 .is_ok()
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn slot_timeout_rechecks_for_a_concurrent_cache_fill() {
+        let store = MemoryOAuthStore::default();
+        let clock = ManualClock::new(10);
+        let policy = CimdPolicy::allow_any_https_host();
+        let other = CimdPolicy::allow_any_https_host();
+        let _busy = policy.slots.each_ref().map(|slot| slot.try_lock().unwrap());
+        let waiting =
+            policy.resolve_with(&store, &clock, ID, async |_, _| panic!("duplicate fetch"));
+        let filling = other.resolve_with(&store, &clock, ID, async |_, _| Some((record(), 600)));
+        let (waiter, winner) = tokio::join!(biased; waiting, filling);
+        assert_eq!(winner.unwrap().client_id, ID);
+        assert_eq!(waiter.unwrap().client_id, ID);
     }
 
     #[tokio::test]
