@@ -47,6 +47,9 @@ struct FetchSlot {
     deadline: Instant,
 }
 
+/// Create one policy per long-lived Tokio runtime. Drain requests before
+/// shutdown. Background shutdown can leave system resolver jobs running
+/// after Tokio drops the tasks that account for their slots.
 pub struct CimdPolicy {
     prefixes: Option<Vec<Url>>,
     // A fixed set of keyed locks coalesces misses without retaining one
@@ -133,14 +136,18 @@ impl CimdPolicy {
         }
 
         let index = self.hash.hash_one(id) as usize % self.slots.len();
-        let guard = tokio::time::timeout(TIMEOUT, self.slots[index].clone().lock_owned()).await;
+        let wait_until = Instant::now() + TIMEOUT;
+        let guard = tokio::time::timeout_at(wait_until, self.slots[index].clone().lock_owned())
+            .await
+            .ok()
+            .filter(|_| Instant::now() < wait_until);
         // A concurrent lookup may have installed either kind of result,
         // including while we were waiting behind other readers.
         if let Some(hit) = cached().await? {
             return hit.client_for(id);
         }
         let slot = Arc::new(FetchSlot {
-            _guard: guard.map_err(|_| OAuthError::TemporarilyUnavailable)?,
+            _guard: guard.ok_or(OAuthError::TemporarilyUnavailable)?,
             deadline: Instant::now() + TIMEOUT,
         });
         let result = tokio::time::timeout_at(slot.deadline, load(url, slot.clone()))
@@ -343,28 +350,27 @@ fn max_age(headers: &HeaderMap) -> u64 {
     headers
         .get_all(header::CACHE_CONTROL)
         .iter()
-        .filter_map(|v| v.to_str().ok())
         .flat_map(|v| {
             // Extensions may contain commas and escaped quotes.
             let mut quoted = false;
             let mut escaped = false;
-            v.split(move |c| {
+            v.as_bytes().split(move |&c| {
                 if escaped {
                     escaped = false;
-                } else if quoted && c == '\\' {
+                } else if quoted && c == b'\\' {
                     escaped = true;
-                } else if c == '"' {
+                } else if c == b'"' {
                     quoted = !quoted;
                 }
-                !quoted && c == ','
+                !quoted && c == b','
             })
         })
         .filter_map(|d| {
-            let (name, value) = d.split_once('=')?;
-            if !name.trim().eq_ignore_ascii_case("max-age") {
+            let (name, value) = std::str::from_utf8(d).ok()?.split_once('=')?;
+            if !name.trim_ascii().eq_ignore_ascii_case("max-age") {
                 return None;
             }
-            let value = value.trim();
+            let value = value.trim_ascii();
             let digits = value
                 .strip_prefix('"')
                 .and_then(|v| v.strip_suffix('"'))
@@ -770,6 +776,30 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn late_slot_release_cannot_start_a_cold_fetch() {
+        let policy = CimdPolicy::allow_any_https_host();
+        let busy = policy.slots.each_ref().map(|slot| slot.try_lock().unwrap());
+        let store = MemoryOAuthStore::default();
+        let clock = ManualClock::new(10);
+        let mut waiting =
+            std::pin::pin!(
+                policy.resolve_with(&store, &clock, ID, async |_, _| panic!("late fetch"))
+            );
+        // Withhold the second poll until both lock and timer are ready.
+        std::future::poll_fn(|cx| {
+            assert!(waiting.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        tokio::time::advance(super::TIMEOUT).await;
+        drop(busy);
+        assert_eq!(
+            waiting.await.unwrap_err(),
+            OAuthError::TemporarilyUnavailable
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn slot_timeout_rechecks_for_a_concurrent_cache_fill() {
         let store = MemoryOAuthStore::default();
         let clock = ManualClock::new(10);
@@ -837,6 +867,12 @@ mod tests {
             headers.insert(http::header::CACHE_CONTROL, value.parse().unwrap());
             assert_eq!(super::max_age(&headers), expected, "{value}");
         }
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            http::header::CACHE_CONTROL,
+            http::HeaderValue::from_bytes(b"example=\"\xff,max-age=999\", max-age=300").unwrap(),
+        );
+        assert_eq!(super::max_age(&headers), 300);
     }
 
     fn record() -> ClientRecord {

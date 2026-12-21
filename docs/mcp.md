@@ -438,6 +438,9 @@ keeps its slot until it finishes and cannot initiate a connection. Cache success
 lookups for the advertised max-age (one hour by default), bounded to five
 minutes through 24 hours, and failures for one minute. Cache expiry requires
 a fresh document for new authorizations. It does not shorten existing grants.
+Use a policy per long-lived Tokio runtime. Drain requests before shutdown
+and avoid sharing a policy across runtimes. Background shutdown can drop
+the slot owner while system DNS is still running.
 Set deadlines on every `CimdStore` read and write, including retries. A cache
 recheck or write can hold a slot outside the three-second fetch deadline.
 Restrict outbound traffic and rate-limit lookups at the deployment boundary.
