@@ -1,0 +1,44 @@
+[package]
+name = "crucible-oauth"
+description = "OAuth authorization code, consent and opaque token rotation for public clients"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+readme.workspace = true
+license-file.workspace = true
+keywords.workspace = true
+categories.workspace = true
+exclude.workspace = true
+
+[features]
+default = []
+# Only the native verifier needs the server authentication stack.
+auth = ["dep:crucible-auth", "dep:crucible-server-runtime-rust"]
+
+[dependencies]
+async-trait = "0.1"
+base64 = "0.22"
+getrandom = "0.4"
+http = "1"
+serde.workspace = true
+sha2 = "0.10"
+subtle = "2"
+thiserror.workspace = true
+url = "2"
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+js-sys = "0.3"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+crucible-auth = { version = "=0.10.1", path = "../crucible-auth", optional = true }
+crucible-server-runtime-rust = { version = "=0.10.1", path = "../crucible-server-runtime-rust", default-features = false, optional = true }
+
+[dev-dependencies]
+futures-executor = "0.3"
+
+[lints]
+workspace = true
