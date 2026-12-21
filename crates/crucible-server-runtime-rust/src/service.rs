@@ -373,6 +373,7 @@ impl Crucible {
             body: Bytes::new(),
             raw_body: Some(body),
             body_limit: inner.body_limit,
+            admission_limit: usize::MAX,
             body_read: crate::job::BodyRead::Pending,
             labels: Vec::new(),
             decode: None,

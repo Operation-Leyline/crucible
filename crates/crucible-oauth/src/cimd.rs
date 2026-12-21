@@ -23,8 +23,9 @@ pub struct CimdEntry {
     pub fresh_until: u64,
 }
 
-/// The optional, replaceable cache in the issuer's OAuth store. Keep these
-/// keys separate from the insert-only DCR registry.
+/// The replaceable metadata cache required when enabling CIMD. Keep these
+/// keys separate from the insert-only DCR registry. Store errors propagate
+/// so an outage cannot silently disable caching and amplify outbound traffic.
 #[async_trait]
 pub trait CimdStore: OAuthStore {
     async fn get_cimd(&self, id: &str) -> StoreResult<Option<CimdEntry>>;

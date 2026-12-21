@@ -452,6 +452,23 @@ async fn an_operation_can_take_a_smaller_body_than_the_service() {
             .body(axum::body::Body::from(body.clone()))
             .unwrap()
     };
+    // An operation can override the service default, but cannot undo
+    // an explicit admission limit, even before the first body read.
+    for (cap, status) in [(None, 201), (Some(64), 400)] {
+        let app = weather_service::builder(memory())
+            .body_limit(32)
+            .middleware(crucible_server_runtime_rust::raw_before_fn(move |job| {
+                if let Some(limit) = cap {
+                    job.select_body_limit(limit)?;
+                    job.select_body_limit(1024)?;
+                }
+                Ok(())
+            }))
+            .operation_body_limit::<weather::CreateCity>(1024)
+            .build()
+            .unwrap();
+        assert_eq!(app.handle(create()).await.status(), status);
+    }
     let limited = weather_service::builder(memory())
         .operation_body_limit::<weather::CreateCity>(64)
         .build()

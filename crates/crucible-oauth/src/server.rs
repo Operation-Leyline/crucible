@@ -283,8 +283,11 @@ impl<S: OAuthStore> Protocol for OAuthServer<S> {
             "token_endpoint":format!("{origin}{TOKEN}"), "revocation_endpoint":format!("{origin}{REVOKE}"),
             "response_types_supported":["code"], "grant_types_supported":["authorization_code","refresh_token"],
             "code_challenge_methods_supported":["S256"], "token_endpoint_auth_methods_supported":["none"],
-            "authorization_response_iss_parameter_supported":true, "scopes_supported":config.scopes,
+            "authorization_response_iss_parameter_supported":true,
         });
+        if !config.scopes.is_empty() {
+            doc["scopes_supported"] = json!(config.scopes);
+        }
         if self.dcr {
             doc["registration_endpoint"] = json!(format!("{origin}{REGISTER}"));
         }

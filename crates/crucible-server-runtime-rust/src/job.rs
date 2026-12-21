@@ -36,6 +36,7 @@ pub struct Job {
     pub(crate) body: Bytes,
     pub(crate) raw_body: Option<Body>,
     pub(crate) body_limit: usize,
+    pub(crate) admission_limit: usize,
     pub(crate) body_read: BodyRead,
     pub(crate) labels: Vec<(&'static str, String)>,
     pub(crate) decode: Option<Decode>,
@@ -105,12 +106,15 @@ impl Job {
 
     /// Tighten the limit on buffered bytes and future reads. Call during
     /// protocol admission, before transport middleware can read the body.
+    /// Operation overrides cannot raise a limit selected here.
     pub fn select_body_limit(&mut self, limit: usize) -> Result<()> {
-        self.set_body_limit(self.body_limit.min(limit))
+        self.admission_limit = self.admission_limit.min(limit);
+        self.set_body_limit(self.body_limit)
     }
 
     // Only the orchestrator can raise the limit for a selected operation.
     pub(crate) fn set_body_limit(&mut self, limit: usize) -> Result<()> {
+        let limit = limit.min(self.admission_limit);
         self.body_limit = limit;
         if self.body.len() > limit {
             let rejection =

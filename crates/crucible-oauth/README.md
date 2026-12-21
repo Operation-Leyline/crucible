@@ -43,12 +43,13 @@ let service = Crucible::builder(weather::operations(implementation))
     .build()?;
 ```
 
-Retain `core` for your console. Authenticate the user, call
-`core.inspect_transaction(&tx).await?`, and show the client identifier, callback,
+Retain `core` for your console. Authenticate the user, read
+the single `tx` query parameter into a string named `tx_id`, call
+`core.inspect_transaction(&tx_id).await?`, and show the client identifier, callback,
 resource and scopes. Treat the client name as untrusted text. Bind the decision
 to the session and transaction, protect the POST against CSRF and derive the
-subject and approved scopes on the server. Call `approve_transaction(&tx, approval)`
-or `deny_transaction(&tx)` and redirect only to the returned `redirect_url`.
+subject and approved scopes on the server. Call `approve_transaction(&tx_id, approval)`
+or `deny_transaction(&tx_id)` and redirect only to the returned `redirect_url`.
 Use no-store and no-referrer on the console too. Exclude request bodies,
 query strings, authorization headers and redirect locations from logs.
 

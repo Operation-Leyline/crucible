@@ -407,12 +407,14 @@ catch-all routes. The public issuer determines the endpoint origin.
 | POST `/oauth/token` | Form-encoded `authorization_code` with client ID and verifier, or `refresh_token`. Store the replacement refresh token before the next use. Reuse revokes the entire family, including live five-minute access tokens. |
 | POST `/oauth/revoke` | Form-encoded `token`, optionally `client_id`. Known and unknown tokens both get 200. Retry a 503 as described in [RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.2.1). |
 
-Keep the shared `core` for the authenticated console. Inspect the transaction,
-display the client ID and requested permissions, and treat display names as
+Keep the shared `core` for the authenticated console. Read the single `tx`
+query parameter into a string named `tx_id`. Call
+`let pending = core.inspect_transaction(&tx_id).await?;` and display
+`pending.client_id` and the requested permissions. Treat display names as
 untrusted. Bind the decision to the session, guard against CSRF, and derive
 the subject and approved scope subset from trusted application state. Call
-`core.approve_transaction(&tx, approval).await?` or
-`core.deny_transaction(&tx).await?` once and redirect to the result's
+`core.approve_transaction(&tx_id, approval).await?` or
+`core.deny_transaction(&tx_id).await?` once and redirect to the result's
 `redirect_url`. It carries the issuer and any state. Suppress caching, referrers
 and logging of secrets on the console and at the edge.
 

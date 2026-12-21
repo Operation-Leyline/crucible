@@ -2,8 +2,9 @@
 use axum::http::request::Parts;
 use crucible_auth::{OpaqueMcpAuthenticator, Principal, TokenKind};
 use crucible_oauth::{
-    AccessTokenRecord, Approval, CimdPolicy, DcrRateLimiter, GrantAuthorizer, GrantCheck,
-    GrantRecord, MemoryOAuthStore, OAuthConfig, OAuthCore, OAuthServer, StoreResult,
+    AccessTokenRecord, Approval, CimdEntry, CimdPolicy, CimdStore, ClientKind, ClientRecord,
+    DcrRateLimiter, GrantAuthorizer, GrantCheck, GrantRecord, ManualClock, MemoryOAuthStore,
+    OAuthConfig, OAuthCore, OAuthServer, StoreResult,
 };
 use crucible_server_runtime_rust::{
     Crucible, RequestMeta, async_trait, host,
@@ -19,6 +20,7 @@ use weather_service::{CityStore, MemoryCities, NewCity};
 
 const ISSUER: &str = "https://api.example.com";
 const RESOURCE: &str = "https://api.example.com/mcp";
+const CLIENT_URL: &str = "https://client.example/metadata";
 const CALLBACK: &str = "https://client.example/callback";
 const ORIGIN: &str = "https://client.example";
 const FORM: &str = "application/x-www-form-urlencoded";
@@ -211,6 +213,10 @@ async fn exercise(
     let meta = payload(&discovery);
     assert_eq!(meta["issuer"], ISSUER);
     assert_eq!(
+        meta["scopes_supported"],
+        json!(["weather/mcp", "weather/photos:write"])
+    );
+    assert_eq!(
         meta["registration_endpoint"],
         format!("{ISSUER}/oauth/register")
     );
@@ -292,6 +298,16 @@ async fn exercise(
     ] {
         host.get(&bad, 400).await;
     }
+    // Cache freshness controls lookup only. Consent retains its full lifetime.
+    let cached = host.get(&authorization(CLIENT_URL, CALLBACK), 302).await;
+    let consent = Url::parse(cached["headers"]["location"].as_str().unwrap()).unwrap();
+    let cached_tx = param(&consent, "tx");
+    let pending = core.inspect_transaction(&cached_tx).await.unwrap();
+    assert_eq!(pending.client_id, CLIENT_URL);
+    assert_eq!(pending.expires_at, 700);
+    let denied = core.deny_transaction(&cached_tx).await.unwrap();
+    assert_eq!(param(&denied.redirect_url, "error"), "access_denied");
+
     let res = host.get(&path, 302).await;
     assert_eq!(res["headers"]["referrer-policy"], "no-referrer");
     let location = Url::parse(res["headers"]["location"].as_str().unwrap()).unwrap();
@@ -375,8 +391,26 @@ async fn run(lambda: bool) {
     let mut config = OAuthConfig::new(ISSUER, "https://console.example/consent".parse().unwrap());
     config.resources.insert(RESOURCE.into());
     config.scopes = ["weather/mcp".into(), "weather/photos:write".into()].into();
+    let store = Arc::new(MemoryOAuthStore::default());
+    store
+        .put_cimd(
+            CLIENT_URL,
+            CimdEntry {
+                client: Some(ClientRecord {
+                    client_id: CLIENT_URL.into(),
+                    kind: ClientKind::Cimd,
+                    client_name: None,
+                    redirect_uris: vec![CALLBACK.into()],
+                    expires_at: u64::MAX,
+                }),
+                fresh_until: 400,
+            },
+        )
+        .await
+        .unwrap();
     let core = Arc::new(
-        OAuthCore::new(Arc::new(MemoryOAuthStore::default()), config)
+        OAuthCore::new(store, config)
+            .with_clock(Arc::new(ManualClock::new(100)))
             .with_rate_limiter(Arc::new(OneRegistration(AtomicBool::new(false)))),
     );
     let disabled = Arc::new(AtomicBool::new(false));
