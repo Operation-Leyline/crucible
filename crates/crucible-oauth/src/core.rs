@@ -14,9 +14,9 @@ type Result<T> = std::result::Result<T, OAuthError>;
 /// Public-client authorization code flow with mandatory S256 and single-use
 /// refresh tokens. Share the store and clock with the resource verifier.
 pub struct OAuthCore<S> {
-    store: Arc<S>,
-    config: OAuthConfig,
-    clock: Arc<dyn Clock>,
+    pub(crate) store: Arc<S>,
+    pub(crate) config: OAuthConfig,
+    pub(crate) clock: Arc<dyn Clock>,
     limiter: Option<Arc<dyn DcrRateLimiter>>,
 }
 
@@ -52,31 +52,7 @@ impl<S: OAuthStore> OAuthCore<S> {
             return Err(OAuthError::RateLimited);
         }
         let policy = &self.config.dcr;
-        if req
-            .token_endpoint_auth_method
-            .as_deref()
-            .is_some_and(|m| m != "none")
-            || req.client_name.as_ref().is_some_and(|n| {
-                n.chars().count() > policy.max_client_name_chars || n.chars().any(char::is_control)
-            })
-            || req.response_types.as_ref().is_some_and(|r| r != &["code"])
-            || req.grant_types.as_ref().is_some_and(|g| {
-                g.len() != 2
-                    || !g.iter().any(|t| t == "authorization_code")
-                    || !g.iter().any(|t| t == "refresh_token")
-            })
-        {
-            return Err(OAuthError::InvalidClientMetadata);
-        }
-        if req.redirect_uris.is_empty()
-            || req.redirect_uris.len() > policy.max_redirect_uris
-            || req
-                .redirect_uris
-                .iter()
-                .any(|u| validate_redirect_uri(u).is_none())
-        {
-            return Err(OAuthError::InvalidRedirectUri);
-        }
+        req.validate(policy)?;
         let client_id = crypto::generate(crypto::CLIENT)?;
         let now = self.clock.now();
         self.store
@@ -106,10 +82,7 @@ impl<S: OAuthStore> OAuthCore<S> {
         req: AuthorizeRequest,
     ) -> Result<AuthorizeStart> {
         let now = self.clock.now();
-        if req.client_id.is_empty() || req.client_id != client.client_id || now >= client.expires_at
-        {
-            return Err(OAuthError::InvalidClient);
-        }
+        client.validate_callback(&req.client_id, &req.redirect_uri, now)?;
         if req.response_type != "code" {
             return Err(OAuthError::UnsupportedResponseType);
         }
@@ -118,13 +91,6 @@ impl<S: OAuthStore> OAuthCore<S> {
             || req.state.as_ref().is_some_and(|s| s.len() > 1024)
         {
             return Err(OAuthError::InvalidRequest);
-        }
-        if !client
-            .redirect_uris
-            .iter()
-            .any(|uri| matches_redirect_uri(uri, &req.redirect_uri))
-        {
-            return Err(OAuthError::InvalidRedirectUri);
         }
         if !self.config.resources.contains(&req.resource) {
             return Err(OAuthError::InvalidTarget);
@@ -426,4 +392,51 @@ fn parse_scopes(scope: &str, allowed: &BTreeSet<String>) -> Result<BTreeSet<Stri
         }
     }
     Ok(names.into_iter().map(str::to_owned).collect())
+}
+
+impl DcrRegistrationRequest {
+    pub(crate) fn validate(&self, policy: &crate::DcrPolicy) -> Result<()> {
+        if self
+            .token_endpoint_auth_method
+            .as_deref()
+            .is_some_and(|m| m != "none")
+            || self.client_name.as_ref().is_some_and(|n| {
+                n.chars().count() > policy.max_client_name_chars || n.chars().any(char::is_control)
+            })
+            || self.response_types.as_ref().is_some_and(|r| r != &["code"])
+            || self.grant_types.as_ref().is_some_and(|g| {
+                g.len() != 2
+                    || !g.iter().any(|t| t == "authorization_code")
+                    || !g.iter().any(|t| t == "refresh_token")
+            })
+        {
+            return Err(OAuthError::InvalidClientMetadata);
+        }
+        if self.redirect_uris.is_empty()
+            || self.redirect_uris.len() > policy.max_redirect_uris
+            || self
+                .redirect_uris
+                .iter()
+                .any(|u| validate_redirect_uri(u).is_none())
+        {
+            return Err(OAuthError::InvalidRedirectUri);
+        }
+        Ok(())
+    }
+}
+
+impl ClientRecord {
+    pub(crate) fn validate_callback(&self, id: &str, callback: &str, now: u64) -> Result<()> {
+        if id.is_empty() || id != self.client_id || now >= self.expires_at {
+            return Err(OAuthError::InvalidClient);
+        }
+        if !self
+            .redirect_uris
+            .iter()
+            .any(|uri| matches_redirect_uri(uri, callback))
+        {
+            return Err(OAuthError::InvalidRedirectUri);
+        }
+        Ok(())
+    }
 }

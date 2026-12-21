@@ -17,6 +17,8 @@ pub struct MemoryOAuthStore(Mutex<Records>);
 
 #[derive(Default)]
 struct Records {
+    #[cfg(all(feature = "cimd", not(target_arch = "wasm32")))]
+    cimd: HashMap<String, crate::CimdEntry>,
     clients: HashMap<String, ClientRecord>,
     transactions: HashMap<String, ConsentTransaction>,
     codes: HashMap<String, AuthCodeRecord>,
@@ -208,8 +210,46 @@ impl OAuthStore for MemoryOAuthStore {
     }
 }
 
+#[cfg(all(feature = "cimd", not(target_arch = "wasm32")))]
+#[async_trait]
+impl crate::CimdStore for MemoryOAuthStore {
+    async fn get_cimd(&self, id: &str) -> StoreResult<Option<crate::CimdEntry>> {
+        Ok(self.lock()?.cimd.get(id).cloned())
+    }
+    async fn put_cimd(
+        &self,
+        id: &str,
+        now: u64,
+        entry: crate::CimdEntry,
+    ) -> StoreResult<crate::CimdEntry> {
+        let mut db = self.lock()?;
+        if let Some(winner) = db.cimd.get(id)
+            && now < winner.fresh_until
+            && (winner.client.is_some() || entry.client.is_none())
+        {
+            return Ok(winner.clone());
+        }
+        // Bound the local development cache even for unique, failing URLs.
+        const CAPACITY: usize = 1024;
+        if db.cimd.len() >= CAPACITY && !db.cimd.contains_key(id) {
+            db.cimd.retain(|_, e| now < e.fresh_until);
+            if db.cimd.len() >= CAPACITY
+                && let Some(key) = db
+                    .cimd
+                    .iter()
+                    .min_by_key(|(_, e)| e.fresh_until)
+                    .map(|(key, _)| key.clone())
+            {
+                db.cimd.remove(&key);
+            }
+        }
+        db.cimd.insert(id.to_owned(), entry.clone());
+        Ok(entry)
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::MemoryOAuthStore;
     use crate::{
         Approval, Clock, ConsentTransaction, GrantStatus, ManualClock, OAuthConfig, OAuthCore,
@@ -337,14 +377,52 @@ mod tests {
         })
     }
 
+    #[cfg(all(feature = "cimd", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn local_cache_evicts_at_capacity_and_reclaims_stale_entries() {
+        use crate::{CimdEntry, CimdStore};
+        let store = MemoryOAuthStore::default();
+        for i in 0..1025 {
+            store
+                .put_cimd(
+                    &i.to_string(),
+                    0,
+                    CimdEntry {
+                        client: None,
+                        fresh_until: 60 + i,
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        assert_eq!(store.lock().unwrap().cimd.len(), 1024);
+        assert!(store.get_cimd("0").await.unwrap().is_none());
+        store
+            .put_cimd(
+                "new",
+                2000,
+                CimdEntry {
+                    client: None,
+                    fresh_until: 2060,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(store.lock().unwrap().cimd.len(), 1);
+    }
+
     // A poisoned lock makes even a single unexpected read observable.
-    fn unavailable() -> Arc<MemoryOAuthStore> {
+    pub(crate) fn unavailable() -> Arc<MemoryOAuthStore> {
         let store = Arc::new(MemoryOAuthStore::default());
+        poison(&store);
+        store
+    }
+
+    pub(crate) fn poison(store: &MemoryOAuthStore) {
         let _ = std::panic::catch_unwind(|| {
             let _guard = store.0.lock().unwrap();
             panic!("simulate store failure");
         });
-        store
     }
 
     #[test]

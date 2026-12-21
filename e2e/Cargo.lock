@@ -663,6 +663,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "crucible-oauth"
+version = "0.10.1"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "crucible-auth",
+ "crucible-server-runtime-rust",
+ "crucible-wire",
+ "getrandom 0.4.3",
+ "http",
+ "js-sys",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "thiserror",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "crucible-policy"
 version = "0.10.1"
 dependencies = [
@@ -1128,9 +1151,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "r-efi 6.0.0",
  "rand_core 0.10.1",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -3226,6 +3251,7 @@ dependencies = [
  "crucible-auth",
  "crucible-build",
  "crucible-client-runtime-rust",
+ "crucible-oauth",
  "crucible-server-runtime-rust",
  "flate2",
  "futures-util",
@@ -3239,6 +3265,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "url",
  "weather-model",
 ]
 

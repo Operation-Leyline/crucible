@@ -373,6 +373,7 @@ impl Crucible {
             body: Bytes::new(),
             raw_body: Some(body),
             body_limit: inner.body_limit,
+            admission_limit: usize::MAX,
             body_read: crate::job::BodyRead::Pending,
             labels: Vec::new(),
             decode: None,
@@ -877,7 +878,7 @@ impl Crucible {
         job.decode_bound = Some(entry.decode_bound);
         job.output_from_json = entry.output_from_json;
         let limit = entry.body_limit.unwrap_or(inner.body_limit);
-        let buffered = job.select_body_limit(limit);
+        let buffered = job.set_body_limit(limit);
         for middleware in &inner.operation_middleware {
             middleware
                 .before(&mut OperationJob::new(job))
