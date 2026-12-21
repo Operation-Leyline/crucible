@@ -82,10 +82,7 @@ impl<S: OAuthStore> OAuthCore<S> {
         req: AuthorizeRequest,
     ) -> Result<AuthorizeStart> {
         let now = self.clock.now();
-        if req.client_id.is_empty() || req.client_id != client.client_id || now >= client.expires_at
-        {
-            return Err(OAuthError::InvalidClient);
-        }
+        client.validate_callback(&req.client_id, &req.redirect_uri, now)?;
         if req.response_type != "code" {
             return Err(OAuthError::UnsupportedResponseType);
         }
@@ -94,13 +91,6 @@ impl<S: OAuthStore> OAuthCore<S> {
             || req.state.as_ref().is_some_and(|s| s.len() > 1024)
         {
             return Err(OAuthError::InvalidRequest);
-        }
-        if !client
-            .redirect_uris
-            .iter()
-            .any(|uri| matches_redirect_uri(uri, &req.redirect_uri))
-        {
-            return Err(OAuthError::InvalidRedirectUri);
         }
         if !self.config.resources.contains(&req.resource) {
             return Err(OAuthError::InvalidTarget);
@@ -428,6 +418,22 @@ impl DcrRegistrationRequest {
                 .redirect_uris
                 .iter()
                 .any(|u| validate_redirect_uri(u).is_none())
+        {
+            return Err(OAuthError::InvalidRedirectUri);
+        }
+        Ok(())
+    }
+}
+
+impl ClientRecord {
+    pub(crate) fn validate_callback(&self, id: &str, callback: &str, now: u64) -> Result<()> {
+        if id.is_empty() || id != self.client_id || now >= self.expires_at {
+            return Err(OAuthError::InvalidClient);
+        }
+        if !self
+            .redirect_uris
+            .iter()
+            .any(|uri| matches_redirect_uri(uri, callback))
         {
             return Err(OAuthError::InvalidRedirectUri);
         }

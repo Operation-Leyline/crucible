@@ -191,7 +191,6 @@ impl Default for DcrPolicy {
 pub struct DcrRegistrationRequest {
     pub client_name: Option<String>,
     pub redirect_uris: Vec<String>,
-    #[serde(default, deserialize_with = "auth_method")]
     pub token_endpoint_auth_method: Option<String>,
     pub grant_types: Option<Vec<String>>,
     pub response_types: Option<Vec<String>>,
@@ -310,9 +309,4 @@ impl OAuthError {
             _ => StatusCode::BAD_REQUEST,
         }
     }
-}
-
-// An explicit null is not the public-client authentication method "none".
-fn auth_method<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(d).map(Some)
 }

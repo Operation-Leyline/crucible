@@ -216,9 +216,21 @@ impl crate::CimdStore for MemoryOAuthStore {
     async fn get_cimd(&self, id: &str) -> StoreResult<Option<crate::CimdEntry>> {
         Ok(self.lock()?.cimd.get(id).cloned())
     }
-    async fn put_cimd(&self, id: &str, entry: crate::CimdEntry) -> StoreResult<()> {
-        self.lock()?.cimd.insert(id.to_owned(), entry);
-        Ok(())
+    async fn put_cimd(
+        &self,
+        id: &str,
+        now: u64,
+        entry: crate::CimdEntry,
+    ) -> StoreResult<crate::CimdEntry> {
+        let mut db = self.lock()?;
+        if let Some(winner) = db.cimd.get(id)
+            && now < winner.fresh_until
+            && (winner.client.is_some() || entry.client.is_none())
+        {
+            return Ok(winner.clone());
+        }
+        db.cimd.insert(id.to_owned(), entry.clone());
+        Ok(entry)
     }
 }
 

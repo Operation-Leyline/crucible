@@ -1,13 +1,14 @@
 use crate::{
     AuthorizeRequest, ClientKind, ClientRecord, GrantAuthorizer, OAuthCore, OAuthError, OAuthStore,
-    OAuthTokenVerifier, TokenRequest, crypto,
+    OAuthTokenVerifier, TokenRequest, client_metadata::ClientMetadata, crypto,
 };
 use crucible_server_runtime_rust::{
-    Body, Context, Hook, Job, Operations, Prepare, Protocol, ProtocolMatch, Response,
+    Body, Context, Hook, Job, Operations, Prepare, Protocol, ProtocolMatch, Resolution, Response,
     protocol::{Answers, Invocation},
 };
 use crucible_wire::text::percent_decode;
 use http::{HeaderName, HeaderValue, Method, StatusCode, header, request::Parts};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{net::SocketAddr, sync::Arc};
 use url::Url;
@@ -110,18 +111,14 @@ impl<S: OAuthStore> OAuthServer<S> {
             if !matches!(req.method, Method::GET | Method::HEAD) {
                 return Some(method_error("GET, HEAD"));
             }
-            let body = if req.method == Method::HEAD {
-                Body::empty()
-            } else {
-                Body::from(self.metadata.clone())
-            };
+            // The runtime records the GET length before stripping HEAD bodies.
             job.context().set_attribute(PublicMetadata);
             return Some(
                 http::Response::builder()
                     .header(header::CONTENT_TYPE, JSON)
                     .header(header::CACHE_CONTROL, "public, max-age=3600")
                     .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-                    .body(body)
+                    .body(Body::from(self.metadata.clone()))
                     .unwrap(),
             );
         }
@@ -158,9 +155,9 @@ impl<S: OAuthStore> OAuthServer<S> {
                     .trim()
                     .eq_ignore_ascii_case(media)
         }) {
-            return Some(error(
+            return Some(json_response(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                OAuthError::InvalidRequest,
+                json!({"error":"invalid_request","error_description":format!("Expected Content-Type {media}")}),
             ));
         }
         None
@@ -173,13 +170,41 @@ impl<S: OAuthStore> OAuthServer<S> {
                 .uri
                 .query()
                 .ok_or(OAuthError::InvalidRequest)?;
-            let request: AuthorizeRequest = serde_json::from_value(params(query.as_bytes())?)
-                .map_err(|_| OAuthError::InvalidRequest)?;
-            let client = self.client(&request.client_id).await?;
-            let tx = self.core.authorize_start(&client, request).await?;
+            let fields = params(query.as_bytes())?;
+            let id = fields["client_id"]
+                .as_str()
+                .ok_or(OAuthError::InvalidClient)?;
+            let client = self.client(id).await?;
+            let result = match AuthorizeRequest::deserialize(&fields) {
+                Ok(req) => self.core.authorize_start(&client, req).await,
+                Err(_) => Err(OAuthError::InvalidRequest),
+            };
+            let location = match result {
+                Ok(tx) => tx.redirect_url,
+                Err(err) => {
+                    // Only return errors to an independently verified callback.
+                    // This also covers requests missing other required fields.
+                    let callback = fields["redirect_uri"]
+                        .as_str()
+                        .ok_or(OAuthError::InvalidRedirectUri)?;
+                    client.validate_callback(id, callback, self.core.clock.now())?;
+                    let mut url =
+                        Url::parse(callback).map_err(|_| OAuthError::InvalidRedirectUri)?;
+                    url.query_pairs_mut().append_pair("error", err.code());
+                    if let Some(state) = fields["state"].as_str() {
+                        if state.len() > 1024 {
+                            return Err(OAuthError::InvalidRequest);
+                        }
+                        url.query_pairs_mut().append_pair("state", state);
+                    }
+                    url.query_pairs_mut()
+                        .append_pair("iss", &self.core.config.issuer);
+                    url
+                }
+            };
             return Ok(http::Response::builder()
                 .status(StatusCode::FOUND)
-                .header(header::LOCATION, tx.redirect_url.as_str())
+                .header(header::LOCATION, location.as_str())
                 .header(header::REFERRER_POLICY, "no-referrer")
                 .body(Body::empty())
                 .unwrap());
@@ -192,7 +217,7 @@ impl<S: OAuthStore> OAuthServer<S> {
             if job.body().iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
                 return Err(OAuthError::InvalidClientMetadata);
             }
-            let req = serde_json::from_slice(job.body())
+            let metadata: ClientMetadata = serde_json::from_slice(job.body())
                 .map_err(|_| OAuthError::InvalidClientMetadata)?;
             // Only the host's socket peer is trusted. Proxies and serverless
             // hosts can apply a more specific policy at the edge.
@@ -202,7 +227,10 @@ impl<S: OAuthStore> OAuthServer<S> {
                 .get::<SocketAddr>()
                 .map(|a| a.ip().to_string())
                 .unwrap_or_else(|| "unknown".into());
-            let registration = self.core.register_dcr(req, &key).await?;
+            let registration = self
+                .core
+                .register_dcr(metadata.into_registration(), &key)
+                .await?;
             return Ok(json_response(StatusCode::CREATED, json!(registration)));
         }
         let form = params(job.body())?;
@@ -283,6 +311,7 @@ impl<S: OAuthStore> Protocol for OAuthServer<S> {
             "token_endpoint":format!("{origin}{TOKEN}"), "revocation_endpoint":format!("{origin}{REVOKE}"),
             "response_types_supported":["code"], "grant_types_supported":["authorization_code","refresh_token"],
             "code_challenge_methods_supported":["S256"], "token_endpoint_auth_methods_supported":["none"],
+            "revocation_endpoint_auth_methods_supported": ["none"],
             "authorization_response_iss_parameter_supported":true,
         });
         if !config.scopes.is_empty() {
@@ -330,8 +359,17 @@ impl<S: OAuthStore> Protocol for OAuthServer<S> {
         Hook::Ready(Ok(()))
     }
 
-    fn write(&self, _: &Job, _: &Answers<'_>) -> Response {
-        error(StatusCode::INTERNAL_SERVER_ERROR, OAuthError::ServerError)
+    fn write(&self, job: &Job, _: &Answers<'_>) -> Response {
+        match job.resolution() {
+            Some(Resolution::Rejected(_)) => {
+                error(StatusCode::BAD_REQUEST, OAuthError::InvalidRequest)
+            }
+            Some(Resolution::Framework(err)) if err.status() < 500 => error(
+                StatusCode::from_u16(err.status()).unwrap(),
+                OAuthError::InvalidRequest,
+            ),
+            _ => error(StatusCode::INTERNAL_SERVER_ERROR, OAuthError::ServerError),
+        }
     }
 
     fn decorate_response(&self, response: &mut Response) {

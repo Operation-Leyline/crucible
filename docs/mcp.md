@@ -403,7 +403,7 @@ catch-all routes. The public issuer determines the endpoint origin.
 |---|---|
 | GET or HEAD `/.well-known/oauth-authorization-server` | Public [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414.html#section-3.1) discovery. For issuer `https://api.example.com/tenant` append `/tenant` to this path. |
 | POST `/oauth/register` | Optional public-client registration with a JSON object. Defaults limit the name to 128 characters and callbacks to five. The rate limiter receives the socket peer IP or `unknown` when unavailable, including on Lambda. Apply per-caller limits at a trusted edge behind proxies. |
-| GET `/oauth/authorize` | Supply `response_type=code`, client ID, registered redirect URI, resource, scope, S256 challenge and optional state. Invalid clients and callbacks receive a direct 400. Success redirects to the console with a ten-minute transaction. |
+| GET `/oauth/authorize` | Supply `response_type=code`, client ID, registered redirect URI, resource, scope, S256 challenge and optional state. Invalid clients and callbacks receive a direct 400. After callback verification, errors such as invalid scope redirect with the error, issuer and supplied state. Success redirects to the console with a ten-minute transaction. |
 | POST `/oauth/token` | Form-encoded `authorization_code` with client ID and verifier, or `refresh_token`. Store the replacement refresh token before the next use. Reuse revokes the entire family, including live five-minute access tokens. |
 | POST `/oauth/revoke` | Form-encoded `token`, optionally `client_id`. Known and unknown tokens both get 200. Retry a 503 as described in [RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.2.1). |
 
@@ -453,7 +453,10 @@ the original secret. Use strongly consistent base-table reads in one Region.
 [DynamoDB TTL deletion is asynchronous](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html).
 Check `now < expires_at` on use. Keep the refresh idle deadline separate from
 its cleanup TTL. Use `attribute_not_exists(pk)` for inserts except replaceable
-CIMD entries. Use [transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html)
+CIMD entries. For CIMD writes, require an absent or stale item. A positive
+result may also replace a negative one. On a condition failure return the
+fresh winner so a concurrent timeout cannot discard valid metadata.
+Use [transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html)
 for the following changes.
 
 1. Delete TX with `expires_at > :now` and put CODE atomically on approval.

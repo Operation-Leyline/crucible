@@ -44,7 +44,7 @@ crucible-auth = { version = "=0.10.1", path = "../crucible-auth", optional = tru
 crucible-server-runtime-rust = { version = "=0.10.1", path = "../crucible-server-runtime-rust", default-features = false, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt", "io-util", "net"] }
+tokio = { version = "1", features = ["macros", "rt", "io-util", "net", "test-util"] }
 
 [dev-dependencies]
 futures-executor = "0.3"

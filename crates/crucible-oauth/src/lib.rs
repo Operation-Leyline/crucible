@@ -35,3 +35,6 @@ pub use cimd::{CimdEntry, CimdPolicy, CimdStore};
 mod server;
 #[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 pub use server::OAuthServer;
+
+#[cfg(all(any(feature = "server", feature = "cimd"), not(target_arch = "wasm32")))]
+mod client_metadata;

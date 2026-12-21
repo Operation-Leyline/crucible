@@ -227,7 +227,29 @@ async fn exercise(
     assert_eq!(meta["code_challenge_methods_supported"], json!(["S256"]));
     assert_eq!(meta["authorization_response_iss_parameter_supported"], true);
     assert_eq!(meta["client_id_metadata_document_supported"], true);
-    assert!(payload(&host.send("HEAD", METADATA, json!({}), "", 200).await).is_null());
+    assert_eq!(
+        meta["revocation_endpoint_auth_methods_supported"],
+        json!(["none"])
+    );
+    let head = host.send("HEAD", METADATA, json!({}), "", 200).await;
+    assert!(payload(&head).is_null());
+    assert_eq!(
+        head["headers"]["content-length"],
+        discovery["body"].as_str().unwrap().len().to_string()
+    );
+    for (method, headers) in [("PUT", "Content-Type"), ("POST", "Content-Type, X-Example")] {
+        host.send(
+            "OPTIONS",
+            "/oauth/token",
+            json!({
+                "origin":ORIGIN,"access-control-request-method":method,
+                "access-control-request-headers":headers
+            }),
+            "",
+            403,
+        )
+        .await;
+    }
 
     for (path, media) in [
         ("/oauth/register", JSON),
@@ -256,7 +278,8 @@ async fn exercise(
             403,
         )
         .await;
-        host.post(path, "text/plain", "bad", 415).await;
+        let wrong = host.post(path, "text/plain", "bad", 415).await;
+        assert!(wrong["error_description"].as_str().unwrap().contains(media));
         let oversized = format!(
             "token=unknown&grant_type=password&pad={}",
             "x".repeat(16385)
@@ -285,6 +308,9 @@ async fn exercise(
         json!({"error":"unsupported_grant_type"})
     );
     let registration = json!({"client_name":"Weather client","redirect_uris":[CALLBACK],"token_endpoint_auth_method":"none"}).to_string();
+    let invalid = json!({"redirect_uris":[CALLBACK],"token_endpoint_auth_method":null});
+    host.post("/oauth/register", JSON, &invalid.to_string(), 400)
+        .await;
     let client = host.post("/oauth/register", JSON, &registration, 201).await;
     host.post("/oauth/register", JSON, &registration, 429).await;
     let id = client["client_id"].as_str().unwrap();
@@ -298,6 +324,20 @@ async fn exercise(
     ] {
         host.get(&bad, 400).await;
     }
+    let invalid_scope = path.replace("weather%2Fmcp", "forbidden");
+    let invalid = host.get(&invalid_scope, 302).await;
+    let callback = Url::parse(invalid["headers"]["location"].as_str().unwrap()).unwrap();
+    assert_eq!(callback.origin().ascii_serialization(), ORIGIN);
+    assert_eq!(param(&callback, "error"), "invalid_scope");
+    assert_eq!(param(&callback, "state"), "one & two");
+    assert_eq!(param(&callback, "iss"), ISSUER);
+    assert_eq!(invalid["headers"]["referrer-policy"], "no-referrer");
+    host.get(
+        &invalid_scope.replace("client.example", "evil.example"),
+        400,
+    )
+    .await;
+
     // Cache freshness controls lookup only. Consent retains its full lifetime.
     let cached = host.get(&authorization(CLIENT_URL, CALLBACK), 302).await;
     let consent = Url::parse(cached["headers"]["location"].as_str().unwrap()).unwrap();
@@ -335,6 +375,23 @@ async fn exercise(
     let exchange = format!(
         "grant_type=authorization_code&client_id={id}&code={code}&code_verifier={VERIFIER}&redirect_uri={CALLBACK}&resource={RESOURCE}"
     );
+    for auth in ["client_secret", "client_assertion"] {
+        let invalid = format!("{exchange}&{auth}=secret");
+        assert_eq!(
+            host.post("/oauth/token", FORM, &invalid, 400).await,
+            json!({"error":"invalid_client"})
+        );
+    }
+    let basic = host
+        .send(
+            "POST",
+            "/oauth/token",
+            json!({"authorization":"Basic dGVzdA==","content-type":FORM}),
+            &exchange,
+            400,
+        )
+        .await;
+    assert_eq!(payload(&basic), json!({"error":"invalid_client"}));
     let first = host.post("/oauth/token", FORM, &exchange, 200).await;
     assert_eq!(first["expires_in"], 300);
     let token = first["access_token"].as_str().unwrap();
@@ -395,6 +452,7 @@ async fn run(lambda: bool) {
     store
         .put_cimd(
             CLIENT_URL,
+            100,
             CimdEntry {
                 client: Some(ClientRecord {
                     client_id: CLIENT_URL.into(),
@@ -479,4 +537,46 @@ async fn http_public_client() {
 #[tokio::test]
 async fn lambda_public_client() {
     run(true).await
+}
+
+#[tokio::test]
+async fn admission_caps_the_stream_before_transport_middleware_reads() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use crucible_server_runtime_rust::{Hook, Job, Middleware};
+    use futures_util::{StreamExt, stream};
+
+    struct ReadBody;
+    impl Middleware for ReadBody {
+        fn before<'a>(
+            &'a self,
+            job: &'a mut Job,
+        ) -> Hook<'a, crucible_server_runtime_rust::Result<()>> {
+            Hook::wait(job.read_body())
+        }
+    }
+    let core = OAuthCore::new(
+        Arc::new(MemoryOAuthStore::default()),
+        OAuthConfig::new(ISSUER, "https://console.example/consent".parse().unwrap()),
+    );
+    let app = weather_service::builder(Arc::new(MemoryCities::default()))
+        .protocol(OAuthServer::new(Arc::new(core)))
+        .middleware(ReadBody)
+        .build()
+        .unwrap();
+    let chunks = stream::iter([Ok::<_, std::io::Error>(vec![b'x'; 16 * 1024 + 1])])
+        .chain(stream::once(async { panic!("read past the OAuth limit") }));
+    let req = Request::post("/oauth/token")
+        .header("content-type", FORM)
+        .body(Body::from_stream(chunks))
+        .unwrap();
+    let response = app.handle(req).await;
+    assert_eq!(response.status(), 400);
+    let bytes = to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!({"error":"invalid_request"})
+    );
 }

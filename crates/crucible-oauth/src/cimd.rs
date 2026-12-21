@@ -1,7 +1,7 @@
 //! Client ID Metadata Documents for public clients.
 use crate::{
-    ClientKind, ClientRecord, Clock, DcrPolicy, DcrRegistrationRequest, OAuthError, OAuthStore,
-    StoreResult,
+    ClientKind, ClientRecord, Clock, DcrPolicy, OAuthError, OAuthStore, StoreResult,
+    client_metadata::ClientMetadata,
 };
 use async_trait::async_trait;
 use http::{HeaderMap, header};
@@ -29,7 +29,9 @@ pub struct CimdEntry {
 #[async_trait]
 pub trait CimdStore: OAuthStore {
     async fn get_cimd(&self, id: &str) -> StoreResult<Option<CimdEntry>>;
-    async fn put_cimd(&self, id: &str, entry: CimdEntry) -> StoreResult<()>;
+    /// Atomically install and return this result, or return a fresh winning
+    /// entry. A success can replace a negative entry, never the reverse.
+    async fn put_cimd(&self, id: &str, now: u64, entry: CimdEntry) -> StoreResult<CimdEntry>;
 }
 
 pub struct CimdPolicy {
@@ -98,9 +100,8 @@ impl CimdPolicy {
                     .await
                     .ok()
                     .flatten();
-                let entry = cache_entry(result, clock.now());
-                store.put_cimd(id, entry.clone()).await?;
-                entry
+                let now = clock.now();
+                store.put_cimd(id, now, cache_entry(result, now)).await?
             }
         };
         entry
@@ -217,13 +218,6 @@ fn pinned_client(host: &str, addrs: &[SocketAddr]) -> Option<reqwest::Client> {
         .ok()
 }
 
-#[derive(Deserialize)]
-struct Metadata {
-    client_id: String,
-    #[serde(flatten)]
-    registration: DcrRegistrationRequest,
-}
-
 async fn document(mut response: reqwest::Response, id: &str) -> Option<(ClientRecord, u64)> {
     if response.status() != 200 {
         return None;
@@ -248,18 +242,16 @@ async fn document(mut response: reqwest::Response, id: &str) -> Option<(ClientRe
         }
         bytes.extend_from_slice(&chunk);
     }
-    let Metadata {
-        client_id,
-        registration,
-    } = serde_json::from_slice(&bytes).ok()?;
-    if client_id != id {
+    let metadata: ClientMetadata = serde_json::from_slice(&bytes).ok()?;
+    if metadata.client_id.as_deref() != Some(id) {
         return None;
     }
+    let registration = metadata.into_registration();
     registration.validate(&DcrPolicy::default()).ok()?;
     Some((
         ClientRecord {
             kind: ClientKind::Cimd,
-            client_id,
+            client_id: id.to_owned(),
             client_name: registration.client_name,
             redirect_uris: registration.redirect_uris,
             // The grant TTL bounds each session. Metadata freshness only gates new requests.
@@ -429,9 +421,7 @@ mod tests {
         assert!(mock(302, JSON, valid.clone()).await.is_none());
         assert!(mock(200, "text/html", valid.clone()).await.is_none());
         let exact = format!("{valid}{}", " ".repeat(MAX_BYTES - valid.len()));
-        let (record, ttl) = mock(200, "application/json; charset=utf-8", exact.clone())
-            .await
-            .unwrap();
+        let (record, ttl) = mock(200, JSON, exact.clone()).await.unwrap();
         assert_eq!(record.client_id, ID);
         assert_eq!(ttl, 701);
         assert!(mock(200, JSON, format!("{exact} ")).await.is_none());
@@ -456,6 +446,57 @@ mod tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn timeout_is_negative_cached_and_cannot_displace_a_concurrent_success() {
+        let policy = CimdPolicy::allow_any_https_host();
+        let clock = ManualClock::new(10);
+        let store = MemoryOAuthStore::default();
+        let start = tokio::time::Instant::now();
+        let timeout = policy
+            .resolve_with(&store, &clock, ID, async |_| std::future::pending().await)
+            .await;
+        assert_eq!(timeout.unwrap_err(), OAuthError::InvalidClient);
+        assert!(start.elapsed() >= super::TIMEOUT);
+        let negative = store.get_cimd(ID).await.unwrap().unwrap();
+        assert!(negative.client.is_none());
+        assert_eq!(negative.fresh_until, 70);
+
+        clock.advance(60);
+        let slow = policy.resolve_with(&store, &clock, ID, async |_| std::future::pending().await);
+        let fast = policy.resolve_with(&store, &clock, ID, async |_| Some((record(), 600)));
+        let (late, winner) = tokio::join!(biased; slow,fast);
+        assert_eq!(winner.unwrap().client_id, ID);
+        assert_eq!(late.unwrap().client_id, ID);
+        assert_eq!(store.get_cimd(ID).await.unwrap().unwrap().fresh_until, 670);
+    }
+
+    #[tokio::test]
+    async fn reject_before_store_and_propagate_read_errors_before_dns() {
+        let store = crate::memory_store::tests::unavailable();
+        let policy = CimdPolicy::allowlist(["https://client.example/"]).unwrap();
+        for (id, expected) in [
+            (ID, OAuthError::TemporarilyUnavailable),
+            ("https://other.example/doc", OAuthError::InvalidClient),
+        ] {
+            let result = policy
+                .resolve_with(store.as_ref(), &ManualClock::new(10), id, async |_| {
+                    panic!("unexpected fetch")
+                })
+                .await;
+            assert_eq!(result.unwrap_err(), expected);
+        }
+    }
+
+    fn record() -> ClientRecord {
+        ClientRecord {
+            client_id: ID.into(),
+            kind: ClientKind::Cimd,
+            client_name: None,
+            redirect_uris: vec!["https://client.example/cb".into()],
+            expires_at: u64::MAX,
+        }
+    }
+
     #[tokio::test]
     async fn policy_precedes_cache_and_network_and_expired_entries_are_replaced() {
         let policy = CimdPolicy::allow_any_https_host();
@@ -464,18 +505,7 @@ mod tests {
         let clock = ManualClock::new(10);
         for (max_age, ttl) in [(0, 300), (600, 600), (1000000, 86400)] {
             let record = policy
-                .resolve_with(&store, &clock, ID, async |_| {
-                    Some((
-                        ClientRecord {
-                            client_id: ID.into(),
-                            kind: ClientKind::Cimd,
-                            client_name: None,
-                            redirect_uris: vec!["https://client.example/cb".into()],
-                            expires_at: u64::MAX,
-                        },
-                        max_age,
-                    ))
-                })
+                .resolve_with(&store, &clock, ID, async |_| Some((record(), max_age)))
                 .await
                 .unwrap();
             assert_eq!(record.expires_at, u64::MAX);
