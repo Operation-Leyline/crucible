@@ -371,6 +371,32 @@ async fn exercise(
             json!({"error":"invalid_client"})
         );
     }
+    for (auth, fields) in [
+        (
+            json!({"authorization":"Basic dGVzdA==","content-type":FORM}),
+            "client_secret=s",
+        ),
+        (
+            json!({"authorization":"Basic dGVzdA==","content-type":FORM}),
+            "client_assertion=a",
+        ),
+        (
+            json!({"content-type":FORM}),
+            "client_secret=s&client_assertion=a",
+        ),
+    ] {
+        let response = host
+            .send(
+                "POST",
+                "/oauth/token",
+                auth,
+                &format!("{exchange}&{fields}"),
+                400,
+            )
+            .await;
+        assert_eq!(payload(&response), json!({"error":"invalid_request"}));
+        assert!(response["headers"]["www-authenticate"].is_null());
+    }
     for scheme in ["Basic", "Bearer"] {
         let denied = host
             .send(
@@ -657,6 +683,7 @@ async fn middleware_client_errors_keep_their_status_in_the_oauth_envelope() {
     let core = Arc::new(core);
     for (err, status) in [
         (FrameworkError::UnknownOperation, 404),
+        (FrameworkError::Unauthenticated, 401),
         (
             FrameworkError::MethodNotAllowed {
                 allowed: vec!["GET", "HEAD"],
@@ -675,6 +702,9 @@ async fn middleware_client_errors_keep_their_status_in_the_oauth_envelope() {
             .unwrap();
         let response = app.handle(req).await;
         assert_eq!(response.status(), status);
+        if status == 401 {
+            assert_eq!(response.headers()["www-authenticate"], "Bearer");
+        }
         if status == 405 {
             assert_eq!(response.headers()["allow"], "GET, HEAD");
         }

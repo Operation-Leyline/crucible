@@ -430,7 +430,9 @@ The fetcher validates all DNS answers, [pins the addresses](https://docs.rs/reqw
 and disables proxies and redirects. It allows two seconds to connect and
 three seconds per fetch, and reads up to 16 KiB of JSON. A policy shares
 16 fetch slots across cache misses. Requests for the same URL wait for the
-first fetch and recheck storage. A slot wait over three seconds returns 503. Cache successful
+first fetch and recheck storage. A slot wait over three seconds returns 503
+if the cache is still empty. A system DNS lookup that outlives the deadline
+keeps its slot until it finishes and cannot initiate a connection. Cache successful
 lookups for the advertised max-age (one hour by default), bounded to five
 minutes through 24 hours, and failures for one minute. Cache expiry requires
 a fresh document for new authorizations. It does not shorten existing grants.

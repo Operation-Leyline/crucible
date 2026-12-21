@@ -257,7 +257,13 @@ impl<S: OAuthStore> OAuthServer<S> {
             Some("authorization_code" | "refresh_token") => {}
             _ => return Err(OAuthError::UnsupportedGrantType),
         }
-        if job.request().headers.contains_key(header::AUTHORIZATION) {
+        let header_auth = job.request().headers.contains_key(header::AUTHORIZATION);
+        let secret = form.get("client_secret").is_some();
+        let assertion = form.get("client_assertion").is_some();
+        if (header_auth && (secret || assertion)) || (secret && assertion) {
+            return Err(OAuthError::InvalidRequest);
+        }
+        if header_auth {
             // RFC 6749 §5.2. Reflect only the scheme, never credentials.
             let scheme = single(job.request(), header::AUTHORIZATION)
                 .and_then(|value| value.split_once(' '))
@@ -272,7 +278,7 @@ impl<S: OAuthStore> OAuthServer<S> {
                 .insert(header::WWW_AUTHENTICATE, challenge);
             return Ok(response);
         }
-        if form.get("client_secret").is_some() || form.get("client_assertion").is_some() {
+        if secret || assertion {
             return Err(OAuthError::InvalidClient);
         }
         let request = serde_json::from_value(form).map_err(|_| OAuthError::InvalidRequest)?;
@@ -386,6 +392,15 @@ impl<S: OAuthStore> Protocol for OAuthServer<S> {
         match job.resolution() {
             Some(Resolution::Rejected(_)) => {
                 error(StatusCode::BAD_REQUEST, OAuthError::InvalidRequest)
+            }
+            Some(Resolution::Framework(FrameworkError::Unauthenticated)) => {
+                // Transport middleware can reject before any modeled operation
+                // is selected. Mirror the runtime's default bearer challenge.
+                let mut response = error(StatusCode::UNAUTHORIZED, OAuthError::InvalidRequest);
+                response
+                    .headers_mut()
+                    .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+                response
             }
             Some(Resolution::Framework(FrameworkError::MethodNotAllowed { allowed })) => {
                 let mut response =

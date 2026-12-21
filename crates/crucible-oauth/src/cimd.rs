@@ -9,8 +9,10 @@ use serde::{Deserialize, Serialize};
 use std::{
     hash::{BuildHasher, RandomState},
     net::{IpAddr, SocketAddr},
+    sync::Arc,
     time::Duration,
 };
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use url::Url;
 
 const TIMEOUT: Duration = Duration::from_secs(3);
@@ -39,7 +41,7 @@ pub struct CimdPolicy {
     prefixes: Option<Vec<Url>>,
     // A fixed set of keyed locks coalesces misses without retaining one
     // synchronization object per attacker-controlled URL.
-    slots: [tokio::sync::Mutex<()>; 16],
+    slots: [Arc<Mutex<()>>; 16],
     hash: RandomState,
 }
 
@@ -96,7 +98,10 @@ impl CimdPolicy {
         clock: &dyn Clock,
         id: &str,
     ) -> Result<ClientRecord, OAuthError> {
-        self.resolve_with(store, clock, id, fetch).await
+        self.resolve_with(store, clock, id, async |url, slot| {
+            fetch(url, slot, lookup, pinned_client).await
+        })
+        .await
     }
 
     async fn resolve_with(
@@ -104,7 +109,7 @@ impl CimdPolicy {
         store: &dyn CimdStore,
         clock: &dyn Clock,
         id: &str,
-        load: impl AsyncFnOnce(Url) -> Option<(ClientRecord, u64)>,
+        load: impl AsyncFnOnce(Url, Arc<OwnedMutexGuard<()>>) -> Option<(ClientRecord, u64)>,
     ) -> Result<ClientRecord, OAuthError> {
         let url = self.allowed(id).ok_or(OAuthError::InvalidClient)?;
         let cached = async || -> Result<_, OAuthError> {
@@ -118,14 +123,14 @@ impl CimdPolicy {
         }
 
         let index = self.hash.hash_one(id) as usize % self.slots.len();
-        let _guard = tokio::time::timeout(TIMEOUT, self.slots[index].lock())
-            .await
-            .map_err(|_| OAuthError::TemporarilyUnavailable)?;
-        // A concurrent lookup may have installed either kind of result.
+        let guard = tokio::time::timeout(TIMEOUT, self.slots[index].clone().lock_owned()).await;
+        // A concurrent lookup may have installed either kind of result,
+        // including while we were waiting behind other readers.
         if let Some(hit) = cached().await? {
             return hit.client_for(id);
         }
-        let result = tokio::time::timeout(TIMEOUT, load(url))
+        let slot = Arc::new(guard.map_err(|_| OAuthError::TemporarilyUnavailable)?);
+        let result = tokio::time::timeout(TIMEOUT, load(url, slot.clone()))
             .await
             .ok()
             .flatten();
@@ -222,20 +227,33 @@ fn valid_addresses(addrs: &[SocketAddr]) -> bool {
     !addrs.is_empty() && addrs.iter().all(|a| public(a.ip()))
 }
 
-async fn fetch(url: Url) -> Option<(ClientRecord, u64)> {
+async fn lookup(host: String, port: u16) -> Option<Vec<SocketAddr>> {
+    Some(tokio::net::lookup_host((host, port)).await.ok()?.collect())
+}
+
+async fn fetch<F>(
+    url: Url,
+    slot: Arc<OwnedMutexGuard<()>>,
+    resolve: impl FnOnce(String, u16) -> F,
+    connect: impl FnOnce(&str, &[SocketAddr]) -> Option<reqwest::Client>,
+) -> Option<(ClientRecord, u64)>
+where
+    F: Future<Output = Option<Vec<SocketAddr>>> + Send + 'static,
+{
     let host = url.domain()?;
-    let addrs: Vec<_> = tokio::net::lookup_host((host, url.port_or_known_default()?))
-        .await
-        .ok()?
-        .collect();
+    let lookup = resolve(host.to_owned(), url.port_or_known_default()?);
+    // Tokio's system resolver can keep blocking after our deadline. Keep
+    // its slot until it finishes. Only the caller can start the connection.
+    let addrs = tokio::spawn(async move {
+        let _slot = slot;
+        lookup.await
+    })
+    .await
+    .ok()??;
     if !valid_addresses(&addrs) {
         return None;
     }
-    let response = pinned_client(host, &addrs)?
-        .get(url.clone())
-        .send()
-        .await
-        .ok()?;
+    let response = connect(host, &addrs)?.get(url.clone()).send().await.ok()?;
     document(response, url.as_str()).await
 }
 
@@ -315,7 +333,7 @@ fn max_age(headers: &HeaderMap) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        CimdPolicy, CimdStore, MAX_BYTES, document, pinned_client, public, valid_addresses,
+        CimdPolicy, CimdStore, MAX_BYTES, document, fetch, pinned_client, public, valid_addresses,
     };
     use crate::{ClientKind, ClientRecord, ManualClock, MemoryOAuthStore, OAuthError};
     use serde_json::{Value, json};
@@ -407,6 +425,75 @@ mod tests {
         assert!(public("::ffff:8.8.8.8".parse().unwrap()));
     }
 
+    #[tokio::test]
+    async fn mixed_dns_answer_never_reaches_the_connector() {
+        let policy = CimdPolicy::allowlist(["https://client.example/"]).unwrap();
+        let store = MemoryOAuthStore::default();
+        let (observed, mut lookup) = tokio::sync::oneshot::channel();
+        let result = policy
+            .resolve_with(&store, &ManualClock::new(0), ID, async |url, slot| {
+                fetch(
+                    url,
+                    slot,
+                    async move |host, port| {
+                        observed.send((host, port)).unwrap();
+                        Some(vec![
+                            "8.8.8.8:443".parse().unwrap(),
+                            "192.0.2.1:443".parse().unwrap(),
+                        ])
+                    },
+                    |_, _| panic!("mixed answer reached connector"),
+                )
+                .await
+            })
+            .await;
+        assert_eq!(result.unwrap_err(), OAuthError::InvalidClient);
+        assert_eq!(
+            lookup.try_recv().unwrap(),
+            ("client.example".to_owned(), 443)
+        );
+        assert!(store.get_cimd(ID).await.unwrap().unwrap().client.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timeout_holds_slot_until_resolver_finishes_without_connecting() {
+        let policy = CimdPolicy::allow_any_https_host();
+        let store = MemoryOAuthStore::default();
+        let (finish, pending) = tokio::sync::oneshot::channel();
+        let result = policy
+            .resolve_with(&store, &ManualClock::new(0), ID, async |url, slot| {
+                fetch(
+                    url,
+                    slot,
+                    async move |_, _| {
+                        pending.await.unwrap();
+                        Some(vec!["8.8.8.8:443".parse().unwrap()])
+                    },
+                    |_, _| panic!("late DNS response reached connector"),
+                )
+                .await
+            })
+            .await;
+        assert_eq!(result.unwrap_err(), OAuthError::InvalidClient);
+        let busy = || {
+            policy
+                .slots
+                .iter()
+                .filter(|slot| slot.try_lock().is_err())
+                .count()
+        };
+        assert_eq!(busy(), 1);
+        finish.send(()).unwrap();
+        for slot in &policy.slots {
+            drop(
+                tokio::time::timeout(std::time::Duration::from_secs(1), slot.lock())
+                    .await
+                    .unwrap(),
+            );
+        }
+        assert_eq!(busy(), 0);
+    }
+
     fn metadata() -> Value {
         json!({"client_id":ID,"redirect_uris":["https://client.example/cb"]})
     }
@@ -492,7 +579,9 @@ mod tests {
         let store = MemoryOAuthStore::default();
         let start = tokio::time::Instant::now();
         let timeout = policy
-            .resolve_with(&store, &clock, ID, async |_| std::future::pending().await)
+            .resolve_with(&store, &clock, ID, async |_, _| {
+                std::future::pending().await
+            })
             .await;
         assert_eq!(timeout.unwrap_err(), OAuthError::InvalidClient);
         assert!(start.elapsed() >= super::TIMEOUT);
@@ -501,10 +590,12 @@ mod tests {
         assert_eq!(negative.fresh_until, 70);
 
         clock.advance(60);
-        let slow = policy.resolve_with(&store, &clock, ID, async |_| std::future::pending().await);
+        let slow = policy.resolve_with(&store, &clock, ID, async |_, _| {
+            std::future::pending().await
+        });
         // Separate instances still race across processes.
         let other = CimdPolicy::allow_any_https_host();
-        let fast = other.resolve_with(&store, &clock, ID, async |_| Some((record(), 600)));
+        let fast = other.resolve_with(&store, &clock, ID, async |_, _| Some((record(), 600)));
         let (late, winner) = tokio::join!(biased; slow,fast);
         assert_eq!(winner.unwrap().client_id, ID);
         assert_eq!(late.unwrap().client_id, ID);
@@ -520,7 +611,7 @@ mod tests {
             ("https://other.example/doc", OAuthError::InvalidClient),
         ] {
             let result = policy
-                .resolve_with(store.as_ref(), &ManualClock::new(10), id, async |_| {
+                .resolve_with(store.as_ref(), &ManualClock::new(10), id, async |_, _| {
                     panic!("unexpected fetch")
                 })
                 .await;
@@ -533,25 +624,26 @@ mod tests {
         let store = MemoryOAuthStore::default();
         let clock = ManualClock::new(10);
         let policy = CimdPolicy::allow_any_https_host();
-        let first = policy.resolve_with(&store, &clock, ID, async |_| {
+        let first = policy.resolve_with(&store, &clock, ID, async |_, _| {
             tokio::task::yield_now().await;
             Some((record(), 600))
         });
-        let second = policy.resolve_with(&store, &clock, ID, async |_| panic!("duplicate fetch"));
+        let second =
+            policy.resolve_with(&store, &clock, ID, async |_, _| panic!("duplicate fetch"));
         let (first, second) = tokio::join!(biased;first,second);
         assert_eq!(first.unwrap().client_id, ID);
         assert_eq!(second.unwrap().client_id, ID);
 
         let _busy = policy.slots.each_ref().map(|slot| slot.try_lock().unwrap());
         let miss = policy
-            .resolve_with(&store, &clock, "https://other.example/doc", async |_| {
+            .resolve_with(&store, &clock, "https://other.example/doc", async |_, _| {
                 panic!("unbounded fetch")
             })
             .await;
         assert_eq!(miss.unwrap_err(), OAuthError::TemporarilyUnavailable);
         assert!(
             policy
-                .resolve_with(&store, &clock, ID, async |_| panic!())
+                .resolve_with(&store, &clock, ID, async |_, _| panic!())
                 .await
                 .is_ok()
         );
@@ -562,12 +654,12 @@ mod tests {
         let policy = CimdPolicy::allow_any_https_host();
         let store = MemoryOAuthStore::default();
         let clock = ManualClock::new(10);
-        let slow = policy.resolve_with(&store, &clock, ID, async |_| {
+        let slow = policy.resolve_with(&store, &clock, ID, async |_, _| {
             tokio::task::yield_now().await;
             Some((record(), 600))
         });
         let other = CimdPolicy::allow_any_https_host();
-        let failure = other.resolve_with(&store, &clock, ID, async |_| None);
+        let failure = other.resolve_with(&store, &clock, ID, async |_, _| None);
         let (success, failed) = tokio::join!(biased;slow,failure);
         assert_eq!(failed.unwrap_err(), OAuthError::InvalidClient);
         assert_eq!(success.unwrap().client_id, ID);
@@ -580,7 +672,7 @@ mod tests {
     async fn failed_cache_write_surfaces_after_a_valid_fetch() {
         let store = MemoryOAuthStore::default();
         let result = CimdPolicy::allow_any_https_host()
-            .resolve_with(&store, &ManualClock::new(10), ID, async |_| {
+            .resolve_with(&store, &ManualClock::new(10), ID, async |_, _| {
                 crate::memory_store::tests::poison(&store);
                 Some((record(), 600))
             })
@@ -615,20 +707,20 @@ mod tests {
         let clock = ManualClock::new(10);
         for (max_age, ttl) in [(0, 300), (600, 600), (1000000, 86400)] {
             let record = policy
-                .resolve_with(&store, &clock, ID, async |_| Some((record(), max_age)))
+                .resolve_with(&store, &clock, ID, async |_, _| Some((record(), max_age)))
                 .await
                 .unwrap();
             assert_eq!(record.expires_at, u64::MAX);
             clock.advance(ttl - 1);
             assert!(
                 policy
-                    .resolve_with(&store, &clock, ID, async |_| panic!())
+                    .resolve_with(&store, &clock, ID, async |_, _| panic!())
                     .await
                     .is_ok()
             );
             assert_eq!(
                 restricted
-                    .resolve_with(&store, &clock, ID, async |_| panic!())
+                    .resolve_with(&store, &clock, ID, async |_, _| panic!())
                     .await
                     .unwrap_err(),
                 OAuthError::InvalidClient
@@ -636,7 +728,7 @@ mod tests {
             clock.advance(1);
             assert!(
                 policy
-                    .resolve_with(&store, &clock, ID, async |_| None)
+                    .resolve_with(&store, &clock, ID, async |_, _| None)
                     .await
                     .is_err()
             );
@@ -644,7 +736,7 @@ mod tests {
             clock.advance(59);
             assert!(
                 policy
-                    .resolve_with(&store, &clock, ID, async |_| panic!())
+                    .resolve_with(&store, &clock, ID, async |_, _| panic!())
                     .await
                     .is_err()
             );
