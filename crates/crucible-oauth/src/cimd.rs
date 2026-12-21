@@ -420,6 +420,11 @@ mod tests {
         let valid = metadata().to_string();
         assert!(mock(302, JSON, valid.clone()).await.is_none());
         assert!(mock(200, "text/html", valid.clone()).await.is_none());
+        assert!(
+            mock(200, "application/json; charset=utf-8", valid.clone())
+                .await
+                .is_some()
+        );
         let exact = format!("{valid}{}", " ".repeat(MAX_BYTES - valid.len()));
         let (record, ttl) = mock(200, JSON, exact.clone()).await.unwrap();
         assert_eq!(record.client_id, ID);
