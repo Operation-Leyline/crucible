@@ -368,11 +368,16 @@ The client sends credentials only over an encrypted connection. When a request
 carries them and its address is `http`, the call returns `Error::Invalid`
 before anything is sent, naming the address and the setting. Credentials are
 the token from `Config::token` and any `Authorization` header, including one
-you set with `Config::header`, a header member or an interceptor. The client
-does not recognize other headers you set, such as `X-Api-Key`. The check runs
+you set with `Config::header`, a header member or an interceptor. The check runs
 after interceptors on every attempt, so it covers retries and an address an
 interceptor changed. A generated
 [channel client](../channels.md#the-rust-client) checks every connection.
+
+Pass an API key as the token, and this check protects it:
+`Config::token(Token::fixed(key))` sends `Authorization: Bearer KEY` to operations
+that take bearer authentication. The client does not recognize a key you put in
+another header such as `X-Api-Key`, in a cookie or in the URL, and sends it over
+plain `http`.
 
 This machine needs no setting: `localhost`, names under `.localhost`,
 `127.0.0.0/8` and `::1`. Services that call each other over plain `http`, for

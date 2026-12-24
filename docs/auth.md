@@ -191,7 +191,11 @@ beside a `JwtAuthenticator`, in either order: it claims only credentials with
 its prefix, so a JWT falls through to the JWT verifier without a store read.
 
 It serves the model's bearer scheme: keys are sent as
-`Authorization: Bearer KEY` or in the configured headers.
+`Authorization: Bearer KEY` or in the configured headers. Prefer the first form:
+generated clients send a key given as the token that way, and by default refuse it
+[over plain HTTP](clients/rust.md#credentials-over-plain-http) to another machine.
+They do not recognize a key in a header other than `Authorization`, in a cookie or
+in the URL, and can send it over plain `http`.
 
 ```rust
 use std::sync::Arc;
