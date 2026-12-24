@@ -107,13 +107,24 @@ version's section when it is prepared.
 - Support typed JSON-over-SSE response streams in generated R clients. (#389)
 - Generate typed Swift and Dart clients for server-response streams. (#389)
 
+### Changed
+
+- **Breaking:** Rust and TypeScript HTTP and channel clients refuse to send a
+  token or an `Authorization` header over an unencrypted connection, on every
+  attempt and reconnect, before anything is sent. **Services that call each
+  other over plain `http` with a token stop working** until they use `https` or
+  set `Config::allow_plaintext_credentials(true)` in Rust or
+  `allowPlaintextCredentials: true` in TypeScript. A Rust channel inherits the
+  setting from `Config`; a TypeScript channel has its own in `ChannelConfig`.
+  Addresses of this machine (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`)
+  stay allowed. See [Migration](#migration),
+  [Rust](docs/clients/rust.md#credentials-over-plain-http) and
+  [TypeScript](docs/clients/typescript.md#credentials-over-plain-http).
+
 ### Fixed
 
-- Generated TypeScript channel clients refuse to send a token over an
-  unencrypted connection, on the first connection and on every reconnect.
-  Use an `https` or `wss` address. Addresses of this machine (`localhost`,
-  `*.localhost`, `127.0.0.0/8`, `::1`) stay allowed over `http` and `ws`. See
-  [Channels](docs/channels.md#the-typescript-client).
+- Generated Rust channel clients no longer send the service's token to an
+  `anonymous` channel.
 - Escape a channel's path in the documentation of its generated TypeScript
   connect function. A path containing `*/` ended the comment, which broke the
   file or ran the rest of the path as code on import.
@@ -149,6 +160,15 @@ version's section when it is prepared.
   bindings, replace literals with `ToolDescriptor::new(name, operation, input_schema)`
   and `with_*` builders, and add `..` to patterns. See the
   [migration guide](docs/migrating.md#010x-to-0110).
+
+- **0.11.0** makes Rust and TypeScript clients refuse credentials over plain
+  `http` and `ws`, except to this machine. Before upgrading, find clients with a
+  token whose address starts with `http://`, such as one service calling another
+  inside a private network. Change the address to `https`, or set
+  `Config::allow_plaintext_credentials(true)` in Rust or
+  `allowPlaintextCredentials: true` in TypeScript. No shim can keep the old
+  default. Set it on each TypeScript channel too: channels do not inherit it
+  from the client. See the [migration guide](docs/migrating.md#010x-to-0110).
 
 ## [0.10.1] - 2026-12-02
 

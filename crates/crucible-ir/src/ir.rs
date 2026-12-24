@@ -602,6 +602,13 @@ impl Service {
         matches!(self.auth_schemes.get(scheme), Some(AuthScheme::Bearer))
     }
 
+    /// Whether a client sends its bearer token on `channel`: not on an
+    /// anonymous one, nor on one whose schemes are all something else.
+    pub fn channel_bearer(&self, channel: &Channel) -> bool {
+        !channel.anonymous
+            && (channel.auth.is_empty() || channel.auth.iter().any(|id| self.is_bearer(id)))
+    }
+
     /// Effective sensitivity: a member or its target can forbid logging.
     pub fn sensitive(&self, member: &Member) -> bool {
         member.sensitive || self.shape(&member.target).is_some_and(Shape::sensitive)

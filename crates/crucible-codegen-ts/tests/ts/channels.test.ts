@@ -132,13 +132,13 @@ test("a credential never goes over an unencrypted connection to another machine"
     ["http://0.0.0.0", "ws://0.0.0.0"],
     ["http://[::2]", "ws://[::2]"],
   ]) {
-    for (const config of [{ endpoint: address }, { url: address }]) {
+    for (const config of [{ endpoint: address }, { url: address }, { url: address, allowPlaintextCredentials: false }]) {
       for (const token of ["secret-token", async () => "secret-token"]) {
         await assert.rejects(connectRunnerChannel({ ...config, token }), error => {
           assert.ok(error instanceof ChannelError);
           assert.equal(error.kind, "credentials");
           assert.equal(error.message,
-            `refusing to send channel credentials over an unencrypted connection to ${named}: use https or wss`);
+            `refusing to send channel credentials over an unencrypted connection to ${named}: use https or wss, or set allowPlaintextCredentials`);
           return true;
         });
       }
@@ -180,9 +180,29 @@ test("a credential that first appears on a reconnect is refused before a socket 
     const closed = (await events.next()).value;
     assert.equal(closed?.kind, "closed");
     assert.equal(closed.error?.kind, "credentials");
-    assert.match(closed.error.message, /unencrypted connection to ws:\/\/runner\.example: use https or wss$/);
+    assert.match(closed.error.message, /unencrypted connection to ws:\/\/runner\.example: use https or wss, or set allowPlaintextCredentials$/);
     assert.equal(Socket.sockets.length, 1);
     assert.equal(calls, 2);
+  } finally {
+    channel.close();
+  }
+}));
+
+test("allowPlaintextCredentials sends a credential to another machine, on a reconnect too", () => fake(async () => {
+  let calls = 0;
+  const channel = await connectRunnerChannel({
+    endpoint: "http://runner.example", token: () => `token-${++calls}`,
+    allowPlaintextCredentials: true, reconnect: { maxAttempts: 3, baseDelayMs: 1 },
+  });
+  try {
+    const events = channel.events();
+    Socket.sockets[0].close();
+    assert.equal((await events.next()).value?.kind, "disconnected");
+    assert.equal((await events.next()).value?.kind, "reconnected");
+    assert.deepEqual(Socket.sockets.map(socket => [socket.url.href, socket.protocols]), [
+      ["ws://runner.example/runner/socket", [protocol, "crucible.bearer.dG9rZW4tMQ"]],
+      ["ws://runner.example/runner/socket", [protocol, "crucible.bearer.dG9rZW4tMg"]],
+    ]);
   } finally {
     channel.close();
   }

@@ -121,8 +121,7 @@ pub(crate) fn emit(service: &Service, endpoint: Option<&str>) -> String {
         let server = service.name_of(&channel.server_message);
         let client_schema = schemas::schema_name(service, &channel.client_message);
         let server_schema = schemas::schema_name(service, &channel.server_message);
-        let bearer = !channel.anonymous
-            && (channel.auth.is_empty() || channel.auth.iter().any(|id| service.is_bearer(id)));
+        let bearer = service.channel_bearer(channel);
         out.push('\n');
         // A path may hold `*/`, which the literal below keeps as written.
         doc(

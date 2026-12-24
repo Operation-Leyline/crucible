@@ -27,6 +27,7 @@ pub mod channel;
 mod config;
 pub mod error;
 mod paginate;
+mod plaintext;
 mod response_stream;
 mod stream_body;
 mod stream_budget;

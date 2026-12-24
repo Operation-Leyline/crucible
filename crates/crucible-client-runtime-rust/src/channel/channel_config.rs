@@ -10,6 +10,7 @@ use crate::{Config, Token};
 pub struct ChannelConfig {
     pub(crate) url: String,
     pub(crate) token: Option<Token>,
+    pub(crate) allow_plaintext_credentials: bool,
     pub(crate) headers: HeaderMap,
     pub(crate) keepalive: Duration,
     pub(crate) backoff: Backoff,
@@ -38,6 +39,7 @@ impl ChannelConfig {
         Ok(Self {
             url,
             token: config.token.clone(),
+            allow_plaintext_credentials: config.allow_plaintext_credentials,
             headers: config.headers.clone(),
             keepalive: KEEPALIVE,
             backoff: Backoff::default(),
@@ -72,6 +74,14 @@ impl ChannelConfig {
     /// refreshed token is picked up.
     pub fn token(mut self, token: Token) -> Self {
         self.token = Some(token);
+        self
+    }
+
+    /// Generated clients of a channel that takes no bearer token: the
+    /// service's token stays off it.
+    #[doc(hidden)]
+    pub fn without_token(mut self) -> Self {
+        self.token = None;
         self
     }
 }

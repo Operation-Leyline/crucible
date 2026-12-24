@@ -1,0 +1,26 @@
+service BoardService {
+    version "1"
+    protocol json
+    auth bearer
+    operations [Ping]
+    channels [BoardChannel]
+}
+
+readonly anonymous operation Ping {
+    http GET "/ping"
+}
+
+/// Public departures: anyone may listen.
+anonymous channel BoardChannel {
+    path "/board/socket"
+    client message BoardRequest
+    server message BoardEvent
+}
+
+union BoardRequest {
+    watch: string
+}
+
+union BoardEvent {
+    departure: string
+}

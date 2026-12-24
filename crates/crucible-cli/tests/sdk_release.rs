@@ -969,11 +969,12 @@ channel = { git = "{remote}" }
 fn plans_use_the_last_artifacts_generator_change_counter() {
     let current = crucible_codegen::provenance::generator_changes();
     for (previous, last, expected, kind) in [
-        (Some(25), "1.2.3", "1.3.0", "additive"),
-        (Some(25), "0.2.3", "0.2.4", "additive"),
+        // Entry 46 breaks Rust, so every older counter plans a breaking
+        // release. crucible-codegen's unit test covers additive entries.
         (Some(0), "1.2.3", "2.0.0", "breaking"),
         (Some(0), "0.2.3", "0.3.0", "breaking"),
-        (Some(28), "1.2.3", "1.3.0", "additive"),
+        (Some(45), "1.2.3", "2.0.0", "breaking"),
+        (Some(45), "0.2.3", "0.3.0", "breaking"),
         (Some(current), "1.2.3", "1.2.4", "patch"),
         (None, "1.2.3", "1.2.4", "patch"),
         (Some(current + 1), "1.2.3", "1.2.4", "patch"),

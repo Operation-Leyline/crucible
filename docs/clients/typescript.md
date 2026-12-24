@@ -258,6 +258,37 @@ collection can cancel a branch in Node.
 `PATCH` requests use the digest of zero bytes. It skips other bodyless requests
 and requests with an existing digest header.
 
+### Credentials over plain HTTP
+
+The client sends credentials only over an encrypted connection. When a request
+carries them and its address is `http:`, the call rejects with a `TypeError`
+before anything is sent, naming the address and the setting, and is not
+retried. Credentials are the `token` and any `Authorization` header, including
+one you set in `headers` or in middleware. The client does not recognize other
+headers you set, such as `X-Api-Key`. The check runs after middleware on every
+attempt, so it covers retries and an address a middleware changed. A
+middleware or custom `fetch` that sends its own requests is not checked.
+
+This machine needs no setting: `localhost`, names under `.localhost`,
+`127.0.0.0/8` and `::1`. Services that call each other over plain `http`, for
+example inside a private network, must move to `https` or accept that anyone on
+the network path can read and reuse the token:
+
+```typescript
+const client = new WeatherClient({
+  endpoint: "http://weather.internal:3000",
+  token,
+  allowPlaintextCredentials: true,
+});
+```
+
+[Channel clients](../channels.md#the-typescript-client) follow the same rule,
+but refuse with a `ChannelError` whose `kind` is `credentials`. They are
+configured separately and do not inherit this setting: pass
+`allowPlaintextCredentials` to the channel's connect function too.
+
+### Body digests
+
 If middleware changes a request body, compute its digest after that change.
 Generate without the digest option and place exported `contentSha256` last in
 your `middleware` array; remove any previous digest header before recomputing.

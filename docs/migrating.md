@@ -60,6 +60,37 @@ The constructor defaults to a potentially destructive write. Generated
 descriptors infer both flags from the model and honor explicit
 [`@mcp` metadata](mcp.md#describing-a-tool).
 
+**Check for clients that send a token over plain `http`.** Rust and TypeScript
+clients now refuse to, before anything is sent, except to this machine
+(`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`). This stops services that
+call each other over plain `http` with a token, including inside a private
+network or a container network. The call fails with `Error::Invalid` in Rust, a
+`TypeError` in TypeScript, and `ChannelError::Invalid` from a Rust channel:
+
+```text
+refusing to send credentials over an unencrypted connection to http://weather.internal:3000: use https, or set allow_plaintext_credentials
+```
+
+Change the address to `https`. If you accept that anyone on the network path
+can read and reuse the token, allow it for that client:
+
+```rust
+let config = Config::new("http://weather.internal:3000")
+    .token(token)
+    .allow_plaintext_credentials(true);
+```
+
+```typescript
+const client = new WeatherClient({ endpoint: "http://weather.internal:3000", token, allowPlaintextCredentials: true });
+```
+
+A Rust channel inherits the setting from `Config`. A TypeScript channel does not
+inherit it from the client: pass `allowPlaintextCredentials: true` to its
+connect function too. It refuses with a `ChannelError` whose `kind` is
+`credentials`. Clients for the other languages already refused and are
+unchanged. An `Authorization` header you set yourself counts as a credential;
+other headers do not.
+
 ## 0.9.0 to 0.10.0
 
 Rust servers, Rust SDKs and generated service CLIs now honour `versionHeader`
