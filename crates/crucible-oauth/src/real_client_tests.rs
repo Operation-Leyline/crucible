@@ -332,6 +332,10 @@ async fn an_error_after_verification_returns_to_the_native_callback() {
         "cursor://anysphere.cursor-mcp/oauth/callback?error=invalid_scope\
          &state=x%0D%0ASet-Cookie%3A+a%3Db&iss=https%3A%2F%2Fapi.example.com"
     );
+    // Another omission is the request's fault, not the scope's.
+    let malformed = url.as_str().replace("&response_type=code", "");
+    let (_, location, _) = app.follow(&malformed.parse().unwrap()).await;
+    assert_eq!(param(&location.unwrap(), "error"), "invalid_request");
 }
 
 #[tokio::test]

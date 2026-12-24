@@ -697,6 +697,9 @@ mod tests {
 
     #[tokio::test]
     async fn check_public_client_identity_and_bounds() {
+        let mut doc = metadata();
+        doc["redirect_uris"] = json!(vec!["https://client.example/cb"; 10]);
+        assert!(mock(200, JSON, doc.to_string()).await.is_some());
         for (key, value) in [
             ("client_id", json!("https://client.example/other")),
             ("token_endpoint_auth_method", json!("client_secret_basic")),

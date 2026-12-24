@@ -374,6 +374,13 @@ impl Protocol for McpProtocol {
                 )
             })
             .transpose()?;
+        if self
+            .discovery
+            .as_ref()
+            .is_some_and(|d| d.serves(&self.config.path))
+        {
+            return Err("MCP path collides with the protected resource metadata path".into());
+        }
         if self.config.root_resource_metadata && self.discovery.is_none() {
             return Err("MCP root_resource_metadata requires authorization".into());
         }

@@ -180,7 +180,12 @@ impl<S: OAuthStore> OAuthServer<S> {
                 .uri
                 .query()
                 .ok_or(OAuthError::InvalidRequest)?;
-            let fields = params(query.as_bytes())?;
+            let mut fields = params(query.as_bytes())?;
+            // RFC 6749 section 3.3: there is no default scope, so the core
+            // refuses an omitted one as invalid_scope after its other checks.
+            if fields["scope"].is_null() {
+                fields["scope"] = "".into();
+            }
             let id = fields["client_id"]
                 .as_str()
                 .ok_or(OAuthError::InvalidClient)?;
@@ -190,10 +195,6 @@ impl<S: OAuthStore> OAuthServer<S> {
                 AuthorizeRequest::deserialize(&fields),
             ) {
                 (None | Some("query"), Ok(req)) => self.core.authorize_start(&client, req).await,
-                // RFC 6749 section 3.3: without a default scope, name the cause.
-                (None | Some("query"), Err(_)) if fields["scope"].is_null() => {
-                    Err(OAuthError::InvalidScope)
-                }
                 _ => Err(OAuthError::InvalidRequest),
             };
             let location = match result {

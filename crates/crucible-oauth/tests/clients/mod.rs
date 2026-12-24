@@ -166,44 +166,82 @@ fn a_code_only_client_cannot_refresh_and_its_grant_ends_with_the_access_token() 
     })
 }
 
+/// Load a record as an earlier version wrote it.
+fn earlier<T: serde::Serialize + serde::de::DeserializeOwned>(record: &T) -> T {
+    let mut value = serde_json::to_value(record).unwrap();
+    // Start from `false`, so only the default can turn it on.
+    assert_eq!(
+        value.as_object_mut().unwrap().remove("refresh_allowed"),
+        Some(false.into())
+    );
+    serde_json::from_value(value).unwrap()
+}
+
 #[test]
 fn records_stored_before_the_field_existed_keep_their_refresh_tokens() {
-    fn without_field<T: serde::Serialize>(record: &T) -> serde_json::Value {
-        let mut value = serde_json::to_value(record).unwrap();
-        assert_eq!(
-            value.as_object_mut().unwrap().remove("refresh_allowed"),
-            Some(false.into())
-        );
-        value
-    }
     block_on(async {
-        let f = Fixture::new().await;
-        let (client, _) = client(&f, &f.core, None, &[WEB]).await;
-        let old: ClientRecord = serde_json::from_value(without_field(&client)).unwrap();
-        assert!(old.refresh_allowed);
-        let start = f
-            .core
-            .authorize_start(&client, request(&f, &client, WEB))
-            .await
-            .unwrap();
-        let tx = f.core.inspect_transaction(&start.tx_id).await.unwrap();
-        let old: crucible_oauth::ConsentTransaction =
-            serde_json::from_value(without_field(&tx)).unwrap();
-        assert!(old.refresh_allowed);
-        let redirect = f
-            .core
-            .approve_transaction(&start.tx_id, approval(&[READ]))
-            .await
-            .unwrap()
-            .redirect_url;
-        let code = f
-            .store
-            .consume_auth_code(&sha256_hex(&param(&redirect, "code")))
-            .await
-            .unwrap()
-            .unwrap();
-        let old: AuthCodeRecord = serde_json::from_value(without_field(&code)).unwrap();
-        assert!(old.refresh_allowed);
+        for stage in ["client", "transaction", "code"] {
+            let f = Fixture::new().await;
+            let (mut client, _) = client(&f, &f.core, None, &[WEB]).await;
+            // The upgrade happens at this stage: later records come from `new`.
+            let store = Arc::new(MemoryOAuthStore::default());
+            let new = OAuthCore::new(store.clone(), config()).with_clock(f.clock.clone());
+            if stage == "client" {
+                store.put_client(earlier(&client)).await.unwrap();
+                client = store
+                    .get_client(&client.client_id, f.clock.now())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            }
+            let start = if stage == "client" { &new } else { &f.core }
+                .authorize_start(&client, request(&f, &client, WEB))
+                .await
+                .unwrap();
+            if stage != "client" {
+                let tx = f.core.inspect_transaction(&start.tx_id).await.unwrap();
+                let tx = if stage == "transaction" {
+                    earlier(&tx)
+                } else {
+                    tx
+                };
+                store.put_transaction(tx).await.unwrap();
+            }
+            let decided = if stage == "code" { &f.core } else { &new }
+                .approve_transaction(&start.tx_id, approval(&[READ]))
+                .await
+                .unwrap();
+            let code = param(&decided.redirect_url, "code");
+            if stage == "code" {
+                let record: AuthCodeRecord = f
+                    .store
+                    .consume_auth_code(&sha256_hex(&code))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    store
+                        .consume_transaction_and_put_code(
+                            &sha256_hex(&start.tx_id),
+                            f.clock.now(),
+                            earlier(&record),
+                        )
+                        .await
+                        .unwrap()
+                );
+            }
+            let tokens = new
+                .exchange_code(TokenRequest::AuthorizationCode {
+                    code,
+                    client_id: client.client_id,
+                    redirect_uri: None,
+                    code_verifier: VERIFIER.into(),
+                    resource: None,
+                })
+                .await
+                .unwrap();
+            new.refresh_token(refresh(&tokens)).await.expect(stage);
+        }
     })
 }
 
@@ -412,6 +450,28 @@ fn a_native_callback_needs_its_own_registration_exact_spelling_and_a_live_entry(
                 .unwrap_err(),
             OAuthError::InvalidRedirectUri
         );
+        // So do a decision and a code that were pending at that moment.
+        for approve in [true, false] {
+            let start = core
+                .authorize_start(&app, request(&f, &app, NATIVE))
+                .await
+                .unwrap();
+            let decision = if approve {
+                f.core
+                    .approve_transaction(&start.tx_id, approval(&[READ]))
+                    .await
+            } else {
+                f.core.deny_transaction(&start.tx_id).await
+            };
+            assert_eq!(decision.unwrap_err(), OAuthError::InvalidRedirectUri);
+        }
+        let (_, exchange) = sign_in(&f, &core, &app, NATIVE).await;
+        for core in [&f.core, &core] {
+            assert_eq!(
+                core.exchange_code(exchange.clone()).await.unwrap_err(),
+                OAuthError::InvalidGrant
+            );
+        }
         let mut forged = app.clone();
         forged.redirect_uris = vec!["javascript://host/callback".into()];
         assert_eq!(

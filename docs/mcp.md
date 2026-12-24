@@ -457,8 +457,11 @@ known by a metadata URL. An entry is one exact address, never a scheme or a
 host, because these apps use one fixed callback and any app can claim a scheme.
 `allowlist` fails on `http`, `https`, `javascript`, `data`, `file` and other
 schemes that a browser handles itself, and on fragments, user information,
-control characters and backslashes. Removing an entry refuses new
-authorizations at once, including for clients that registered it earlier.
+control characters and backslashes. Removing an entry stops
+sign-ins at once, including pending decisions, codes not yet exchanged and
+clients that registered it earlier. Grants already issued continue until they
+expire or you revoke them. Give the console and the OAuth endpoints the same
+configuration.
 
 The operating system does not verify which app receives the code. PKCE stops
 another app from redeeming a code it intercepts, but that app can also start a

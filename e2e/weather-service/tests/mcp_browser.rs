@@ -344,3 +344,27 @@ fn root_metadata_without_authorization_is_a_configuration_error() {
             .contains("root_resource_metadata requires authorization")
     );
 }
+
+#[test]
+fn root_metadata_cannot_hide_the_mcp_endpoint() {
+    let path = "/.well-known/oauth-protected-resource";
+    let resource = format!("https://api.example{path}");
+    let auth = OpaqueMcpAuthenticator::new(
+        resource,
+        Verifier,
+        ["https://issuer.example"],
+        ["weather/mcp"],
+    )
+    .unwrap();
+    let error = weather_service::builder(Arc::new(MemoryCities::default()))
+        .mcp(
+            McpConfig::new()
+                .path(path)
+                .authorization(auth)
+                .root_resource_metadata(),
+        )
+        .build()
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("MCP path collides"));
+}

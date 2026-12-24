@@ -58,7 +58,7 @@ config.native_callbacks =
 
 Read [what the consent page must do](https://github.com/Operation-Leyline/crucible/blob/main/docs/mcp.md#native-app-callbacks)
 for such a callback. A client gets a refresh token only if its metadata lists the
-`refresh_token` grant.
+`refresh_token` grant. Registrations stored before that rule keep theirs.
 
 Retain `core` for your console. Authenticate the user, read
 the single `tx` query parameter into a string named `tx_id`, call

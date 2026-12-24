@@ -965,10 +965,10 @@ fn registration_enforces_public_client_metadata_limits_and_expiry() {
             .register_dcr(
                 DcrRegistrationRequest {
                     client_name: Some("é".repeat(128)),
+                    redirect_uris: vec![CALLBACK.into(); 10],
                     grant_types: Some(vec!["refresh_token".into(), "authorization_code".into()]),
                     response_types: Some(vec!["code".into()]),
                     token_endpoint_auth_method: Some("none".into()),
-                    ..registration()
                 },
                 "key",
             )

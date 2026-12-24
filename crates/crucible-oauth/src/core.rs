@@ -201,6 +201,10 @@ impl<S: OAuthStore> OAuthCore<S> {
         key: &str,
         value: &str,
     ) -> Result<ConsentDecisionRedirect> {
+        // An entry can leave the native allowlist while a person decides.
+        if !self.config.native_callbacks.permits(&tx.redirect_uri) {
+            return Err(OAuthError::InvalidRedirectUri);
+        }
         let mut redirect_url = Url::parse(&tx.redirect_uri).map_err(|_| OAuthError::ServerError)?;
         let mut query = redirect_url.query_pairs_mut();
         query.append_pair(key, value);
@@ -237,6 +241,7 @@ impl<S: OAuthStore> OAuthCore<S> {
         if now >= record.expires_at
             || client_id != record.client_id
             || redirect_uri.is_some_and(|uri| uri != record.redirect_uri)
+            || !self.config.native_callbacks.permits(&record.redirect_uri)
             || resource.is_some_and(|r| r != record.resource)
             || !crypto::verify_pkce(&code_verifier, &record.code_challenge)
         {
