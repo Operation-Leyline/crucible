@@ -289,11 +289,23 @@ Crucible serves unauthenticated GET/HEAD at
 `/.well-known/oauth-protected-resource/mcp`, following
 [RFC 9728 section 3.1](https://www.rfc-editor.org/rfc/rfc9728.html#section-3.1).
 For `/agents/mcp`, the location is
-`/.well-known/oauth-protected-resource/agents/mcp`. Only this path-suffixed
-document is registered, so other resources can publish their own metadata.
+`/.well-known/oauth-protected-resource/agents/mcp`. By default only this
+path-suffixed document is registered, so other resources can publish their own
+metadata. [MCP clients look at the root last](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/authorization-server-discovery#protected-resource-metadata-discovery-requirements),
+which helps when a proxy drops the challenge header below. If the MCP endpoint
+is the only protected resource on its host, call
+`McpConfig::root_resource_metadata()` to serve the same document at
+`/.well-known/oauth-protected-resource` too. RFC 9728 gives that address to a
+resource at the root of the host, so leave it off when there is one.
 It contains `resource`, sorted and deduplicated `authorization_servers`,
 `scopes_supported` from the sorted, deduplicated union of endpoint and statically exposed tool scopes, and `bearer_methods_supported: ["header"]`.
 Metadata is prepared once at construction, without reading raw model traits.
+
+Any origin may read this document and authorization server metadata. MCP clients
+send `MCP-Protocol-Version` on discovery, which makes a browser ask first, so
+these addresses answer `OPTIONS` with 204 and allow GET, HEAD and that header.
+They carry no secrets and ignore credentials. `McpConfig::cors` and its origin
+list still govern the MCP endpoint itself.
 
 An unauthenticated request gets HTTP 401 before body parsing, with:
 
@@ -402,15 +414,79 @@ catch-all routes. The public issuer determines the endpoint origin.
 | Request | Behavior |
 |---|---|
 | GET or HEAD `/.well-known/oauth-authorization-server` | Public [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414.html#section-3.1) discovery. For issuer `https://api.example.com/tenant` append `/tenant` to this path. |
-| POST `/oauth/register` | Optional public-client registration with a JSON object. Defaults limit the name to 128 characters and callbacks to five. The rate limiter receives the socket peer IP or `unknown` when unavailable, including on Lambda. Apply per-caller limits at a trusted edge behind proxies. |
-| GET `/oauth/authorize` | Supply `response_type=code`, client ID, registered redirect URI, resource, scope, S256 challenge and optional state. Only query response mode is supported. Invalid clients and callbacks receive a direct 400. After callback verification, errors such as invalid scope redirect with the error, issuer and supplied state. Success redirects to the console with a ten-minute transaction. |
-| POST `/oauth/token` | Form-encoded `authorization_code` with client ID and verifier, or `refresh_token`. Store the replacement refresh token before the next use. Reuse revokes the entire family, including live five-minute access tokens. |
+| POST `/oauth/register` | Optional public-client registration with a JSON object. Defaults limit the name to 128 characters and callbacks to ten. See [what a client can ask for](#what-a-client-can-ask-for). The rate limiter receives the socket peer IP or `unknown` when unavailable, including on Lambda. Apply per-caller limits at a trusted edge behind proxies. |
+| GET `/oauth/authorize` | Supply `response_type=code`, client ID, registered redirect URI, resource, scope, S256 challenge and optional state. Only query response mode is supported. Invalid clients and callbacks receive a direct 400. After callback verification, errors such as an invalid or omitted scope redirect with the error, issuer and supplied state. Success redirects to the console with a ten-minute transaction. |
+| POST `/oauth/token` | Form-encoded `authorization_code` with client ID and verifier, or `refresh_token`. Store the replacement refresh token before the next use. Reuse revokes the entire family, including live five-minute access tokens. A client that did not register `refresh_token` gets no such token. |
 | POST `/oauth/revoke` | Form-encoded `token`, optionally `client_id`. Known and unknown tokens both get 200. Retry a 503 as described in [RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.2.1). |
+
+#### What a client can ask for
+
+The server supports the `authorization_code` and `refresh_token` grants, the
+`code` response type and public clients. It accepts any client whose metadata
+includes those and ignores the rest, as [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591.html#section-3.2.1)
+allows. The registration answer states what was registered.
+
+| Metadata | Behavior |
+|---|---|
+| `grant_types` | Must include `authorization_code` when present. Other grants, such as `urn:ietf:params:oauth:grant-type:jwt-bearer`, are ignored. When absent it means `authorization_code` alone. |
+| `refresh_token` in `grant_types` | Without it the client gets no refresh token, and its grant ends with the access token (`access_ttl`, five minutes by default). The person then signs in again. |
+| `response_types` | Must include `code` when present. |
+| `token_endpoint_auth_method` | Absent or `none`. Otherwise `token_endpoint_auth_methods_supported` must include `none`, as [ChatGPT's document](https://developers.openai.com/plugins/build/auth#client-registration) does. A client that prefers a shared secret is refused. |
+| Unknown fields | Ignored. |
+
+A client record stored before `refresh_allowed` existed keeps its refresh tokens.
+
+#### Native app callbacks
+
+Callbacks can be HTTPS addresses, or HTTP on `localhost`, `127.0.0.1` or `[::1]`
+with any port. Some desktop apps instead register a private-use scheme that the
+operating system opens. Cursor sends
+`cursor://anysphere.cursor-mcp/oauth/callback` when it registers, and one
+callback that is not allowed fails the whole registration. List such callbacks
+in full:
+
+```rust
+use crucible_oauth::redirect::NativeCallbacks;
+
+config.native_callbacks =
+    NativeCallbacks::allowlist(["cursor://anysphere.cursor-mcp/oauth/callback"])?;
+```
+
+The list is empty by default. It applies to registered clients and to clients
+known by a metadata URL. An entry is one exact address, never a scheme or a
+host, because these apps use one fixed callback and any app can claim a scheme.
+`allowlist` fails on `http`, `https`, `javascript`, `data`, `file` and other
+schemes that a browser handles itself, and on fragments, user information,
+control characters and backslashes. Removing an entry stops
+sign-ins at once, including pending decisions, codes not yet exchanged and
+clients that registered it earlier. Grants already issued continue until they
+expire or you revoke them. Give the console and the OAuth endpoints the same
+configuration.
+
+The operating system does not verify which app receives the code. PKCE stops
+another app from redeeming a code it intercepts, but that app can also start a
+sign-in of its own. Only the person on the consent page can stop that one:
+
+- Show the page and wait for a decision on every transaction. Never approve one
+  automatically because the person approved the same client before.
+- Show `pending.redirect_uri` in full, and say that it opens an app on this
+  device. In a browser `new URL(callback).origin` is the string `null` for these
+  addresses, so do not show or compare the origin.
+- Escape the address for its context. Set no link or redirect from the request's
+  own query string, only from `redirect_url`.
+
+If the page submits a form and answers with a redirect, its
+Content-Security-Policy must permit the scheme:
+`form-action 'self' cursor:`. Chromium applies `form-action` to redirects. With
+only `'self'`, or with `cursor://anysphere.cursor-mcp`, it blocks the last step
+after the decision was already used, and the person must start again. A page that
+sends the decision with `fetch` and then calls `location.assign(redirect_url)`
+needs no `form-action` entry.
 
 Keep the shared `core` for the authenticated console. Read the single `tx`
 query parameter into a string named `tx_id`. Call
 `let pending = core.inspect_transaction(&tx_id).await?;` and display
-`pending.client_id` and the requested permissions. Treat display names as
+`pending.client_id`, `pending.redirect_uri` and the requested permissions. Treat display names as
 untrusted. Bind the decision to the session, guard against CSRF, and derive
 the subject and approved scope subset from trusted application state. Call
 `core.approve_transaction(&tx_id, approval).await?` or
@@ -438,6 +514,7 @@ keeps its slot until it finishes and cannot initiate a connection. Cache success
 lookups for the advertised max-age (one hour by default), bounded to five
 minutes through 24 hours, and failures for one minute. Cache expiry requires
 a fresh document for new authorizations. It does not shorten existing grants.
+A change to `native_callbacks` can take a minute to reach a refused document.
 Use a policy per long-lived Tokio runtime. Drain requests before shutdown
 and avoid sharing a policy across runtimes. Background shutdown can drop
 the slot owner while system DNS is still running.
@@ -475,7 +552,8 @@ for the following changes.
    `DeleteItem(ReturnValues=ALL_OLD)` so even a binding failure burns it.
    A timeout after consumption can leave the client without tokens. Restart
    authorization after an uncertain exchange. Never restore or retry a spent code.
-2. Insert GRANT, RT and AT together. For rotation, update the old RT only if
+2. Insert GRANT, RT and AT together. RT is present even for a client without
+   refresh: the core discards that secret, and GRANT ends with AT. For rotation, update the old RT only if
    active, unexpired and in this family. Advance GRANT only if active,
    unexpired and `current_refresh_hash = :old`. Put both replacements in
    that same transaction.

@@ -3,8 +3,7 @@ use crate::{
     ClientRecord, Clock, ConsentDecisionRedirect, ConsentTransaction, DcrRateLimiter,
     DcrRegistrationRequest, DcrRegistrationResponse, GrantRecord, GrantStatus, OAuthConfig,
     OAuthError, OAuthStore, RefreshLookup, RefreshTokenRecord, RefreshTokenStatus, RotateOutcome,
-    SystemClock, TokenRequest, TokenResponse, crypto,
-    redirect::{matches_redirect_uri, validate_redirect_uri},
+    SystemClock, TokenRequest, TokenResponse, crypto, redirect::NativeCallbacks,
 };
 use std::{collections::BTreeSet, sync::Arc};
 use url::Url;
@@ -38,9 +37,9 @@ impl<S: OAuthStore> OAuthCore<S> {
         self
     }
 
-    /// This profile always issues rotating refresh tokens. When clients
-    /// specify grant types, require the full pair to avoid silently widening
-    /// an authorization-code-only registration.
+    /// Register the supported part of what the client asked for. The response
+    /// states the result ([RFC 7591 section 3.2.1](https://www.rfc-editor.org/rfc/rfc7591#section-3.2.1)).
+    /// Omitted grant types mean `authorization_code` alone, as in section 2.
     pub async fn register_dcr(
         &self,
         req: DcrRegistrationRequest,
@@ -52,7 +51,8 @@ impl<S: OAuthStore> OAuthCore<S> {
             return Err(OAuthError::RateLimited);
         }
         let policy = &self.config.dcr;
-        req.validate(policy)?;
+        req.validate(policy, &self.config.native_callbacks)?;
+        let refresh_allowed = req.refresh_allowed();
         let client_id = crypto::generate(crypto::CLIENT)?;
         let now = self.clock.now();
         self.store
@@ -61,6 +61,7 @@ impl<S: OAuthStore> OAuthCore<S> {
                 kind: ClientKind::Dcr,
                 client_name: req.client_name.clone(),
                 redirect_uris: req.redirect_uris.clone(),
+                refresh_allowed,
                 expires_at: now.saturating_add(policy.client_ttl),
             })
             .await?;
@@ -70,7 +71,11 @@ impl<S: OAuthStore> OAuthCore<S> {
             client_name: req.client_name,
             redirect_uris: req.redirect_uris,
             token_endpoint_auth_method: "none",
-            grant_types: ["authorization_code", "refresh_token"],
+            grant_types: if refresh_allowed {
+                vec!["authorization_code", "refresh_token"]
+            } else {
+                vec!["authorization_code"]
+            },
             response_types: ["code"],
         })
     }
@@ -82,7 +87,12 @@ impl<S: OAuthStore> OAuthCore<S> {
         req: AuthorizeRequest,
     ) -> Result<AuthorizeStart> {
         let now = self.clock.now();
-        client.validate_callback(&req.client_id, &req.redirect_uri, now)?;
+        client.validate_callback(
+            &req.client_id,
+            &req.redirect_uri,
+            now,
+            &self.config.native_callbacks,
+        )?;
         if req.response_type != "code" {
             return Err(OAuthError::UnsupportedResponseType);
         }
@@ -105,6 +115,7 @@ impl<S: OAuthStore> OAuthCore<S> {
                 client_id: req.client_id,
                 client_expires_at: client.expires_at,
                 client_name: client.client_name.clone(),
+                refresh_allowed: client.refresh_allowed,
                 redirect_uri: req.redirect_uri,
                 code_challenge: req.code_challenge,
                 resource: req.resource,
@@ -153,6 +164,7 @@ impl<S: OAuthStore> OAuthCore<S> {
             code_hash: crypto::sha256_hex(&code),
             client_id: tx.client_id,
             client_expires_at: tx.client_expires_at,
+            refresh_allowed: tx.refresh_allowed,
             redirect_uri: tx.redirect_uri,
             code_challenge: tx.code_challenge,
             resource: tx.resource,
@@ -189,6 +201,10 @@ impl<S: OAuthStore> OAuthCore<S> {
         key: &str,
         value: &str,
     ) -> Result<ConsentDecisionRedirect> {
+        // An entry can leave the native allowlist while a person decides.
+        if !self.config.native_callbacks.permits(&tx.redirect_uri) {
+            return Err(OAuthError::InvalidRedirectUri);
+        }
         let mut redirect_url = Url::parse(&tx.redirect_uri).map_err(|_| OAuthError::ServerError)?;
         let mut query = redirect_url.query_pairs_mut();
         query.append_pair(key, value);
@@ -225,11 +241,18 @@ impl<S: OAuthStore> OAuthCore<S> {
         if now >= record.expires_at
             || client_id != record.client_id
             || redirect_uri.is_some_and(|uri| uri != record.redirect_uri)
+            || !self.config.native_callbacks.permits(&record.redirect_uri)
             || resource.is_some_and(|r| r != record.resource)
             || !crypto::verify_pkce(&code_verifier, &record.code_challenge)
         {
             return Err(OAuthError::InvalidGrant);
         }
+        // Without refresh the grant is over once its access token expires.
+        let lifetime = if record.refresh_allowed {
+            self.config.grant_ttl
+        } else {
+            self.config.access_ttl
+        };
         let mut grant = GrantRecord {
             grant_id: crypto::generate(crypto::GRANT)?,
             client_id,
@@ -239,11 +262,14 @@ impl<S: OAuthStore> OAuthCore<S> {
             status: GrantStatus::Active,
             revocation_reason: None,
             current_refresh_hash: String::new(),
-            max_expires_at: now
-                .saturating_add(self.config.grant_ttl)
-                .min(record.client_expires_at),
+            max_expires_at: now.saturating_add(lifetime).min(record.client_expires_at),
         };
-        let (refresh, access, response) = self.mint(&grant, grant.scopes.clone(), now)?;
+        let (refresh, access, mut response) = self.mint(&grant, grant.scopes.clone(), now)?;
+        if !record.refresh_allowed {
+            // Stores insert the grant with both tokens. Drop the only copy of
+            // this secret, which leaves a digest that nobody can redeem.
+            response.refresh_token = None;
+        }
         grant.current_refresh_hash = refresh.token_hash.clone();
         let deadlines = (access.expires_at, refresh.expires_at);
         let grant_id = grant.grant_id.clone();
@@ -327,15 +353,17 @@ impl<S: OAuthStore> OAuthCore<S> {
         now: u64,
     ) -> Result<(RefreshTokenRecord, AccessTokenRecord, TokenResponse)> {
         let expiry = |ttl| now.saturating_add(ttl).min(grant.max_expires_at);
+        let refresh_token = crypto::generate(crypto::REFRESH)?;
+        let token_hash = crypto::sha256_hex(&refresh_token);
         let response = TokenResponse {
             token_type: "Bearer",
             access_token: crypto::generate(crypto::ACCESS)?,
-            refresh_token: crypto::generate(crypto::REFRESH)?,
+            refresh_token: Some(refresh_token),
             expires_in: 0, // Filled by issued() after the write commits.
             scope: scopes.iter().cloned().collect::<Vec<_>>().join(" "),
         };
         let refresh = RefreshTokenRecord {
-            token_hash: crypto::sha256_hex(&response.refresh_token),
+            token_hash,
             grant_id: grant.grant_id.clone(),
             status: RefreshTokenStatus::Active,
             expires_at: expiry(self.config.refresh_idle_ttl),
@@ -394,8 +422,22 @@ fn parse_scopes(scope: &str, allowed: &BTreeSet<String>) -> Result<BTreeSet<Stri
     Ok(names.into_iter().map(str::to_owned).collect())
 }
 
+fn lists(values: &Option<Vec<String>>, name: &str) -> bool {
+    values.iter().flatten().any(|v| v == name)
+}
+
 impl DcrRegistrationRequest {
-    pub(crate) fn validate(&self, policy: &crate::DcrPolicy) -> Result<()> {
+    pub(crate) fn refresh_allowed(&self) -> bool {
+        lists(&self.grant_types, "refresh_token")
+    }
+
+    /// Reject metadata this server cannot serve. Ignore extra grant and
+    /// response types, which are never registered or honored.
+    pub(crate) fn validate(
+        &self,
+        policy: &crate::DcrPolicy,
+        native: &NativeCallbacks,
+    ) -> Result<()> {
         if self
             .token_endpoint_auth_method
             .as_deref()
@@ -403,21 +445,14 @@ impl DcrRegistrationRequest {
             || self.client_name.as_ref().is_some_and(|n| {
                 n.chars().count() > policy.max_client_name_chars || n.chars().any(char::is_control)
             })
-            || self.response_types.as_ref().is_some_and(|r| r != &["code"])
-            || self.grant_types.as_ref().is_some_and(|g| {
-                g.len() != 2
-                    || !g.iter().any(|t| t == "authorization_code")
-                    || !g.iter().any(|t| t == "refresh_token")
-            })
+            || (self.response_types.is_some() && !lists(&self.response_types, "code"))
+            || (self.grant_types.is_some() && !lists(&self.grant_types, "authorization_code"))
         {
             return Err(OAuthError::InvalidClientMetadata);
         }
         if self.redirect_uris.is_empty()
             || self.redirect_uris.len() > policy.max_redirect_uris
-            || self
-                .redirect_uris
-                .iter()
-                .any(|u| validate_redirect_uri(u).is_none())
+            || !self.redirect_uris.iter().all(|u| native.permits(u))
         {
             return Err(OAuthError::InvalidRedirectUri);
         }
@@ -426,14 +461,20 @@ impl DcrRegistrationRequest {
 }
 
 impl ClientRecord {
-    pub(crate) fn validate_callback(&self, id: &str, callback: &str, now: u64) -> Result<()> {
+    pub(crate) fn validate_callback(
+        &self,
+        id: &str,
+        callback: &str,
+        now: u64,
+        native: &NativeCallbacks,
+    ) -> Result<()> {
         if id.is_empty() || id != self.client_id || now >= self.expires_at {
             return Err(OAuthError::InvalidClient);
         }
         if !self
             .redirect_uris
             .iter()
-            .any(|uri| matches_redirect_uri(uri, callback))
+            .any(|uri| native.matches(uri, callback))
         {
             return Err(OAuthError::InvalidRedirectUri);
         }

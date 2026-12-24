@@ -123,7 +123,7 @@ async fn metadata_is_public_but_the_mcp_endpoint_stays_guarded() {
 }
 
 #[tokio::test]
-async fn metadata_accepts_only_get_and_head() {
+async fn metadata_accepts_only_get_head_and_preflight() {
     let service = service(McpConfig::new().authorization_server_metadata(cognito())).unwrap();
     assert_eq!(
         get(&service, "HEAD", WELL_KNOWN, &[]).await.0,
@@ -132,8 +132,16 @@ async fn metadata_accepts_only_get_and_head() {
     for method in ["POST", "PUT", "DELETE"] {
         let (status, headers, _) = get(&service, method, WELL_KNOWN, &[]).await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{method}");
-        assert_eq!(headers[header::ALLOW], "GET, HEAD");
+        assert_eq!(headers[header::ALLOW], "GET, HEAD, OPTIONS");
     }
+    let (status, headers, body) = get(&service, "OPTIONS", WELL_KNOWN, &[]).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    assert_eq!(
+        headers[header::ACCESS_CONTROL_ALLOW_HEADERS],
+        "MCP-Protocol-Version"
+    );
+    assert!(body.is_empty());
 }
 
 /// Protected resource metadata (derived from the token verifiers) must send

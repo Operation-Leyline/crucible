@@ -311,7 +311,7 @@ impl Protocol for McpProtocol {
     fn owns(&self, request: &Parts) -> bool {
         let path = request.uri.path();
         (path == self.config.path
-            || self.discovery.as_ref().is_some_and(|d| path == d.path)
+            || self.discovery.as_ref().is_some_and(|d| d.serves(path))
             || self.metadata.as_ref().is_some_and(|(p, _)| p == path))
             && request
                 .extensions
@@ -369,10 +369,21 @@ impl Protocol for McpProtocol {
                         .as_ref()
                         .map(|m| m.issuer()),
                     &self.config.path,
+                    self.config.root_resource_metadata,
                     registry.entries().filter_map(RegisteredTool::scope),
                 )
             })
             .transpose()?;
+        if self
+            .discovery
+            .as_ref()
+            .is_some_and(|d| d.serves(&self.config.path))
+        {
+            return Err("MCP path collides with the protected resource metadata path".into());
+        }
+        if self.config.root_resource_metadata && self.discovery.is_none() {
+            return Err("MCP root_resource_metadata requires authorization".into());
+        }
         for tool in registry.entries() {
             let RegisteredTool::Modeled(descriptor) = tool else {
                 continue;
@@ -393,7 +404,7 @@ impl Protocol for McpProtocol {
     fn admit<'a>(&'a self, job: &'a mut Job) -> Hook<'a, Result<()>> {
         Hook::wait(async move {
             if let Some(discovery) = &self.discovery
-                && job.request().uri.path() == discovery.path
+                && discovery.serves(job.request().uri.path())
             {
                 job.respond(discovery.response(&job.request().method));
                 return Ok(());
@@ -724,11 +735,46 @@ impl std::io::Write for LimitedOutput {
     }
 }
 
+/// Browsers preflight discovery because MCP clients add `MCP-Protocol-Version`.
+/// Any origin may, as with the documents themselves: they are public and no
+/// response depends on credentials.
+#[doc(hidden)]
+pub fn discovery_preflight() -> Response {
+    response_with(
+        StatusCode::NO_CONTENT,
+        [
+            (
+                header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                HeaderValue::from_static("*"),
+            ),
+            (
+                header::ACCESS_CONTROL_ALLOW_METHODS,
+                HeaderValue::from_static("GET, HEAD"),
+            ),
+            (
+                header::ACCESS_CONTROL_ALLOW_HEADERS,
+                HeaderValue::from_static("MCP-Protocol-Version"),
+            ),
+            (
+                header::ACCESS_CONTROL_MAX_AGE,
+                HeaderValue::from_static("600"),
+            ),
+        ],
+        Body::empty(),
+    )
+}
+
 pub(super) fn metadata_response(method: &Method, document: &str) -> Response {
+    if method == Method::OPTIONS {
+        return discovery_preflight();
+    }
     if !matches!(method.as_str(), "GET" | "HEAD") {
         return response_with(
             StatusCode::METHOD_NOT_ALLOWED,
-            [(header::ALLOW, HeaderValue::from_static("GET, HEAD"))],
+            [(
+                header::ALLOW,
+                HeaderValue::from_static("GET, HEAD, OPTIONS"),
+            )],
             Body::empty(),
         );
     }
