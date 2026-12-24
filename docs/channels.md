@@ -281,9 +281,16 @@ handshake failures without an HTTP status.
 The WebSocket API sends bearer credentials in a separate
 `Sec-WebSocket-Protocol` offer. The Rust hosts turn that offer into an
 `Authorization` header before authentication and return only the public
-`crucible.json.v1` protocol after the handshake succeeds. Use `wss:` for
-deployed endpoints and exclude handshake headers from proxy or gateway logs
-that could expose credentials.
+`crucible.json.v1` protocol after the handshake succeeds. Exclude handshake
+headers from proxy or gateway logs that could expose credentials.
+
+The client sends a token only over an encrypted connection. When it has one
+and the address is `http:` or `ws:`, it refuses to connect with a `ChannelError`
+whose `kind` is `credentials`, before it opens a socket. The check runs on every
+reconnect too, and a refused reconnect closes the channel. Use `https:` or
+`wss:`. The only exception is this machine, for local development: `localhost`,
+names under `.localhost`, `127.0.0.0/8` and `::1`. A channel that connects
+without a token may use any address.
 
 The standard WebSocket API has no control over ping frames or fragmentation.
 Enable `keepalive` with a message your channel models. Its default interval is

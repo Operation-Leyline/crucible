@@ -99,6 +99,14 @@ version's section when it is prepared.
 
 ### Fixed
 
+- Generated TypeScript channel clients refuse to send a token over an
+  unencrypted connection, on the first connection and on every reconnect.
+  Use an `https` or `wss` address. Addresses of this machine (`localhost`,
+  `*.localhost`, `127.0.0.0/8`, `::1`) stay allowed over `http` and `ws`. See
+  [Channels](docs/channels.md#the-typescript-client).
+- Escape a channel's path in the documentation of its generated TypeScript
+  connect function. A path containing `*/` ended the comment, which broke the
+  file or ran the rest of the path as code on import.
 - Generated SDK guides and call snippets, in every language, and the raw
   request's guide say that the input values a call shows (from the model's
   example or a generated sample) are placeholders to replace with the

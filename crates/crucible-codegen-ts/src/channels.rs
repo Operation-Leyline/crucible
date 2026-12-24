@@ -5,7 +5,7 @@ use crucible_ir::Diagnostics;
 use crucible_ir::ir::{Channel, Member, Service, Shape, SimpleKind};
 use serde_json::{Map, Value, json};
 
-use crate::names::literal;
+use crate::names::{doc, literal};
 use crate::schemas;
 
 const EXPORTS: &[&str] = &[
@@ -123,9 +123,16 @@ pub(crate) fn emit(service: &Service, endpoint: Option<&str>) -> String {
         let server_schema = schemas::schema_name(service, &channel.server_message);
         let bearer = !channel.anonymous
             && (channel.auth.is_empty() || channel.auth.iter().any(|id| service.is_bearer(id)));
+        out.push('\n');
+        // A path may hold `*/`, which the literal below keeps as written.
+        doc(
+            &mut out,
+            "",
+            Some(&format!("Open the WebSocket channel at {path}.")),
+        );
         writeln!(
             out,
-            "\n/** Open the WebSocket channel at {path}. */\nexport function {connect}(config: ChannelConfig<m.{client}> = {{}}): Promise<ChannelConnection<m.{client}, m.{server}>> {{\n  return openChannel(config, {endpoint}, {path}, {bearer}, {client_schema}, {server_schema});\n}}"
+            "export function {connect}(config: ChannelConfig<m.{client}> = {{}}): Promise<ChannelConnection<m.{client}, m.{server}>> {{\n  return openChannel(config, {endpoint}, {path}, {bearer}, {client_schema}, {server_schema});\n}}"
         ).unwrap();
     }
     out
