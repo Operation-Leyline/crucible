@@ -243,6 +243,8 @@ reconnect too, and a refused reconnect closes the channel. This machine stays
 allowed: `localhost`, names under `.localhost`, `127.0.0.0/8` and `::1`.
 `Config::allow_plaintext_credentials(true)` allows other addresses; see
 [credentials over plain HTTP](clients/rust.md#credentials-over-plain-http).
+Pass an API key as the token too: the client does not recognize a key in another
+header, a cookie or the URL, and sends it over plain `http` or `ws`.
 
 An `anonymous` channel never receives the token. Every other channel that
 accepts bearer authentication does, and so does one for which neither the
@@ -302,7 +304,8 @@ whose `kind` is `credentials`, before it opens a socket. The check runs on every
 reconnect too, and a refused reconnect closes the channel. Use `https:` or
 `wss:`. This machine stays allowed, for local development: `localhost`,
 names under `.localhost`, `127.0.0.0/8` and `::1`. A channel that connects
-without a token may use any address.
+without a token may use any address. Pass an API key as the `token` too: the
+client does not recognize a key in the URL's path or in a message.
 
 `allowPlaintextCredentials: true` in the channel's configuration allows other
 addresses, where anyone on the network path can read and reuse the token. A

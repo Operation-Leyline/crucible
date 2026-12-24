@@ -264,10 +264,14 @@ The client sends credentials only over an encrypted connection. When a request
 carries them and its address is `http:`, the call rejects with a `TypeError`
 before anything is sent, naming the address and the setting, and is not
 retried. Credentials are the `token` and any `Authorization` header, including
-one you set in `headers` or in middleware. The client does not recognize other
-headers you set, such as `X-Api-Key`. The check runs after middleware on every
-attempt, so it covers retries and an address a middleware changed. A
+one you set in `headers` or in middleware. The check runs after middleware on
+every attempt, so it covers retries and an address a middleware changed. A
 middleware or custom `fetch` that sends its own requests is not checked.
+
+Pass an API key as the `token`, and this check protects it: `token: key` sends
+`Authorization: Bearer KEY`. The client does not recognize a key you put in
+another header such as `X-Api-Key`, in a cookie or in the URL, and sends it over
+plain `http`.
 
 This machine needs no setting: `localhost`, names under `.localhost`,
 `127.0.0.0/8` and `::1`. Services that call each other over plain `http`, for

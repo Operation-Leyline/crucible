@@ -117,7 +117,9 @@ version's section when it is prepared.
   `allowPlaintextCredentials: true` in TypeScript. A Rust channel inherits the
   setting from `Config`; a TypeScript channel has its own in `ChannelConfig`.
   Addresses of this machine (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`)
-  stay allowed. See [Migration](#migration),
+  stay allowed. This protects an API key passed as the token. A key put in
+  another header, a cookie or the URL is not recognized and still goes over plain
+  `http`. See [Migration](#migration),
   [Rust](docs/clients/rust.md#credentials-over-plain-http) and
   [TypeScript](docs/clients/typescript.md#credentials-over-plain-http).
 

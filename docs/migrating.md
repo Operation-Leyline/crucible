@@ -88,8 +88,10 @@ A Rust channel inherits the setting from `Config`. A TypeScript channel does not
 inherit it from the client: pass `allowPlaintextCredentials: true` to its
 connect function too. It refuses with a `ChannelError` whose `kind` is
 `credentials`. Clients for the other languages already refused and are
-unchanged. An `Authorization` header you set yourself counts as a credential;
-other headers do not.
+unchanged. An `Authorization` header you set yourself counts as a credential, and
+so does an API key passed as the token. A key you put in another header, a cookie
+or the URL is not recognized and still goes over plain `http`: pass it as the
+token instead, if the service accepts it as `Authorization: Bearer KEY`.
 
 ## 0.9.0 to 0.10.0
 
