@@ -89,6 +89,7 @@ pub trait Interceptor: Send + Sync + 'static {
 pub struct Config {
     pub(crate) endpoint: String,
     pub(crate) token: Option<Token>,
+    pub(crate) allow_plaintext_credentials: bool,
     pub(crate) retry: Retry,
     pub(crate) interceptors: Vec<Arc<dyn Interceptor>>,
     pub(crate) headers: HeaderMap,
@@ -108,6 +109,7 @@ impl Config {
         Self {
             endpoint: endpoint.into().trim_end_matches('/').to_owned(),
             token: None,
+            allow_plaintext_credentials: false,
             retry: Retry::default(),
             interceptors: Vec::new(),
             headers: HeaderMap::new(),
@@ -149,6 +151,16 @@ impl Config {
         self
     }
 
+    /// Allows credentials over unencrypted `http` and `ws` to another machine,
+    /// where anyone on the network path can read and reuse them. Off by
+    /// default: such a call or channel is refused before anything is sent.
+    /// This machine (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`) needs
+    /// no setting.
+    pub fn allow_plaintext_credentials(mut self, allow: bool) -> Self {
+        self.allow_plaintext_credentials = allow;
+        self
+    }
+
     /// Sets attempt limits and exponential backoff bounds.
     pub fn retry(mut self, retry: Retry) -> Self {
         self.retry = retry;
@@ -169,7 +181,8 @@ impl Config {
     }
 
     /// The HTTP client to send with: for connection pools, proxies, timeouts,
-    /// and an explicit redirect policy.
+    /// and an explicit redirect policy. The client's own checks, such as refusing
+    /// credentials over plain `http`, do not see the redirects this client follows.
     pub fn http_client(mut self, http: reqwest::Client) -> Self {
         self.http = http;
         self

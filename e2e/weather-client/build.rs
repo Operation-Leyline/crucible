@@ -27,6 +27,11 @@ fn main() {
         Side::Client,
     );
     render(
+        "tests/fixtures/anonymous-channel",
+        "anonymous_channel_client.rs",
+        Side::Client,
+    );
+    render(
         "../../tests/models/review-hardening",
         "hardening_client.rs",
         Side::Client,

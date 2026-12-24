@@ -74,11 +74,6 @@ function channelUrl<Input>(config: ChannelConfig<Input>, fallback: string | unde
   return url;
 }
 
-/** Whether the URL parser's canonical host is this machine: localhost, *.localhost, 127.0.0.0/8 or ::1. */
-function channelLoopback(host: string): boolean {
-  return host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(host);
-}
-
 function channelTime(value: number): number {
   if (!Number.isSafeInteger(value) || value < 1 || value > 2_147_483_647) {
     throw new TypeError("channel timeouts and intervals must be positive timer values in milliseconds");
@@ -264,7 +259,7 @@ export class ChannelConnection<Input, Message> implements AsyncIterable<Message>
       const protocols = [CHANNEL_PROTOCOL];
       if (token) {
         const url = this.#settings.url;
-        if (url.protocol !== "wss:" && !channelLoopback(url.hostname)) {
+        if (url.protocol !== "wss:" && !loopback(url.hostname)) {
           throw new ChannelError("credentials", `refusing to send channel credentials over an unencrypted connection to ${url.protocol}//${url.host}: use https or wss`);
         }
         if (token.trim() !== token || !/^[a-zA-Z0-9._~+\/-]+=*$/.test(token)) throw new ChannelError("credentials", "invalid channel bearer token");

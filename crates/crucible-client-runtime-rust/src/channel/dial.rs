@@ -29,6 +29,17 @@ pub(crate) async fn dial(config: &ChannelConfig) -> Result<Socket, ChannelError>
                 .map_err(|error| ChannelError::Invalid(error.to_string()))?,
         );
     }
+    if !config.allow_plaintext_credentials
+        && request.headers().contains_key(http::header::AUTHORIZATION)
+    {
+        let uri = request.uri();
+        crate::plaintext::refuse(
+            uri.scheme_str().unwrap_or_default(),
+            uri.host().unwrap_or_default(),
+            uri.port_u16(),
+        )
+        .map_err(ChannelError::Invalid)?;
+    }
     let socket_config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_MESSAGE_BYTES));

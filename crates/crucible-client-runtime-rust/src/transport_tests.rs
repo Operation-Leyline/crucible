@@ -801,3 +801,199 @@ async fn selective_stream_opening_errors_do_not_fall_back_to_status_on_body_limi
     ));
     server.await.unwrap();
 }
+
+/// Changes the attempt with this number, the first being 1, or every one for 0.
+struct Change<F>(usize, std::sync::atomic::AtomicUsize, F);
+impl<F: Fn(&mut reqwest::Request) + Send + Sync + 'static> crate::Interceptor for Change<F> {
+    fn intercept(&self, request: &mut reqwest::Request) -> Result<(), String> {
+        let attempt = 1 + self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if self.0 == 0 || self.0 == attempt {
+            (self.2)(request);
+        }
+        Ok(())
+    }
+}
+fn change<F: Fn(&mut reqwest::Request) + Send + Sync + 'static>(on: usize, change: F) -> Change<F> {
+    Change(on, Default::default(), change)
+}
+
+/// Calls `http://api.example`, resolved to a listener of this test that
+/// answers each request with the next of `statuses`: the result and the
+/// requests that arrived.
+async fn call_plaintext<O: Operation<Input = Unit, Output = Unit>>(
+    statuses: &'static [u16],
+    configure: impl FnOnce(Config) -> Config,
+) -> (Result<Unit, Error<Known>>, Vec<String>) {
+    use tokio::io::AsyncWriteExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (seen, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let server = tokio::spawn(async move {
+        for status in statuses {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            seen.send(request_headers(&mut socket).await).unwrap();
+            let response = format!(
+                "HTTP/1.1 {status} Status\r\nRetry-After: 0\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+    let config = Config::new(format!("http://api.example:{}", address.port()))
+        .timeout(Duration::from_secs(5));
+    let http = reqwest::Client::builder()
+        .resolve("api.example", address)
+        .build()
+        .unwrap();
+    let transport = Transport::new(configure(config.http_client(http)));
+    let result = if O::INFO.server_stream {
+        let opened = transport.send_stream::<O, Known>(&Unit {}).await;
+        opened.map(|_| Unit {})
+    } else {
+        transport.send::<O, Known>(&Unit {}).await
+    };
+    server.abort();
+    let mut arrived = Vec::new();
+    while let Ok(request) = requests.try_recv() {
+        arrived.push(request);
+    }
+    (result, arrived)
+}
+
+struct StreamProbe;
+impl Operation for StreamProbe {
+    const AUTH_BEARER: bool = true;
+    const INFO: &'static OperationInfo = &crate::__generated::operation_info(
+        "test#StreamProbe",
+        "StreamProbe",
+        None,
+        "POST",
+        &[],
+        &[],
+        200,
+        &[],
+        &[],
+        &[],
+        true,
+        false,
+        false,
+        None,
+        &[],
+    )
+    .with_server_stream();
+    type Input = Unit;
+    type Output = Unit;
+}
+
+fn assert_refused(result: Result<Unit, Error<Known>>) {
+    let Err(Error::Invalid(message)) = result else {
+        panic!("expected a refusal, got {result:?}");
+    };
+    assert!(
+        message.starts_with(
+            "refusing to send credentials over an unencrypted connection to http://api.example:"
+        ) && message.ends_with(": use https, or set allow_plaintext_credentials"),
+        "{message}"
+    );
+    assert!(!message.contains("secret"), "{message}");
+}
+
+fn secret(config: Config) -> Config {
+    config.token(crate::Token::fixed("secret-token"))
+}
+const AUTHORIZATION: HeaderName = http::header::AUTHORIZATION;
+const API_KEY: HeaderName = HeaderName::from_static("x-api-key");
+const SECRET: HeaderValue = HeaderValue::from_static("secret-value");
+
+#[tokio::test]
+async fn credentials_are_refused_over_plaintext_before_anything_is_sent() {
+    type Configure = fn(Config) -> Config;
+    let cases: [(&str, Configure); 6] = [
+        ("token", secret),
+        ("provider", |config| {
+            config.token(crate::Token::provider(|| async {
+                Some("secret-token".into())
+            }))
+        }),
+        ("header", |config| config.header(AUTHORIZATION, SECRET)),
+        ("interceptor adds", |config| {
+            config.interceptor(change(0, |request| {
+                request.headers_mut().insert(AUTHORIZATION, SECRET);
+            }))
+        }),
+        ("interceptor moves", |config| {
+            secret(config).interceptor(change(0, |request| {
+                let value = request.headers_mut().remove(AUTHORIZATION).unwrap();
+                request.headers_mut().insert(API_KEY, value);
+            }))
+        }),
+        ("address holds a password", |config| {
+            secret(config).interceptor(change(0, |request| {
+                request.url_mut().set_password(Some("secret")).unwrap();
+            }))
+        }),
+    ];
+    for (name, configure) in cases {
+        let (result, arrived) = call_plaintext::<Probe>(&[200], configure).await;
+        assert_refused(result);
+        assert!(arrived.is_empty(), "{name}");
+        let (result, arrived) = call_plaintext::<StreamProbe>(&[200], configure).await;
+        assert_refused(result);
+        assert!(arrived.is_empty(), "{name}, streamed");
+    }
+}
+
+#[tokio::test]
+async fn plaintext_stays_open_without_credentials_or_when_allowed() {
+    type Configure = fn(Config) -> Config;
+    let cases: [(&str, Option<&str>, Configure); 5] = [
+        ("no credential", None, |config| config),
+        ("empty token", None, |config| {
+            config.token(crate::Token::fixed(""))
+        }),
+        // Other headers set by hand are the caller's business, as in the
+        // clients for other languages.
+        ("api key", Some("x-api-key: secret-value"), |config| {
+            config.header(API_KEY, SECRET)
+        }),
+        (
+            "allowed",
+            Some("authorization: Bearer secret-token"),
+            |config| secret(config).allow_plaintext_credentials(true),
+        ),
+        (
+            "sent to this machine instead",
+            Some("authorization: Bearer secret-token"),
+            |config| {
+                secret(config).interceptor(change(0, |request| {
+                    request.url_mut().set_host(Some("127.0.0.1")).unwrap();
+                }))
+            },
+        ),
+    ];
+    for (name, expected, configure) in cases {
+        let (result, arrived) = call_plaintext::<Probe>(&[200], configure).await;
+        assert!(result.is_ok(), "{name}: {result:?}");
+        assert_eq!(arrived.len(), 1, "{name}");
+        match expected {
+            Some(expected) => assert!(arrived[0].contains(expected), "{name}: {}", arrived[0]),
+            None => assert!(!arrived[0].contains("authorization"), "{name}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_retry_sent_to_a_plaintext_address_is_refused() {
+    let (result, arrived) = call_plaintext::<Probe>(&[503, 200], |config| {
+        secret(config)
+            .interceptor(change(1, |request| {
+                request.url_mut().set_host(Some("127.0.0.1")).unwrap();
+            }))
+            .retry(crate::Retry {
+                base_delay: Duration::ZERO,
+                ..crate::Retry::default()
+            })
+    })
+    .await;
+    assert_refused(result);
+    assert_eq!(arrived.len(), 1);
+}

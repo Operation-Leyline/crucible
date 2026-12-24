@@ -362,8 +362,36 @@ Handwritten operation implementations default to no bearer authentication;
 set the constant to `true` when the operation requires it. Public operations
 bypass the token provider.
 
-The default client does not follow HTTP redirects. Use
-`Config::http_client(reqwest::Client)` for connection pools, proxies,
+### Credentials over plain HTTP
+
+The client sends credentials only over an encrypted connection. When a request
+carries them and its address is `http`, the call returns `Error::Invalid`
+before anything is sent, naming the address and the setting. Credentials are
+the token from `Config::token` and any `Authorization` header, including one
+you set with `Config::header`, a header member or an interceptor. The client
+does not recognize other headers you set, such as `X-Api-Key`. The check runs
+after interceptors on every attempt, so it covers retries and an address an
+interceptor changed. A generated
+[channel client](../channels.md#the-rust-client) checks every connection.
+
+This machine needs no setting: `localhost`, names under `.localhost`,
+`127.0.0.0/8` and `::1`. Services that call each other over plain `http`, for
+example inside a private network, must move to `https` or accept that anyone on
+the network path can read and reuse the token:
+
+```rust
+let config = Config::new("http://weather.internal:3000")
+    .token(token)
+    .allow_plaintext_credentials(true);
+```
+
+The default client does not follow HTTP redirects. The check does not see the
+redirects that a client passed to `Config::http_client` follows. reqwest drops
+`Authorization` when the scheme, host or port changes, but keeps other headers.
+
+### Connections and deadlines
+
+Use `Config::http_client(reqwest::Client)` for connection pools, proxies,
 redirect policy, and per-attempt timeout settings. `Config::timeout(Duration)`
 sets one total budget covering credential lookup, all attempts, body reads, and
 retry delays. There is no total-call timeout unless configured. Dropping a call

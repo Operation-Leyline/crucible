@@ -544,9 +544,19 @@ impl Transport {
                 HeaderValue::from_str(&digest).expect("hex digest is a valid header"),
             );
         }
+        // Checked last: an interceptor can change the address, add a credential
+        // or move the client's own into another header.
+        let authenticated = request.headers().contains_key(http::header::AUTHORIZATION);
         for interceptor in &self.config.interceptors {
             interceptor
                 .intercept(&mut request)
+                .map_err(Error::Invalid)?;
+        }
+        if !self.config.allow_plaintext_credentials
+            && (authenticated || request.headers().contains_key(http::header::AUTHORIZATION))
+        {
+            let url = request.url();
+            crate::plaintext::refuse(url.scheme(), url.host_str().unwrap_or_default(), url.port())
                 .map_err(Error::Invalid)?;
         }
         Ok(request)

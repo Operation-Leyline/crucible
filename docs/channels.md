@@ -236,6 +236,17 @@ client error such as `401`. A send while reconnecting is refused with
 `ChannelError::NotConnected`: delivery is at most once, and nothing is queued
 or replayed.
 
+The client sends credentials only over an encrypted connection. With a token
+or an `Authorization` header and an `http` or `ws` address, connecting fails
+with `ChannelError::Invalid` before anything is sent. The check runs on every
+reconnect too, and a refused reconnect closes the channel. This machine stays
+allowed: `localhost`, names under `.localhost`, `127.0.0.0/8` and `::1`.
+`Config::allow_plaintext_credentials(true)` allows other addresses; see
+[credentials over plain HTTP](clients/rust.md#credentials-over-plain-http).
+
+An `anonymous` channel, or one whose authentication schemes are all something
+other than bearer, never receives the token.
+
 ## The TypeScript client
 
 Generate the SDK with `crucible generate ts`. Each channel gets a typed connect
