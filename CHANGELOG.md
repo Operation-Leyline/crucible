@@ -22,6 +22,16 @@ version's section when it is prepared.
   `OAuthServer`, optional dynamic registration and allowlisted client metadata
   fetching. Disable default features for the standalone core.
   `Job::select_body_limit` lets protocols tighten the body limit at admission.
+  It accepts [the metadata real MCP clients send](docs/mcp.md#what-a-client-can-ask-for),
+  ignoring grant types it does not support, and issues refresh tokens only to
+  clients that list the `refresh_token` grant.
+  `OAuthConfig::native_callbacks` allows exact
+  [native app callbacks](docs/mcp.md#native-app-callbacks) such as Cursor's.
+
+- `McpConfig::root_resource_metadata` also serves
+  [protected resource metadata](docs/mcp.md#oauth-discovery-and-access-tokens)
+  at the root of the host. OAuth discovery documents answer browser preflights
+  from any origin and allow `MCP-Protocol-Version`.
 
 - Register [MCP-only tools](docs/mcp.md#mcp-only-tools) with
   `McpConfig::custom_tool`, `CustomTool` and `CustomToolHandler`, including on

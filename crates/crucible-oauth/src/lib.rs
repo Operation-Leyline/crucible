@@ -38,3 +38,11 @@ pub use server::OAuthServer;
 
 #[cfg(all(any(feature = "server", feature = "cimd"), not(target_arch = "wasm32")))]
 mod client_metadata;
+
+#[cfg(all(
+    test,
+    feature = "server",
+    feature = "cimd",
+    not(target_arch = "wasm32")
+))]
+mod real_client_tests;

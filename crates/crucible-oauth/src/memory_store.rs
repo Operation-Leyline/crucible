@@ -287,6 +287,7 @@ pub(crate) mod tests {
                 tx_hash: crypto::sha256_hex(&id),
                 client_id: "client".into(),
                 client_name: None,
+                refresh_allowed: true,
                 client_expires_at: 1000,
                 redirect_uri: "https://client.example/callback".into(),
                 code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".into(),
@@ -353,7 +354,7 @@ pub(crate) mod tests {
                         let tokens = core.exchange_code(request).await.unwrap();
                         delayed
                             .refresh_token(TokenRequest::RefreshToken {
-                                refresh_token: tokens.refresh_token,
+                                refresh_token: tokens.refresh_token.unwrap(),
                                 client_id: None,
                                 scope: None,
                                 resource: None,

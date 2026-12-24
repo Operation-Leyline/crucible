@@ -85,7 +85,12 @@ impl<S: OAuthStore> OAuthServer<S> {
             && id.starts_with("https://")
         {
             return policy
-                .resolve(store.as_ref(), self.core.clock.as_ref(), id)
+                .resolve(
+                    store.as_ref(),
+                    self.core.clock.as_ref(),
+                    &self.core.config.native_callbacks,
+                    id,
+                )
                 .await;
         }
         if !id.starts_with(crypto::CLIENT) {
@@ -109,8 +114,12 @@ impl<S: OAuthStore> OAuthServer<S> {
             return Some(empty(StatusCode::FORBIDDEN));
         }
         if path == self.metadata_path {
+            if req.method == Method::OPTIONS {
+                job.context().set_attribute(PublicMetadata);
+                return Some(crucible_server_runtime_rust::mcp::discovery_preflight());
+            }
             if !matches!(req.method, Method::GET | Method::HEAD) {
-                return Some(method_error("GET, HEAD"));
+                return Some(method_error("GET, HEAD, OPTIONS"));
             }
             // The runtime records the GET length before stripping HEAD bodies.
             job.context().set_attribute(PublicMetadata);
@@ -171,7 +180,12 @@ impl<S: OAuthStore> OAuthServer<S> {
                 .uri
                 .query()
                 .ok_or(OAuthError::InvalidRequest)?;
-            let fields = params(query.as_bytes())?;
+            let mut fields = params(query.as_bytes())?;
+            // RFC 6749 section 3.3: there is no default scope, so the core
+            // refuses an omitted one as invalid_scope after its other checks.
+            if fields["scope"].is_null() {
+                fields["scope"] = "".into();
+            }
             let id = fields["client_id"]
                 .as_str()
                 .ok_or(OAuthError::InvalidClient)?;
@@ -191,7 +205,12 @@ impl<S: OAuthStore> OAuthServer<S> {
                     let callback = fields["redirect_uri"]
                         .as_str()
                         .ok_or(OAuthError::InvalidRedirectUri)?;
-                    client.validate_callback(id, callback, self.core.clock.now())?;
+                    client.validate_callback(
+                        id,
+                        callback,
+                        self.core.clock.now(),
+                        &self.core.config.native_callbacks,
+                    )?;
                     let mut url =
                         Url::parse(callback).map_err(|_| OAuthError::InvalidRedirectUri)?;
                     url.query_pairs_mut().append_pair("error", err.code());
@@ -233,7 +252,7 @@ impl<S: OAuthStore> OAuthServer<S> {
                 .unwrap_or_else(|| "unknown".into());
             let registration = self
                 .core
-                .register_dcr(metadata.into_registration(), &key)
+                .register_dcr(metadata.into_registration()?, &key)
                 .await?;
             let mut response = json!(registration);
             if let Value::Object(fields) = &mut response

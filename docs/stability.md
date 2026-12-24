@@ -138,7 +138,7 @@ for host restrictions.
 `mcp::McpConfig::{new, max_request_bytes, max_output_bytes, path, allowed_origins,
 allow_any_origin, endpoint_guard, allow_annotated, allow_operations, tool, tool_with,
 allow_all_external, deny_operations, filter, tool_access_policy, custom_tool,
-authorization, authorization_server_metadata, server_info}`, `mcp::AuthorizationServerMetadata`
+authorization, authorization_server_metadata, root_resource_metadata, server_info}`, `mcp::AuthorizationServerMetadata`
 and the `EndpointGuard`/`McpAuthorization` interfaces are service
 configuration APIs. In 0.11.0, `new` and `Default` expose no tools until
 explicitly enabled. See [choosing HTTP tools](mcp.md#choosing-http-tools)
