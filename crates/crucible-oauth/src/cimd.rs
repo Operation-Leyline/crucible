@@ -1,7 +1,7 @@
 //! Client ID Metadata Documents for public clients.
 use crate::{
     ClientKind, ClientRecord, Clock, DcrPolicy, OAuthError, OAuthStore, StoreResult,
-    client_metadata::ClientMetadata,
+    client_metadata::ClientMetadata, redirect::NativeCallbacks,
 };
 use async_trait::async_trait;
 use http::{HeaderMap, header};
@@ -104,15 +104,18 @@ impl CimdPolicy {
     /// Apply policy before even consulting a shared cache.
     ///
     /// Run inside a Tokio runtime with I/O and time enabled. A cache miss
-    /// uses its DNS resolver, socket driver and timeout timer.
+    /// uses its DNS resolver, socket driver and timeout timer. A document may
+    /// name the callbacks in `native`. Check them again on authorization,
+    /// since a cached document can outlive a change to that list.
     pub async fn resolve(
         &self,
         store: &dyn CimdStore,
         clock: &dyn Clock,
+        native: &NativeCallbacks,
         id: &str,
     ) -> Result<ClientRecord, OAuthError> {
         self.resolve_with(store, clock, id, async |url, slot| {
-            fetch(url, slot, lookup, pinned_client).await
+            fetch(url, slot, native, lookup, pinned_client).await
         })
         .await
     }
@@ -256,6 +259,7 @@ async fn lookup(host: String, port: u16) -> Option<Vec<SocketAddr>> {
 async fn fetch<F>(
     url: Url,
     slot: Arc<FetchSlot>,
+    native: &NativeCallbacks,
     resolve: impl FnOnce(String, u16) -> F,
     connect: impl FnOnce(&str, &[SocketAddr]) -> Option<reqwest::Client>,
 ) -> Option<(ClientRecord, u64)>
@@ -287,7 +291,7 @@ where
         .send()
         .await
         .ok()?;
-    document(response, url.as_str()).await
+    document(response, url.as_str(), native).await
 }
 
 fn pinned_client(host: &str, addrs: &[SocketAddr]) -> Option<reqwest::Client> {
@@ -303,7 +307,11 @@ fn pinned_client(host: &str, addrs: &[SocketAddr]) -> Option<reqwest::Client> {
         .ok()
 }
 
-async fn document(mut response: reqwest::Response, id: &str) -> Option<(ClientRecord, u64)> {
+pub(crate) async fn document(
+    mut response: reqwest::Response,
+    id: &str,
+    native: &NativeCallbacks,
+) -> Option<(ClientRecord, u64)> {
     if response.status() != 200 {
         return None;
     }
@@ -331,12 +339,13 @@ async fn document(mut response: reqwest::Response, id: &str) -> Option<(ClientRe
     if metadata.client_id.as_deref() != Some(id) {
         return None;
     }
-    let registration = metadata.into_registration();
-    registration.validate(&DcrPolicy::default()).ok()?;
+    let registration = metadata.into_registration().ok()?;
+    registration.validate(&DcrPolicy::default(), native).ok()?;
     Some((
         ClientRecord {
             kind: ClientKind::Cimd,
             client_id: id.to_owned(),
+            refresh_allowed: registration.refresh_allowed(),
             client_name: registration.client_name,
             redirect_uris: registration.redirect_uris,
             // The grant TTL bounds each session. Metadata freshness only gates new requests.
@@ -389,7 +398,10 @@ mod tests {
     use super::{
         CimdPolicy, CimdStore, MAX_BYTES, document, fetch, pinned_client, public, valid_addresses,
     };
-    use crate::{ClientKind, ClientRecord, ManualClock, MemoryOAuthStore, OAuthError};
+    use crate::{
+        ClientKind, ClientRecord, ManualClock, MemoryOAuthStore, OAuthError,
+        redirect::NativeCallbacks,
+    };
     use serde_json::{Value, json};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
@@ -499,6 +511,7 @@ mod tests {
                     fetch(
                         url,
                         slot,
+                        &NativeCallbacks::default(),
                         async move |_, _| Some(addresses.to_vec()),
                         |host, addrs| {
                             received = Some((host.to_owned(), addrs.to_vec()));
@@ -541,6 +554,7 @@ mod tests {
         let result = fetch(
             ID.parse().unwrap(),
             slot,
+            &NativeCallbacks::default(),
             async |_, _| {
                 tokio::time::advance(super::TIMEOUT).await;
                 Some(vec!["8.8.8.8:443".parse().unwrap()])
@@ -561,6 +575,7 @@ mod tests {
                 fetch(
                     url,
                     slot,
+                    &NativeCallbacks::default(),
                     async move |host, port| {
                         observed.send((host, port)).unwrap();
                         Some(vec![
@@ -591,6 +606,7 @@ mod tests {
                 fetch(
                     url,
                     slot,
+                    &NativeCallbacks::default(),
                     async move |_, _| {
                         pending.await.unwrap();
                         Some(vec!["8.8.8.8:443".parse().unwrap()])
@@ -659,7 +675,7 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), status);
         server.await.unwrap();
-        document(response, ID).await
+        document(response, ID, &NativeCallbacks::default()).await
     }
 
     #[tokio::test]
@@ -689,7 +705,10 @@ mod tests {
                 "redirect_uris",
                 json!(["https://client.example/cb", "http://evil.example/cb"]),
             ),
-            ("redirect_uris", json!(vec!["https://client.example/cb"; 6])),
+            (
+                "redirect_uris",
+                json!(vec!["https://client.example/cb"; 11]),
+            ),
             ("client_name", json!("x".repeat(129))),
         ] {
             let mut doc = metadata();
@@ -851,7 +870,13 @@ mod tests {
             .header("content-type", JSON)
             .body(metadata().to_string())
             .unwrap();
-        assert_eq!(document(response.into(), ID).await.unwrap().1, 3600);
+        assert_eq!(
+            document(response.into(), ID, &NativeCallbacks::default())
+                .await
+                .unwrap()
+                .1,
+            3600
+        );
     }
 
     #[test]
@@ -881,6 +906,7 @@ mod tests {
             kind: ClientKind::Cimd,
             client_name: None,
             redirect_uris: vec!["https://client.example/cb".into()],
+            refresh_allowed: true,
             expires_at: u64::MAX,
         }
     }

@@ -43,9 +43,26 @@ let service = Crucible::builder(weather::operations(implementation))
     .build()?;
 ```
 
+Claude, ChatGPT, VS Code and Cursor publish metadata documents that work with this
+setup once their origins are listed: `https://claude.ai/`, `https://chatgpt.com/`,
+`https://vscode.dev/` and `https://cursor.com/`. When Cursor registers instead, it
+also sends a callback with its own scheme. Allow exactly that address before
+creating the core:
+
+```rust
+use crucible_oauth::redirect::NativeCallbacks;
+
+config.native_callbacks =
+    NativeCallbacks::allowlist(["cursor://anysphere.cursor-mcp/oauth/callback"])?;
+```
+
+Read [what the consent page must do](https://github.com/Operation-Leyline/crucible/blob/main/docs/mcp.md#native-app-callbacks)
+for such a callback. A client gets a refresh token only if its metadata lists the
+`refresh_token` grant.
+
 Retain `core` for your console. Authenticate the user, read
 the single `tx` query parameter into a string named `tx_id`, call
-`core.inspect_transaction(&tx_id).await?`, and show the client identifier, callback,
+`core.inspect_transaction(&tx_id).await?`, and on every transaction show the client identifier, callback,
 resource and scopes. Treat the client name as untrusted text. Bind the decision
 to the session and transaction, protect the POST against CSRF and derive the
 subject and approved scopes on the server. Call `approve_transaction(&tx_id, approval)`

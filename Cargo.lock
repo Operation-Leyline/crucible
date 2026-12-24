@@ -1006,6 +1006,7 @@ name = "crucible-oauth"
 version = "0.10.1"
 dependencies = [
  "async-trait",
+ "axum",
  "base64 0.22.1",
  "crucible-auth",
  "crucible-server-runtime-rust",

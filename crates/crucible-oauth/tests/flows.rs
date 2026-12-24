@@ -43,6 +43,7 @@ fn registration() -> DcrRegistrationRequest {
     DcrRegistrationRequest {
         client_name: Some("example".into()),
         redirect_uris: vec!["http://127.0.0.1/callback?k=v".into()],
+        grant_types: Some(vec!["authorization_code".into(), "refresh_token".into()]),
         ..Default::default()
     }
 }
@@ -61,9 +62,13 @@ fn approval(values: &[&str]) -> Approval {
     }
 }
 
+fn refresh_token(tokens: &TokenResponse) -> &str {
+    tokens.refresh_token.as_deref().unwrap()
+}
+
 fn refresh(tokens: &TokenResponse) -> TokenRequest {
     TokenRequest::RefreshToken {
-        refresh_token: tokens.refresh_token.clone(),
+        refresh_token: refresh_token(tokens).into(),
         client_id: None,
         resource: None,
         scope: None,
@@ -343,7 +348,7 @@ fn scope_limits_apply_before_deduplication_on_authorize_and_refresh() {
         );
         let tokens = f.tokens().await;
         let scoped = |scope| TokenRequest::RefreshToken {
-            refresh_token: tokens.refresh_token.clone(),
+            refresh_token: refresh_token(&tokens).into(),
             client_id: None,
             scope: Some(scope),
             resource: None,
@@ -502,7 +507,7 @@ fn rotation_narrowing_and_reuse_kill_every_access_token() {
         let f = Fixture::new().await;
         let original = f.tokens().await;
         assert_eq!(original.expires_in, 300);
-        assert!(original.refresh_token.starts_with("ort_"));
+        assert!(refresh_token(&original).starts_with("ort_"));
         assert!(original.access_token.starts_with("oat_"));
         for (id, resource, scope, error) in [
             (Some("wrong"), None, None, OAuthError::InvalidGrant),
@@ -511,7 +516,7 @@ fn rotation_narrowing_and_reuse_kill_every_access_token() {
             (None, None, Some(""), OAuthError::InvalidScope),
         ] {
             let req = TokenRequest::RefreshToken {
-                refresh_token: original.refresh_token.clone(),
+                refresh_token: refresh_token(&original).into(),
                 client_id: id.map(String::from),
                 resource: resource.map(String::from),
                 scope: scope.map(String::from),
@@ -521,7 +526,7 @@ fn rotation_narrowing_and_reuse_kill_every_access_token() {
         let next = f
             .core
             .refresh_token(TokenRequest::RefreshToken {
-                refresh_token: original.refresh_token.clone(),
+                refresh_token: refresh_token(&original).into(),
                 client_id: Some(f.client.client_id.clone()),
                 resource: Some(RESOURCE.into()),
                 scope: Some(READ.into()),
@@ -539,7 +544,10 @@ fn rotation_narrowing_and_reuse_kill_every_access_token() {
         );
         let (old, grant) = f
             .store
-            .lookup_refresh_token(&sha256_hex(&original.refresh_token), RefreshLookup::Inspect)
+            .lookup_refresh_token(
+                &sha256_hex(refresh_token(&original)),
+                RefreshLookup::Inspect,
+            )
             .await
             .unwrap()
             .unwrap();
@@ -569,14 +577,14 @@ fn spent_token_replay_after_idle_expiry_revokes_its_live_successor() {
         f.clock.advance(2);
         let (spent, grant) = f
             .store
-            .lookup_refresh_token(&sha256_hex(&first.refresh_token), RefreshLookup::Inspect)
+            .lookup_refresh_token(&sha256_hex(refresh_token(&first)), RefreshLookup::Inspect)
             .await
             .unwrap()
             .unwrap();
         assert_eq!(spent.status, RefreshTokenStatus::Rotated);
         assert!(spent.expires_at < f.clock.now() && grant.active(f.clock.now()));
         f.core
-            .revoke(&first.refresh_token, Some("wrong-client"))
+            .revoke(refresh_token(&first), Some("wrong-client"))
             .await
             .unwrap();
         assert!(f.live(&next).await);
@@ -596,7 +604,7 @@ fn store_conflict_itself_revokes_before_returning_to_the_core() {
         let next = f.core.refresh_token(refresh(&first)).await.unwrap();
         let (mut refresh, _) = f
             .store
-            .lookup_refresh_token(&sha256_hex(&next.refresh_token), RefreshLookup::Inspect)
+            .lookup_refresh_token(&sha256_hex(refresh_token(&next)), RefreshLookup::Inspect)
             .await
             .unwrap()
             .unwrap();
@@ -611,7 +619,7 @@ fn store_conflict_itself_revokes_before_returning_to_the_core() {
         let outcome = f
             .store
             .rotate_refresh_token(
-                &sha256_hex(&first.refresh_token),
+                &sha256_hex(refresh_token(&first)),
                 f.clock.now(),
                 refresh,
                 access,
@@ -751,7 +759,7 @@ fn revocation_is_idempotent_and_checks_optional_client() {
             let token = if access {
                 &t.access_token
             } else {
-                &t.refresh_token
+                refresh_token(&t)
             };
             f.core.revoke("unknown", None).await.unwrap();
             f.core
@@ -889,7 +897,7 @@ fn registration_enforces_public_client_metadata_limits_and_expiry() {
             ),
             (
                 DcrRegistrationRequest {
-                    grant_types: Some(vec!["authorization_code".into(), "password".into()]),
+                    grant_types: Some(vec!["Authorization_Code".into(), " code".into()]),
                     ..registration()
                 },
                 OAuthError::InvalidClientMetadata,
@@ -903,7 +911,21 @@ fn registration_enforces_public_client_metadata_limits_and_expiry() {
             ),
             (
                 DcrRegistrationRequest {
-                    grant_types: Some(vec!["authorization_code".into()]),
+                    grant_types: Some(vec![]),
+                    ..registration()
+                },
+                OAuthError::InvalidClientMetadata,
+            ),
+            (
+                DcrRegistrationRequest {
+                    response_types: Some(vec![]),
+                    ..registration()
+                },
+                OAuthError::InvalidClientMetadata,
+            ),
+            (
+                DcrRegistrationRequest {
+                    response_types: Some(vec!["code token".into()]),
                     ..registration()
                 },
                 OAuthError::InvalidClientMetadata,
@@ -924,7 +946,7 @@ fn registration_enforces_public_client_metadata_limits_and_expiry() {
             ),
             (
                 DcrRegistrationRequest {
-                    redirect_uris: vec![CALLBACK.into(); 6],
+                    redirect_uris: vec![CALLBACK.into(); 11],
                     ..registration()
                 },
                 OAuthError::InvalidRedirectUri,
@@ -1000,6 +1022,9 @@ fn no_credentials_in_debug_output() {
         }
     })
 }
+
+#[path = "clients/mod.rs"]
+mod clients;
 
 #[cfg(all(feature = "auth", not(target_arch = "wasm32")))]
 #[path = "auth/mod.rs"]

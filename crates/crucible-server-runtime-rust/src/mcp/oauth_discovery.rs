@@ -7,8 +7,11 @@ use url::Url;
 use super::McpAuthorization;
 use crate::body::Response;
 
+const WELL_KNOWN: &str = "/.well-known/oauth-protected-resource";
+
 pub(super) struct OAuthDiscovery {
-    pub path: String,
+    path: String,
+    root: bool,
     body: String,
     metadata_url: String,
     scopes: String,
@@ -21,6 +24,7 @@ impl OAuthDiscovery {
         // so clients discover metadata that advertises PKCE.
         authorization_server: Option<&str>,
         endpoint: &str,
+        root: bool,
         tool_scopes: impl Iterator<Item = &'a str>,
     ) -> Result<Self, String> {
         let resource = Url::parse(authorization.resource()).map_err(|e| e.to_string())?;
@@ -64,11 +68,12 @@ impl OAuthDiscovery {
         if supported.iter().any(|scope| !valid_scope(scope)) {
             return Err("MCP OAuth scopes must be RFC 6749 scope tokens".into());
         }
-        let path = format!("/.well-known/oauth-protected-resource{endpoint}");
+        let path = format!("{WELL_KNOWN}{endpoint}");
         let mut metadata = resource.clone();
         metadata.set_path(&path);
         Ok(Self {
             path,
+            root,
             body: json!({
                 "resource": authorization.resource(),
                 "authorization_servers": servers,
@@ -79,6 +84,10 @@ impl OAuthDiscovery {
             metadata_url: metadata.to_string(),
             scopes: required.into_iter().collect::<Vec<_>>().join(" "),
         })
+    }
+
+    pub fn serves(&self, path: &str) -> bool {
+        path == self.path || (self.root && path == WELL_KNOWN)
     }
 
     pub fn step_up(&self, scope: &str) -> HeaderValue {

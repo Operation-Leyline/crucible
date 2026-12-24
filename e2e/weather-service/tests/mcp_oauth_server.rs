@@ -4,7 +4,7 @@ use crucible_auth::{OpaqueMcpAuthenticator, Principal, TokenKind};
 use crucible_oauth::{
     AccessTokenRecord, Approval, CimdEntry, CimdPolicy, CimdStore, ClientKind, ClientRecord,
     DcrRateLimiter, GrantAuthorizer, GrantCheck, GrantRecord, ManualClock, MemoryOAuthStore,
-    OAuthConfig, OAuthCore, OAuthServer, StoreResult,
+    OAuthConfig, OAuthCore, OAuthServer, StoreResult, redirect::NativeCallbacks,
 };
 use crucible_server_runtime_rust::{
     Crucible, RequestMeta, async_trait, host,
@@ -22,6 +22,7 @@ const ISSUER: &str = "https://api.example.com";
 const RESOURCE: &str = "https://api.example.com/mcp";
 const CLIENT_URL: &str = "https://client.example/metadata";
 const CALLBACK: &str = "https://client.example/callback";
+const NATIVE: &str = "example-app://sign-in/callback";
 const ORIGIN: &str = "https://client.example";
 const FORM: &str = "application/x-www-form-urlencoded";
 const JSON: &str = "application/json";
@@ -201,6 +202,30 @@ async fn exercise(
             .get("/.well-known/oauth-protected-resource/mcp", 200)
             .await,
     );
+    let root = host.get("/.well-known/oauth-protected-resource", 200).await;
+    assert_eq!(payload(&root), resource);
+    for path in [
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-protected-resource/mcp",
+        METADATA,
+    ] {
+        // Any origin may read discovery, unlike the endpoints below.
+        let headers = json!({
+            "origin":"https://unlisted.example","access-control-request-method":"GET",
+            "access-control-request-headers":"mcp-protocol-version"
+        });
+        let preflight = host.send("OPTIONS", path, headers, "", 204).await;
+        for (name, value) in [
+            ("access-control-allow-origin", "*"),
+            ("access-control-allow-methods", "GET, HEAD"),
+            ("access-control-allow-headers", "MCP-Protocol-Version"),
+        ] {
+            assert_eq!(preflight["headers"][name], value, "{path} {name}");
+        }
+        assert!(preflight["headers"]["access-control-allow-credentials"].is_null());
+        let refused = host.send("POST", path, json!({}), "", 405).await;
+        assert_eq!(refused["headers"]["allow"], "GET, HEAD, OPTIONS");
+    }
     assert_eq!(resource["authorization_servers"], json!([ISSUER]));
     assert_eq!(resource["resource"], RESOURCE);
     let discovery = host.get(METADATA, 200).await;
@@ -308,18 +333,28 @@ async fn exercise(
             .await,
         json!({"error":"unsupported_grant_type"})
     );
-    let registration =
-        json!({"redirect_uris":[CALLBACK],"token_endpoint_auth_method":"none"}).to_string();
+    let registration = json!({
+        "redirect_uris":[CALLBACK],"token_endpoint_auth_method":"none",
+        "grant_types":["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:jwt-bearer"]
+    })
+    .to_string();
     let invalid = json!({"redirect_uris":[CALLBACK],"token_endpoint_auth_method":null});
     host.post("/oauth/register", JSON, &invalid.to_string(), 400)
         .await;
     let client = host.post("/oauth/register", JSON, &registration, 201).await;
-    let named = json!({"redirect_uris":[CALLBACK],"client_name":"Example client"});
     assert_eq!(
-        host.post("/oauth/register", JSON, &named.to_string(), 201)
-            .await["client_name"],
-        "Example client"
+        client["grant_types"],
+        json!(["authorization_code", "refresh_token"])
     );
+    let native = json!({
+        "redirect_uris":[CALLBACK, NATIVE],"client_name":"Example client",
+        "grant_types":["authorization_code"]
+    });
+    let native = host
+        .post("/oauth/register", JSON, &native.to_string(), 201)
+        .await;
+    assert_eq!(native["client_name"], "Example client");
+    assert_eq!(native["grant_types"], json!(["authorization_code"]));
     host.post("/oauth/register", JSON, &registration, 429).await;
     assert!(client.get("client_name").is_none());
     let id = client["client_id"].as_str().unwrap();
@@ -352,6 +387,8 @@ async fn exercise(
         host.get(&request.replace("client.example", "evil.example"), 400)
             .await;
     }
+
+    native_session(&host, &core, native["client_id"].as_str().unwrap()).await;
 
     // Cache freshness controls lookup only. Consent retains its full lifetime.
     let cached = host.get(&authorization(CLIENT_URL, CALLBACK), 302).await;
@@ -497,6 +534,40 @@ async fn exercise(
     }
 }
 
+/// A native callback reaches the app through the consent page, and a client
+/// registered for codes alone gets no refresh token.
+async fn native_session(host: &Host, core: &OAuthCore<MemoryOAuthStore>, id: &str) {
+    let path = authorization(id, NATIVE);
+    let exchange = approved_form(host, core, &path, id).await;
+    let changed = exchange.replace("app://sign-in/callback", "app://sign-in/other");
+    assert_ne!(changed, exchange);
+    for form in [&changed, &exchange] {
+        assert_eq!(
+            host.post("/oauth/token", FORM, form, 400).await,
+            json!({"error":"invalid_grant"})
+        );
+    }
+    let exchange = approved_form(host, core, &path, id).await;
+    let tokens = host.post("/oauth/token", FORM, &exchange, 200).await;
+    assert!(tokens.get("refresh_token").is_none());
+    let token = tokens["access_token"].as_str().unwrap();
+    host.rpc(token, "tools/list", json!({}), 200).await;
+    let refused = host
+        .get(&path.replace("weather%2Fmcp", "forbidden"), 302)
+        .await;
+    let location = refused["headers"]["location"].as_str().unwrap();
+    assert!(
+        location.starts_with(&format!("{NATIVE}?error=invalid_scope&state=")),
+        "{location}"
+    );
+    for other in [
+        "example-app://sign-in/other",
+        "EXAMPLE-APP://sign-in/callback",
+    ] {
+        host.get(&authorization(id, other), 400).await;
+    }
+}
+
 async fn approved_form(
     host: &Host,
     core: &OAuthCore<MemoryOAuthStore>,
@@ -526,9 +597,14 @@ async fn approved_form(
         .unwrap();
     assert_eq!(param(&decision.redirect_url, "iss"), ISSUER);
     assert_eq!(param(&decision.redirect_url, "state"), "one & two");
+    let callback = inspected.redirect_uri;
+    assert_eq!(
+        decision.redirect_url.as_str().split_once('?').unwrap().0,
+        callback
+    );
     let code = param(&decision.redirect_url, "code");
     format!(
-        "grant_type=authorization_code&client_id={id}&code={code}&code_verifier={VERIFIER}&redirect_uri={CALLBACK}&resource={RESOURCE}"
+        "grant_type=authorization_code&client_id={id}&code={code}&code_verifier={VERIFIER}&redirect_uri={callback}&resource={RESOURCE}"
     )
 }
 
@@ -536,6 +612,7 @@ async fn run(lambda: bool) {
     let mut config = OAuthConfig::new(ISSUER, "https://console.example/consent".parse().unwrap());
     config.resources.insert(RESOURCE.into());
     config.scopes = ["weather/mcp".into(), "weather/photos:write".into()].into();
+    config.native_callbacks = NativeCallbacks::allowlist([NATIVE]).unwrap();
     let store = Arc::new(MemoryOAuthStore::default());
     store
         .put_cimd(
@@ -547,6 +624,7 @@ async fn run(lambda: bool) {
                     kind: ClientKind::Cimd,
                     client_name: None,
                     redirect_uris: vec![CALLBACK.into()],
+                    refresh_allowed: true,
                     expires_at: u64::MAX,
                 }),
                 fresh_until: 400,
@@ -589,6 +667,7 @@ async fn run(lambda: bool) {
             McpConfig::new()
                 .allow_annotated()
                 .authorization(auth)
+                .root_resource_metadata()
                 .custom_tool(CustomTool::new(
                     "who",
                     "Current subject",

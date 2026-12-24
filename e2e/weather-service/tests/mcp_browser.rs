@@ -226,6 +226,10 @@ async fn opaque_access_tokens_and_challenges_are_visible_to_the_browser() {
         )
         .await;
     assert_eq!(discovery.status(), StatusCode::OK);
+    // The root belongs to whichever resource claims it, so it is opt-in.
+    let root = Request::get("/.well-known/oauth-protected-resource");
+    let root = app.handle(root.body(Body::empty()).unwrap()).await;
+    assert!(root.status().is_client_error());
     let bytes = to_bytes(discovery.into_body(), 4096).await.unwrap();
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
@@ -325,4 +329,18 @@ async fn discovery_and_step_up_use_only_exposed_scopes() {
                 .is_empty()
         );
     }
+}
+
+#[test]
+fn root_metadata_without_authorization_is_a_configuration_error() {
+    let error = weather_service::builder(Arc::new(MemoryCities::default()))
+        .mcp(McpConfig::new().root_resource_metadata())
+        .build()
+        .err()
+        .unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("root_resource_metadata requires authorization")
+    );
 }

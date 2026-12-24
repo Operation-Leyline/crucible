@@ -31,6 +31,7 @@ pub struct McpConfig {
     pub(crate) server_name: String,
     pub(crate) server_version: String,
     pub(crate) authorization_server: Option<AuthorizationServerMetadata>,
+    pub(crate) root_resource_metadata: bool,
 }
 
 impl Default for McpConfig {
@@ -63,6 +64,7 @@ impl McpConfig {
             server_name: String::new(),
             server_version: String::new(),
             authorization_server: None,
+            root_resource_metadata: false,
         }
     }
     /// Register a tool independently of generated operation selection.
@@ -204,6 +206,14 @@ impl McpConfig {
     /// Combining this with `endpoint_guard` is rejected at service construction.
     pub fn authorization(mut self, authorization: impl McpAuthorization) -> Self {
         self.authorization = Some(Box::new(authorization));
+        self
+    }
+    /// Also serve the protected resource metadata at the host's root,
+    /// `/.well-known/oauth-protected-resource`, where MCP clients look last.
+    /// Requires `authorization`. Leave it off when the host's root is a
+    /// protected resource of its own: RFC 9728 gives it that address.
+    pub fn root_resource_metadata(mut self) -> Self {
+        self.root_resource_metadata = true;
         self
     }
     /// Serve an RFC 8414 authorization server metadata document at its

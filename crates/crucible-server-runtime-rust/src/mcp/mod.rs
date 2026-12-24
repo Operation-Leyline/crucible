@@ -47,6 +47,9 @@ pub use mcp_config::McpConfig;
 pub use mcp_cors::McpCors;
 #[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
 pub(crate) use mcp_protocol::McpProtocol;
+#[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
+#[doc(hidden)]
+pub use mcp_protocol::discovery_preflight;
 pub use mcp_tool_call::McpToolCall;
 #[cfg(any(feature = "mcp", not(target_arch = "wasm32")))]
 pub use tool_access_policy::ToolAccessPolicy;

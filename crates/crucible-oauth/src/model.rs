@@ -1,3 +1,4 @@
+use crate::redirect::NativeCallbacks;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fmt};
@@ -36,12 +37,21 @@ pub enum ClientKind {
     Cimd,
 }
 
+/// Records stored before this field existed belong to clients that were
+/// registered for both grants.
+fn refresh_allowed() -> bool {
+    true
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ClientRecord {
     pub client_id: String,
     pub kind: ClientKind,
     pub client_name: Option<String>,
     pub redirect_uris: Vec<String>,
+    /// Whether the client registered the `refresh_token` grant.
+    #[serde(default = "refresh_allowed")]
+    pub refresh_allowed: bool,
     /// End of the client's authorization lifetime, not a metadata cache TTL.
     pub expires_at: u64,
 }
@@ -52,6 +62,10 @@ pub struct ConsentTransaction {
     pub client_id: String,
     pub client_expires_at: u64,
     pub client_name: Option<String>,
+    /// Copied from the client, like its name, so later metadata changes
+    /// cannot alter a decision in progress.
+    #[serde(default = "refresh_allowed")]
+    pub refresh_allowed: bool,
     pub redirect_uri: String,
     pub code_challenge: String,
     pub resource: String,
@@ -71,6 +85,8 @@ pub struct AuthCodeRecord {
     pub code_hash: String,
     pub client_id: String,
     pub client_expires_at: u64,
+    #[serde(default = "refresh_allowed")]
+    pub refresh_allowed: bool,
     pub redirect_uri: String,
     pub code_challenge: String,
     pub resource: String,
@@ -151,6 +167,9 @@ pub struct OAuthConfig {
     pub refresh_idle_ttl: u64,
     pub grant_ttl: u64,
     pub dcr: DcrPolicy,
+    /// Private-use scheme callbacks, for registered clients and for clients
+    /// known by a metadata URL.
+    pub native_callbacks: NativeCallbacks,
 }
 
 impl OAuthConfig {
@@ -167,6 +186,7 @@ impl OAuthConfig {
             refresh_idle_ttl: 30 * 86400,
             grant_ttl: 90 * 86400,
             dcr: DcrPolicy::default(),
+            native_callbacks: NativeCallbacks::default(),
         }
     }
 }
@@ -180,7 +200,7 @@ pub struct DcrPolicy {
 impl Default for DcrPolicy {
     fn default() -> Self {
         Self {
-            max_redirect_uris: 5,
+            max_redirect_uris: 10,
             max_client_name_chars: 128,
             client_ttl: 90 * 86400,
         }
@@ -203,7 +223,8 @@ pub struct DcrRegistrationResponse {
     pub client_name: Option<String>,
     pub redirect_uris: Vec<String>,
     pub token_endpoint_auth_method: &'static str,
-    pub grant_types: [&'static str; 2],
+    /// What was registered, which can be less than the client asked for.
+    pub grant_types: Vec<&'static str>,
     pub response_types: [&'static str; 1],
 }
 
@@ -251,7 +272,9 @@ pub enum TokenRequest {
 pub struct TokenResponse {
     pub token_type: &'static str,
     pub access_token: String,
-    pub refresh_token: String,
+    /// Absent for a client that did not register the `refresh_token` grant.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
     /// Remaining access lifetime in seconds. At zero, use the returned
     /// refresh token immediately, even if this response was a rotation.
     pub expires_in: u64,
