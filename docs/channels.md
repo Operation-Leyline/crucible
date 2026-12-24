@@ -243,8 +243,8 @@ reconnect too, and a refused reconnect closes the channel. This machine stays
 allowed: `localhost`, names under `.localhost`, `127.0.0.0/8` and `::1`.
 `Config::allow_plaintext_credentials(true)` allows other addresses; see
 [credentials over plain HTTP](clients/rust.md#credentials-over-plain-http).
-Pass an API key as the token too: the client does not recognize a key in another
-header, a cookie or the URL, and sends it over plain `http` or `ws`.
+Pass an API key as the token too: the client does not recognize a key in a header
+other than `Authorization`, a cookie or the URL, and sends it over `ws`.
 
 An `anonymous` channel never receives the token. Every other channel that
 accepts bearer authentication does, and so does one for which neither the

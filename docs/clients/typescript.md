@@ -269,9 +269,9 @@ every attempt, so it covers retries and an address a middleware changed. A
 middleware or custom `fetch` that sends its own requests is not checked.
 
 Pass an API key as the `token`, and this check protects it: `token: key` sends
-`Authorization: Bearer KEY`. The client does not recognize a key you put in
-another header such as `X-Api-Key`, in a cookie or in the URL, and sends it over
-plain `http`.
+`Authorization: Bearer KEY` to operations that take bearer authentication. The
+client does not recognize a key you put in another header such as `X-Api-Key`, in
+a cookie or in the URL, and can send it over plain `http`.
 
 This machine needs no setting: `localhost`, names under `.localhost`,
 `127.0.0.0/8` and `::1`. Services that call each other over plain `http`, for
