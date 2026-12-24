@@ -113,6 +113,81 @@ test("reconnect requests fresh credentials and the typed heartbeat is never repl
   }
 }));
 
+test("a channel path that ends a comment stays text and reaches the server as modelled", () => fake(async () => {
+  assert.equal("channelPathRan" in globalThis, false);
+  const channel = await connectMetricsChannel({ endpoint, reconnect: false });
+  channel.close();
+  assert.equal(Socket.sockets[0].url.href, "wss://runner.example/metrics*/globalThis.channelPathRan=1;/*");
+}));
+
+test("a credential never goes over an unencrypted connection to another machine", () => fake(async () => {
+  for (const [address, named] of [
+    ["http://runner.example", "ws://runner.example"],
+    ["ws://runner.example:8080/prod", "ws://runner.example:8080"],
+    ["http://localhost.example.com", "ws://localhost.example.com"],
+    ["http://127.0.0.1.example.com", "ws://127.0.0.1.example.com"],
+    ["http://notlocalhost", "ws://notlocalhost"],
+    ["http://128.0.0.1", "ws://128.0.0.1"],
+    ["http://10.127.0.1", "ws://10.127.0.1"],
+    ["http://0.0.0.0", "ws://0.0.0.0"],
+    ["http://[::2]", "ws://[::2]"],
+  ]) {
+    for (const config of [{ endpoint: address }, { url: address }]) {
+      for (const token of ["secret-token", async () => "secret-token"]) {
+        await assert.rejects(connectRunnerChannel({ ...config, token }), error => {
+          assert.ok(error instanceof ChannelError);
+          assert.equal(error.kind, "credentials");
+          assert.equal(error.message,
+            `refusing to send channel credentials over an unencrypted connection to ${named}: use https or wss`);
+          return true;
+        });
+      }
+    }
+  }
+  assert.equal(Socket.sockets.length, 0);
+}));
+
+test("a credential reaches this machine unencrypted and any machine encrypted", () => fake(async () => {
+  for (const address of [
+    "http://localhost:3000", "ws://LOCALHOST", "http://api.localhost", "http://a.b.localhost:3000",
+    "http://127.0.0.1:3000", "ws://127.255.255.254", "http://127.1", "http://[::1]:3000", "ws://[0:0:0:0:0:0:0:1]",
+    "https://runner.example", "wss://localhost.example.com",
+  ]) {
+    const channel = await connectRunnerChannel({ endpoint: address, token: "token-1", reconnect: false });
+    channel.close();
+    assert.deepEqual(Socket.sockets.at(-1)?.protocols, [protocol, "crucible.bearer.dG9rZW4tMQ"], address);
+  }
+}));
+
+test("an unencrypted channel without a credential still connects", () => fake(async () => {
+  for (const token of [undefined, "", () => undefined]) {
+    const channel = await connectRunnerChannel({ endpoint: "http://runner.example", token, reconnect: false });
+    channel.close();
+    assert.deepEqual(Socket.sockets.at(-1)?.protocols, [protocol]);
+  }
+}));
+
+test("a credential that first appears on a reconnect is refused before a socket opens", () => fake(async () => {
+  let calls = 0;
+  const channel = await connectRunnerChannel({
+    endpoint: "http://runner.example", token: () => ++calls > 1 ? "secret-token" : undefined,
+    reconnect: { maxAttempts: 3, baseDelayMs: 1 },
+  });
+  try {
+    const events = channel.events();
+    Socket.sockets[0].close();
+    assert.equal((await events.next()).value?.kind, "disconnected");
+    const closed = (await events.next()).value;
+    assert.equal(closed?.kind, "closed");
+    assert.equal(closed.error?.kind, "credentials");
+    assert.match(closed.error.message, /unencrypted connection to ws:\/\/runner\.example: use https or wss$/);
+    assert.equal(Socket.sockets.length, 1);
+    assert.equal(calls, 2);
+  } finally {
+    channel.close();
+  }
+}));
+
 test("credential cancellation and bounded reconnect stop without leaking a socket", () => fake(async () => {
   await assert.rejects(
     connectRunnerChannel({ endpoint, token: () => new Promise(() => {}), connectTimeoutMs: 5 }),

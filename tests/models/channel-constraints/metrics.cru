@@ -5,7 +5,9 @@ service MetricsService {
 }
 
 channel MetricsChannel {
-    path "/metrics"
+    // Every character is legal in a channel path. Written into a block comment
+    // as it stands, it would end the comment and run on import.
+    path "/metrics*/globalThis.channelPathRan=1;/*"
     requires bearer
     client message MetricsMessage
     server message MetricsMessage

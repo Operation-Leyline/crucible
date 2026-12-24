@@ -1242,6 +1242,34 @@ fn channel_exports_reject_model_and_client_name_collisions() {
     );
 }
 
+/// A channel path may hold `*/` and `/*`: the connect function's
+/// documentation escapes it, and the string literal keeps it as written.
+#[test]
+fn channel_paths_cannot_leave_the_connect_functions_comment() {
+    let files = emit(&load("channel-constraints"), &options("metrics")).unwrap();
+    let channels = &files
+        .iter()
+        .find(|file| file.path == "src/channels.ts")
+        .unwrap()
+        .contents;
+    assert!(
+        channels.contains(
+            r#"
+/**
+ * Open the WebSocket channel at "/metrics*\/globalThis.channelPathRan=1;/*".
+ */
+export function connectMetricsChannel("#
+        ),
+        "{channels}"
+    );
+    assert!(
+        channels.contains(
+            r#"openChannel(config, undefined, "/metrics*/globalThis.channelPathRan=1;/*", "#
+        ),
+        "{channels}"
+    );
+}
+
 #[test]
 fn channels_from_distinct_namespaces_cannot_share_a_typescript_export() {
     let mut service = load("runner-channel");
