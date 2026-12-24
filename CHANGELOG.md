@@ -112,7 +112,7 @@ version's section when it is prepared.
 ### Fixed
 
 - Generated Rust channel clients no longer send the service's token to an
-  `anonymous` channel, or to one that takes no bearer token.
+  `anonymous` channel.
 - Generated TypeScript channel clients refuse to send a token over an
   unencrypted connection, on the first connection and on every reconnect.
   Use an `https` or `wss` address. Addresses of this machine (`localhost`,

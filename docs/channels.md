@@ -244,8 +244,9 @@ allowed: `localhost`, names under `.localhost`, `127.0.0.0/8` and `::1`.
 `Config::allow_plaintext_credentials(true)` allows other addresses; see
 [credentials over plain HTTP](clients/rust.md#credentials-over-plain-http).
 
-An `anonymous` channel, or one whose authentication schemes are all something
-other than bearer, never receives the token.
+An `anonymous` channel never receives the token. Every other channel does,
+including one for which neither the channel nor the service declares
+authentication.
 
 ## The TypeScript client
 

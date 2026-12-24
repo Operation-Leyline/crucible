@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { StreamsClient } from "./generated-streams/src/index.js";
-import { NetworkError, WeatherClient } from "./generated/src/index.js";
+import { NetworkError, ServiceError, WeatherClient } from "./generated/src/index.js";
 import type { ClientConfig, Middleware } from "./generated/src/index.js";
 
 const quick = { baseDelayMs: 0 };
@@ -109,7 +109,7 @@ test("a stream is refused before it opens", async () => {
   assert.equal(calls, 0);
 });
 
-test("a redirect to an unencrypted address is not followed", async () => {
+test("a redirect is returned, not followed with the credential", async () => {
   let redirected = 0;
   const target = createServer((_request, response) => { redirected++; response.end("{}"); });
   const source = createServer((_request, response) => {
@@ -121,7 +121,7 @@ test("a redirect to an unencrypted address is not followed", async () => {
   try {
     const { port } = source.address() as { port: number };
     const client = new WeatherClient({ endpoint: `http://127.0.0.1:${port}`, token: "token-1", retry: false });
-    await assert.rejects(client.ping());
+    await assert.rejects(client.ping(), error => error instanceof ServiceError && error.$metadata.status === 307);
     assert.equal(redirected, 0);
   } finally {
     for (const server of servers) {

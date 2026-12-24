@@ -842,6 +842,8 @@ async fn call_plaintext<O: Operation<Input = Unit, Output = Unit>>(
         .timeout(Duration::from_secs(5));
     let http = reqwest::Client::builder()
         .resolve("api.example", address)
+        // A proxy from the environment would answer instead of the listener.
+        .no_proxy()
         .build()
         .unwrap();
     let transport = Transport::new(configure(config.http_client(http)));

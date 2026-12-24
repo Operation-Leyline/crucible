@@ -282,8 +282,9 @@ const client = new WeatherClient({
 });
 ```
 
-[Channel clients](../channels.md#the-typescript-client) refuse in the same way
-and have no such setting.
+[Channel clients](../channels.md#the-typescript-client) follow the same rule,
+but refuse with a `ChannelError` whose `kind` is `credentials`, and have no
+such setting.
 
 ### Body digests
 
