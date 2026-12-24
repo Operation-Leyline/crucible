@@ -283,8 +283,9 @@ const client = new WeatherClient({
 ```
 
 [Channel clients](../channels.md#the-typescript-client) follow the same rule,
-but refuse with a `ChannelError` whose `kind` is `credentials`, and have no
-such setting.
+but refuse with a `ChannelError` whose `kind` is `credentials`. They are
+configured separately and do not inherit this setting: pass
+`allowPlaintextCredentials` to the channel's connect function too.
 
 ### Body digests
 

@@ -84,9 +84,12 @@ let config = Config::new("http://weather.internal:3000")
 const client = new WeatherClient({ endpoint: "http://weather.internal:3000", token, allowPlaintextCredentials: true });
 ```
 
-TypeScript channel clients refuse too and have no setting. Clients for the
-other languages already refused and are unchanged. An `Authorization` header
-you set yourself counts as a credential; other headers do not.
+A Rust channel inherits the setting from `Config`. A TypeScript channel does not
+inherit it from the client: pass `allowPlaintextCredentials: true` to its
+connect function too. It refuses with a `ChannelError` whose `kind` is
+`credentials`. Clients for the other languages already refused and are
+unchanged. An `Authorization` header you set yourself counts as a credential;
+other headers do not.
 
 ## 0.9.0 to 0.10.0
 

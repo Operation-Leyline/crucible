@@ -300,9 +300,14 @@ The client sends a token only over an encrypted connection. When it has one
 and the address is `http:` or `ws:`, it refuses to connect with a `ChannelError`
 whose `kind` is `credentials`, before it opens a socket. The check runs on every
 reconnect too, and a refused reconnect closes the channel. Use `https:` or
-`wss:`. The only exception is this machine, for local development: `localhost`,
+`wss:`. This machine stays allowed, for local development: `localhost`,
 names under `.localhost`, `127.0.0.0/8` and `::1`. A channel that connects
 without a token may use any address.
+
+`allowPlaintextCredentials: true` in the channel's configuration allows other
+addresses, where anyone on the network path can read and reuse the token. A
+channel is configured separately from the HTTP client and does not inherit the
+client's setting.
 
 The standard WebSocket API has no control over ping frames or fragmentation.
 Enable `keepalive` with a message your channel models. Its default interval is
