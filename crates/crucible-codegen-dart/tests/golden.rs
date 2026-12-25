@@ -264,3 +264,79 @@ fn response_stream_client_matches_golden() {
         client.contents
     );
 }
+
+#[test]
+fn streaming_guide_is_emitted_without_modeled_errors() {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models/server-stream");
+    let compiled = crucible_lang::compile(&crucible_lang::load_package(&dir).unwrap(), None);
+    let mut service = compiled
+        .service
+        .clone()
+        .unwrap_or_else(|| panic!("{}", compiled.render()));
+    for operation in &mut service.operations {
+        operation.errors.clear();
+    }
+    let opts = Options {
+        metadata: Default::default(),
+        package_name: "streams_client".into(),
+        package_version: "0.0.0-dev".into(),
+        endpoint: Some("https://streams.example".into()),
+    };
+    let files = emit(&service, &opts).unwrap();
+    let readme = &files
+        .iter()
+        .find(|file| file.path == "README.md")
+        .unwrap()
+        .contents;
+    let agents = &files
+        .iter()
+        .find(|file| file.path == "AGENTS.md")
+        .unwrap()
+        .contents;
+    assert!(readme.contains("## Response streams"), "{readme}");
+    assert!(
+        readme.contains("Streaming calls open a single-consumer ResponseStream."),
+        "{readme}"
+    );
+    assert!(agents.contains("- Response streams:"), "{agents}");
+    assert!(
+        agents.contains("Streaming calls open a single-consumer ResponseStream."),
+        "{agents}"
+    );
+    let doc = crucible_codegen_dart::guide_document(&service, &opts);
+    assert!(
+        doc.sections.iter().any(|section| section.id == "streaming"
+            && section
+                .markdown
+                .contains("Streaming calls open a single-consumer ResponseStream.")),
+        "{:?}",
+        doc.sections
+    );
+
+    // With modelled errors present, the streaming text stays in its own
+    // Response streams section rather than being appended to Errors.
+    let with_errors = compiled.service.as_ref().unwrap();
+    let doc_with_errors = crucible_codegen_dart::guide_document(with_errors, &opts);
+    assert!(
+        doc_with_errors
+            .sections
+            .iter()
+            .any(|section| section.id == "streaming"
+                && section
+                    .markdown
+                    .contains("Streaming calls open a single-consumer ResponseStream.")),
+        "{:?}",
+        doc_with_errors.sections
+    );
+    let errors_section = doc_with_errors
+        .sections
+        .iter()
+        .find(|section| section.id == "errors")
+        .expect("errors section");
+    assert!(
+        !errors_section.markdown.contains("ResponseStream"),
+        "{}",
+        errors_section.markdown
+    );
+}

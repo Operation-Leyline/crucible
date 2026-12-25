@@ -901,3 +901,47 @@ fn response_stream_client_matches_golden() {
         client.contents
     );
 }
+
+#[test]
+fn stream_runtime_type_module_names_are_diagnosed() {
+    let buffered = void_service("Ping");
+    let streaming = load_with("server-stream", |text| text);
+    let stream_only = [
+        "ResponseStream",
+        "StreamProtocolError",
+        "StreamHTTPBody",
+        "StreamFrames",
+        "StreamClaim",
+        "StreamCursor",
+    ];
+    for service in [&buffered, &streaming] {
+        let mut config = options();
+        config.module_name = "StreamRegistrations".into();
+        let diagnostics = emit(service, &config).err().unwrap();
+        assert_eq!(diagnostics.len(), 1, "StreamRegistrations: {diagnostics}");
+        assert_eq!(
+            diagnostics.iter().next().unwrap().message,
+            "invalid Swift module name"
+        );
+        config.module_name = options().module_name;
+        config.package_name = "StreamRegistrations".into();
+        assert!(emit(service, &config).is_ok());
+    }
+    for name in stream_only {
+        let mut config = options();
+        config.module_name = name.into();
+        assert!(
+            emit(&buffered, &config).is_ok(),
+            "buffered service should allow module name {name}"
+        );
+        let diagnostics = emit(&streaming, &config).err().unwrap();
+        assert_eq!(diagnostics.len(), 1, "{name}: {diagnostics}");
+        assert_eq!(
+            diagnostics.iter().next().unwrap().message,
+            "invalid Swift module name"
+        );
+        config.module_name = options().module_name;
+        config.package_name = name.into();
+        assert!(emit(&streaming, &config).is_ok(), "package name {name}");
+    }
+}

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -172,6 +173,129 @@ func check(_ ok: Bool, _ what: String) {
     swift("run", consumer, scratch, "PermissionsConsumer")
 
 
+def errorless_stream_package(output):
+    """A streaming service whose operation declares no modelled errors."""
+    return write_package(output / "errorless-stream-model", "example.streamless", **{"stream.cru": (
+        "service Streams {\n"
+        "    version \"1\"\n"
+        "    protocol json\n"
+        "    operations [Watch]\n"
+        "}\n\n"
+        "readonly anonymous operation Watch {\n"
+        "    http GET \"/events\"\n"
+        "    output stream Progress\n"
+        "}\n\n"
+        "union Progress {\n"
+        "    ready: string\n"
+        "}\n")})
+
+
+def qualify_streaming_snippet(output):
+    """Compile and run the generated snippet for a streaming operation without
+    modelled errors, and verify that an unscoped top-level `defer` cancels the
+    stream before the loop can read it."""
+    model = errorless_stream_package(output)
+    sdk = output / "stream-snippet-sdk"
+    generate(model, sdk, "Streams")
+    document = describe_sdk(
+        '[sdk.swift]\nout = "generated/swift"\npackage = "Streams"\nmodule_name = "Streams"\n',
+        model,
+    )
+    watch_snippets = [
+        text for _, operation, variant, text in snippets(document)
+        if operation == "Watch" and variant == "call"
+    ]
+    assert len(watch_snippets) == 1, watch_snippets
+    snippet = watch_snippets[0]
+    unscoped = snippet.replace(
+        "do {\n"
+        "    let events = try await client.watch()\n"
+        "    defer { events.cancel() }\n"
+        "    for try await event in events {\n"
+        "        print(event)\n"
+        "    }\n"
+        "}\n",
+        "let events = try await client.watch()\n"
+        "defer { events.cancel() }\n"
+        "for try await event in events {\n"
+        "    print(event)\n"
+        "}\n",
+    )
+    assert unscoped != snippet, f"expected scoped do-block in streaming snippet:\n{snippet}"
+    consumer = output / "stream-snippet-consumer"
+    for name, code in (("ScopedWatch", snippet), ("UnscopedWatch", unscoped)):
+        sources = consumer / "Sources" / name
+        sources.mkdir(parents=True, exist_ok=True)
+        (sources / "main.swift").write_text(code, encoding="utf-8")
+    (consumer / "Package.swift").write_text(
+        '// swift-tools-version: 6.0\nimport PackageDescription\n'
+        'let package = Package(name: "StreamSnippetConsumer", platforms: [.macOS(.v12)],\n'
+        '    dependencies: [.package(path: "../stream-snippet-sdk")],\n'
+        '    targets: [\n'
+        '        .executableTarget(name: "ScopedWatch", dependencies: [.product(name: "Streams", package: "stream-snippet-sdk")]),\n'
+        '        .executableTarget(name: "UnscopedWatch", dependencies: [.product(name: "Streams", package: "stream-snippet-sdk")]),\n'
+        '    ])\n',
+        encoding="utf-8",
+    )
+    scratch = output / "stream-snippet-build"
+    build = subprocess.run(
+        [SWIFT, "build", "--package-path", str(consumer), "--scratch-path", str(scratch), "--jobs", "2"],
+        cwd=ROOT, text=True, capture_output=True, check=True, timeout=1200,
+    )
+    if build.stdout:
+        print(build.stdout)
+    if build.stderr:
+        print(build.stderr)
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            requests.append(self.path)
+            body = b'data: {"ready":"stream-ok"}\n\nevent: crucible.complete\ndata: {}\n\n'
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8; crucible-stream=1")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(body)
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            self.close_connection = True
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env = dict(os.environ, STREAMS_ENDPOINT=f"http://127.0.0.1:{server.server_port}")
+        scoped_run = subprocess.run(
+            [SWIFT, "run", "--package-path", str(consumer), "--scratch-path", str(scratch), "--jobs", "2", "ScopedWatch"],
+            cwd=ROOT, env=env, text=True, capture_output=True, check=True, timeout=120,
+        )
+        print(f"ScopedWatch stdout: {scoped_run.stdout!r}")
+        assert "stream-ok" in scoped_run.stdout, scoped_run.stdout
+        unscoped_run = subprocess.run(
+            [SWIFT, "run", "--package-path", str(consumer), "--scratch-path", str(scratch), "--jobs", "2", "UnscopedWatch"],
+            cwd=ROOT, env=env, text=True, capture_output=True, timeout=120,
+        )
+        print(f"UnscopedWatch rc={unscoped_run.returncode} stdout={unscoped_run.stdout!r} stderr={unscoped_run.stderr!r}")
+        assert unscoped_run.returncode != 0 and "stream-ok" not in unscoped_run.stdout, (
+            f"expected top-level defer to cancel before reading: rc={unscoped_run.returncode}, "
+            f"stdout={unscoped_run.stdout!r}, stderr={unscoped_run.stderr!r}"
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+    assert requests == ["/events", "/events"], requests
+
+
 def qualify_snippets(output):
     """Each `crucible.sdks/1` snippet (docs/docs.md, "Snippets") builds as its
     own executable target of a consumer package, against packages generated
@@ -317,6 +441,7 @@ struct Fake: VoidSDK.HTTPTransport {
     shutil.copyfile(ROOT / "crates/crucible-codegen-swift/tests/DescribeTests.swift", tests / "DescribeTests.swift")
     swift("test", vault, scratch)
     qualify_snippets(output)
+    qualify_streaming_snippet(output)
     print("Swift native package, fresh consumer, conformance, snippets, and weather HTTP passed")
 
 

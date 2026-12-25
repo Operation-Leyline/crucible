@@ -78,6 +78,7 @@ fn reserved_module(text: &str) -> bool {
         "ClientConfig",
         "Pages",
         "URLSessionTransport",
+        "StreamRegistrations",
         "HTTPCall",
         "SessionDelegate",
         "DeadlineState",
@@ -408,6 +409,17 @@ fn ty(service: &Service, id: &ShapeId, _module: &str) -> String {
         _ => format!("`{}`", model_name(service.name_of(id))),
     }
 }
+/// Top-level types emitted only when the service declares a streaming operation
+/// (`ResponseStream.swift`, `StreamFrames.swift`, `StreamHTTPBody.swift`).
+const STREAM_RUNTIME_TYPES: [&str; 6] = [
+    "ResponseStream",
+    "StreamProtocolError",
+    "StreamHTTPBody",
+    "StreamFrames",
+    "StreamClaim",
+    "StreamCursor",
+];
+
 fn has_streams(service: &Service) -> bool {
     service
         .operations
@@ -438,11 +450,16 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
     service.require_capabilities(&capabilities())?;
     crucible_codegen_common::check_service_exception_name(service)?;
     let mut diagnostics = Diagnostics::default();
+    let streaming = has_streams(service);
     for (name, value) in [
         ("package name", &options.package_name),
         ("module name", &options.module_name),
     ] {
-        if !identifier(value) || name == "module name" && reserved_module(value) {
+        if !identifier(value)
+            || name == "module name"
+                && (reserved_module(value)
+                    || streaming && STREAM_RUNTIME_TYPES.contains(&value.as_str()))
+        {
             diagnostics.push(&service.id, format!("invalid Swift {name}"));
         }
     }
@@ -462,18 +479,8 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         .map(str::to_string),
     );
     names.insert(client_name(service));
-    if has_streams(service) {
-        names.extend(
-            [
-                "ResponseStream",
-                "StreamProtocolError",
-                "StreamHTTPBody",
-                "StreamFrames",
-                "StreamClaim",
-                "StreamCursor",
-            ]
-            .map(str::to_owned),
-        );
+    if streaming {
+        names.extend(STREAM_RUNTIME_TYPES.into_iter().map(str::to_owned));
     }
     for (id, shape) in &service.shapes {
         if id.is_prelude() || matches!(shape, Shape::Simple(_) | Shape::Unit { .. }) {

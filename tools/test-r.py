@@ -1,10 +1,11 @@
 """Qualify generated native R packages, shared wire behavior, and real HTTP."""
 import os
+import subprocess
 from sdk_test_support import version_header_model
 from pathlib import Path
 import tempfile
 from sdk_test_support import ROOT, describe_sdk, run, snippets, weather
-from sdk_cru_packages import replace_once
+from sdk_cru_packages import copy_package, replace_once
 from sdk_conformance_model import add_clearable_inputs
 from sdk_native_docs_model import qualification_model
 from sdk_http_fixture import fixture
@@ -91,6 +92,37 @@ def generate(model, output, package="weather.client", *extra):
         str(model), "--out", str(output), "--package-name", package, *extra)
 
 
+def check_package(output, package_dir, package_name):
+    """Run `R CMD check --no-manual` on a generated package and verify its Rd
+    metadata and documentation entries have no duplicated aliases or missing
+    topics."""
+    check_dir = output / f"check-{package_name}"
+    check_dir.mkdir(parents=True, exist_ok=True)
+    run(R, "CMD", "build", "--no-manual", "--no-build-vignettes", str(package_dir), cwd=check_dir)
+    tarball = next(check_dir.glob(f"{package_name}_*.tar.gz"))
+    result = subprocess.run(
+        [R, "CMD", "check", "--no-manual", "-o", str(check_dir), str(tarball)],
+        cwd=check_dir, text=True, capture_output=True, timeout=600,
+    )
+    log_path = check_dir / f"{package_name}.Rcheck" / "00check.log"
+    log = log_path.read_text(encoding="utf-8") if log_path.exists() else ""
+    print(f"--- R CMD check ({package_name}) rc={result.returncode} ---\n{log}")
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"R CMD check ({package_name}) failed with rc={result.returncode}\n"
+            f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+        )
+    for problem in ("Duplicated \\alias", "Undocumented code objects"):
+        if problem in log:
+            raise RuntimeError(f"R CMD check ({package_name}) reported {problem!r}:\n{log}")
+    for expected in (
+        "checking Rd metadata ... OK",
+        "checking for missing documentation entries ... OK",
+    ):
+        if expected not in log:
+            raise RuntimeError(f"R CMD check ({package_name}) did not report {expected!r}:\n{log}")
+
+
 
 def qualify_error_docs(output):
     from sdk_error_docs_fixture import error_docs_fixture
@@ -150,8 +182,23 @@ def qualify(output):
     # The role registry (docs/roles.md §7 "Clients").
     generate(ROOT / "tests/models/roles-granted-by", output / "roles", "notes.client")
     run(RSCRIPT, "-e", "options(warn=2); for (p in list.files(commandArgs(TRUE)[1], pattern=\"[.]Rd$\", full.names=TRUE)) tools::parse_Rd(p)", str(output / "roles" / "man"))
+    check_package(output, output / "roles", "notes.client")
     run(R, "CMD", "INSTALL", "--no-multiarch", "-l", str(library), str(output / "roles"))
     run(RSCRIPT, str(ROOT / "crates/crucible-codegen-r/tests/roles.R"), str(library))
+    # Models whose names differ only in case from runtime exports keep both topics.
+    case_model = copy_package("weather", output / "case-model")
+    replace_once(
+        case_model,
+        "        clientToken?: string\n",
+        "        clientToken?: string\n        tsValue?: Timestamp\n        longValue?: Long\n        unsetValue?: Unset\n",
+    )
+    (case_model / "case_models.cru").write_text(
+        "structure Timestamp {}\nstructure Long {}\nstructure Unset {}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    generate(case_model, output / "case-models", "case.client")
+    check_package(output, output / "case-models", "case.client")
     generate(ROOT / "tests/models/error-payloads", output / "wire", "wire.client")
     run(R, "CMD", "INSTALL", "--no-multiarch", "-l", str(library), str(output / "wire"))
     run(RSCRIPT, str(ROOT / "crates/crucible-codegen-r/tests/wire.R"), str(library))

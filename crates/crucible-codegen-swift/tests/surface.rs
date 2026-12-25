@@ -298,6 +298,46 @@ fn colliding_operation_names_are_refused() {
     );
 }
 
+#[test]
+fn streaming_snippet_scopes_defer_without_modeled_errors() {
+    let mut service = load("server-stream");
+    let opts = options("Streams", None);
+    let with_errors = surface(&service, &opts);
+    let publish_with_error = &with_errors.operations["example.streams#Publish"].snippet;
+    assert!(
+        publish_with_error.contains(
+            "do {\n    let events = try await client.publish(input)\n    defer { events.cancel() }\n    for try await event in events {\n        print(event)\n    }\n} catch let error as "
+        ),
+        "{publish_with_error}"
+    );
+
+    for operation in &mut service.operations {
+        operation.errors.clear();
+    }
+    let without_errors = surface(&service, &opts);
+    let mut streaming_ops = 0;
+    for op in service
+        .operations
+        .iter()
+        .filter(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
+    {
+        streaming_ops += 1;
+        let snippet = &without_errors.operations[&op.id.to_string()].snippet;
+        assert!(
+            !snippet.contains("\ndefer { events.cancel() }\n"),
+            "top-level defer in {op:?}:\n{snippet}"
+        );
+        assert!(
+            snippet.contains("do {\n    let events = try await client.")
+                && snippet.contains(
+                    "    defer { events.cancel() }\n    for try await event in events {\n        print(event)\n    }\n}\nclient.close()\n"
+                ),
+            "{snippet}"
+        );
+    }
+    assert!(streaming_ops > 0);
+}
+
 /// Swift's initializer takes every member that has no presence, a
 /// defaulted one too: only `Presence` members may be left out.
 #[test]

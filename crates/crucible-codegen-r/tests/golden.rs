@@ -196,6 +196,24 @@ fn roles_match_goldens() {
             "{namespace}"
         );
     }
+    let client_rd = &external
+        .iter()
+        .find(|file| file.path == "man/client.Rd")
+        .unwrap()
+        .contents;
+    let roles_rd = &external
+        .iter()
+        .find(|file| file.path == "man/roles.Rd")
+        .unwrap()
+        .contents;
+    for name in ["ROLES", "NotesRole", "NotesScope"] {
+        let alias = format!("\\alias{{{name}}}\n");
+        assert!(roles_rd.contains(&alias), "{roles_rd}");
+        assert!(
+            !client_rd.contains(&alias),
+            "man/client.Rd repeats role alias {name}:\n{client_rd}"
+        );
+    }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/roles");
     for (path, contents) in &files {
         for hidden in ["auditor", "backOffice", "note:purge", "workspace:audit"] {

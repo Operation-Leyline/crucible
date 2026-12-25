@@ -254,3 +254,63 @@ fn model_names_cannot_collide_with_package_documentation() {
         );
     }
 }
+
+#[test]
+fn models_differing_only_in_case_from_runtime_exports_keep_runtime_aliases() {
+    let service = weather_with(|text| {
+        let text = text.replace(
+            "        clientToken?: string\n",
+            "        clientToken?: string\n        tsValue?: Timestamp\n        longValue?: Long\n        unsetValue?: Unset\n",
+        );
+        if text.contains("service Weather") {
+            text + "\nstructure Timestamp {}\nstructure Long {}\nstructure Unset {}\n"
+        } else {
+            text
+        }
+    });
+    let files = emit(&service, &options()).unwrap();
+    let file = |path: &str| {
+        files
+            .iter()
+            .find(|file| file.path == path)
+            .unwrap_or_else(|| panic!("missing {path}"))
+            .contents
+            .as_str()
+    };
+    let namespace = file("NAMESPACE");
+    let client_rd = file("man/client.Rd");
+    for (model, runtime) in [
+        ("Timestamp", "timestamp"),
+        ("Long", "long"),
+        ("Unset", "UNSET"),
+    ] {
+        assert!(namespace.contains(&format!("export(\"{model}\")")));
+        assert!(namespace.contains(&format!("export(\"{runtime}\")")));
+        assert!(file(&format!("man/{model}.Rd")).contains(&format!("\\alias{{{model}}}\n")));
+        assert!(
+            !client_rd.contains(&format!("\\alias{{{model}}}\n")),
+            "man/client.Rd should not repeat model alias {model}:\n{client_rd}"
+        );
+        assert!(
+            client_rd.contains(&format!("\\alias{{{runtime}}}\n")),
+            "man/client.Rd dropped runtime alias {runtime}:\n{client_rd}"
+        );
+    }
+
+    // Two models whose names differ only in case still collide in the R
+    // generator because their .Rd and R/model-*.R file names clash on
+    // case-insensitive file systems.
+    let mut colliding = service;
+    let upper = crucible_ir::ShapeId::new("example.weather", "TIMESTAMP");
+    let ts_shape = colliding
+        .shapes
+        .get(&crucible_ir::ShapeId::new("example.weather", "Timestamp"))
+        .unwrap()
+        .clone();
+    colliding.shapes.insert(upper, ts_shape);
+    let diagnostics = emit(&colliding, &options()).err().unwrap().to_string();
+    assert!(
+        diagnostics.contains("R model export name collision"),
+        "{diagnostics}"
+    );
+}
