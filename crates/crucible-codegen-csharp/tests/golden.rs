@@ -67,18 +67,21 @@ fn response_stream_has_native_async_api_and_owned_runtime() {
         "stream openings document their protocol failure"
     );
     assert!(files.iter().any(|file| file.path == "ResponseStream.cs"));
-    // This service has no paginated operation, so a Pagination section would
-    // be dropped; the streaming guidance belongs with the errors.
+    // Streaming guidance lives in its own Response streams section, independent
+    // of Pagination and Errors.
     let readme = &files
         .iter()
         .find(|file| file.path == "README.md")
         .expect("generated guide")
         .contents;
     assert!(!readme.contains("## Pagination"));
-    let errors = readme.split("## Errors").nth(1).expect("errors section");
+    let streams = readme
+        .split("## Response streams")
+        .nth(1)
+        .expect("response streams section");
     assert!(
-        errors.contains("Streaming operations expose only `<Operation>Async`"),
-        "streaming guidance renders without pagination"
+        streams.contains("Streaming operations expose only `<Operation>Async`"),
+        "streaming guidance renders in Response streams"
     );
     let surface = crucible_codegen_csharp::surface(&service, &options());
     let watch = &surface.operations["example.streams#Watch"];
@@ -612,5 +615,44 @@ fn roles_match_goldens() {
             .unwrap()
             .iter()
             .all(|f| !f.path.starts_with("Roles/"))
+    );
+}
+
+#[test]
+fn streaming_guide_is_emitted_without_modeled_errors() {
+    let mut service = crucible_lang::load_service(&model_dir("server-stream")).unwrap();
+    for operation in &mut service.operations {
+        operation.errors.clear();
+    }
+    let opts = options();
+    let files = emit(&service, &opts).unwrap();
+    let readme = &files
+        .iter()
+        .find(|file| file.path == "README.md")
+        .unwrap()
+        .contents;
+    let agents = &files
+        .iter()
+        .find(|file| file.path == "AGENTS.md")
+        .unwrap()
+        .contents;
+    assert!(readme.contains("## Response streams"), "{readme}");
+    assert!(
+        readme.contains("Streaming operations expose only `<Operation>Async`"),
+        "{readme}"
+    );
+    assert!(agents.contains("- Response streams:"), "{agents}");
+    assert!(
+        agents.contains("Streaming operations expose only `<Operation>Async`"),
+        "{agents}"
+    );
+    let doc = crucible_codegen_csharp::guide_document(&service, &opts);
+    assert!(
+        doc.sections.iter().any(|section| section.id == "streaming"
+            && section
+                .markdown
+                .contains("Streaming operations expose only `<Operation>Async`")),
+        "{:?}",
+        doc.sections
     );
 }

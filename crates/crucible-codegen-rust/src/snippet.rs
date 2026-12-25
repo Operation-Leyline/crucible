@@ -474,7 +474,7 @@ pub(crate) fn guide(service: &Service, options: &ClientOptions) -> Guide {
         .iter()
         .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
     {
-        guide.errors.push_str(" Streaming calls return ResponseStream<Item, OperationError>; next().await returns each item or a late error with the same operation error enum. Drop or cancel the stream when abandoning it.");
+        guide.streaming = "Streaming calls return ResponseStream<Item, OperationError>; next().await returns each item or a late error with the same operation error enum. Drop or cancel the stream when abandoning it.".to_owned();
         guide.retries.push_str(" Streaming operations retry eligible opening failures only; they never reconnect after successful response headers.");
     }
     guide.add_client_guide("rust");

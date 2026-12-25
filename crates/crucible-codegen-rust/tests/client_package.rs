@@ -161,6 +161,45 @@ fn streaming_guides_cover_iteration_late_errors_and_no_replay() {
 }
 
 #[test]
+fn streaming_guide_is_emitted_without_modeled_errors() {
+    let mut service = common::load("server-stream");
+    for operation in &mut service.operations {
+        operation.errors.clear();
+    }
+    let options = explicit();
+    let files = emit_client_package(&service, &options).unwrap();
+    let readme = &files
+        .iter()
+        .find(|file| file.path == "README.md")
+        .unwrap()
+        .contents;
+    let agents = &files
+        .iter()
+        .find(|file| file.path == "AGENTS.md")
+        .unwrap()
+        .contents;
+    assert!(readme.contains("## Response streams"), "{readme}");
+    assert!(
+        readme.contains("Streaming calls return ResponseStream<Item, OperationError>;"),
+        "{readme}"
+    );
+    assert!(agents.contains("- Response streams:"), "{agents}");
+    assert!(
+        agents.contains("Streaming calls return ResponseStream<Item, OperationError>;"),
+        "{agents}"
+    );
+    let doc = crucible_codegen_rust::guide_document(&service, &options);
+    assert!(
+        doc.sections.iter().any(|section| section.id == "streaming"
+            && section
+                .markdown
+                .contains("Streaming calls return ResponseStream<Item, OperationError>;")),
+        "{:?}",
+        doc.sections
+    );
+}
+
+#[test]
 fn automatic_runtime_pins_the_embedded_crucible_commit_without_local_paths() {
     let files = emit_client_package(&service(), &ClientOptions::default()).unwrap();
     let manifest: toml::Value = toml::from_str(&files[0].contents).unwrap();

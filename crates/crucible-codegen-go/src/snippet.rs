@@ -766,7 +766,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         .iter()
         .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
     {
-        guide.errors.push_str(" Streaming calls return *ResponseStream[Item]. Always defer Close; Next, Value and Err consume it on demand. The caller context and total timeout remain active through body consumption, including idle time before the first read. Closing releases only that response. Successful headers are never replayed. Config.MaxStreamEventBytes bounds frames and opening error bodies (default 1 MiB, minimum 256). Invalid profiles report *StreamProtocolError.");
+        guide.streaming = "Streaming calls return *ResponseStream[Item]. Always defer Close; Next, Value and Err consume it on demand. The caller context and total timeout remain active through body consumption, including idle time before the first read. Closing releases only that response. Successful headers are never replayed. Config.MaxStreamEventBytes bounds frames and opening error bodies (default 1 MiB, minimum 256). Invalid profiles report *StreamProtocolError.".to_owned();
     }
     guide.retries = format!(
         "Set `Config.MaxAttempts` to change the attempt limit (3, the first included; 1 turns \

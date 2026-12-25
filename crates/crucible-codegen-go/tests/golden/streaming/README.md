@@ -82,9 +82,13 @@ func main() {
 }
 ```
 
+## Response streams
+
+Streaming calls return *ResponseStream[Item]. Always defer Close; Next, Value and Err consume it on demand. The caller context and total timeout remain active through body consumption, including idle time before the first read. Closing releases only that response. Successful headers are never replayed. Config.MaxStreamEventBytes bounds frames and opening error bodies (default 1 MiB, minimum 256). Invalid profiles report *StreamProtocolError.
+
 ## Errors
 
-Each modelled error is a struct such as `*streams.ValidationError`, matched with `errors.As(err, &target)`; its `Metadata` (`*streams.ServiceError`) carries the HTTP status, request ID and headers. Every service error satisfies `streams.StreamsException`; an unmodelled one is a `*streams.ServiceError`, a transport failure a `*streams.NetworkError`, and cancellation and deadlines keep their context errors. Streaming calls return *ResponseStream[Item]. Always defer Close; Next, Value and Err consume it on demand. The caller context and total timeout remain active through body consumption, including idle time before the first read. Closing releases only that response. Successful headers are never replayed. Config.MaxStreamEventBytes bounds frames and opening error bodies (default 1 MiB, minimum 256). Invalid profiles report *StreamProtocolError.
+Each modelled error is a struct such as `*streams.ValidationError`, matched with `errors.As(err, &target)`; its `Metadata` (`*streams.ServiceError`) carries the HTTP status, request ID and headers. Every service error satisfies `streams.StreamsException`; an unmodelled one is a `*streams.ServiceError`, a transport failure a `*streams.NetworkError`, and cancellation and deadlines keep their context errors.
 
 ## Retries and idempotency
 

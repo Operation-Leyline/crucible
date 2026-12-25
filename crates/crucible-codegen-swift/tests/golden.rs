@@ -901,3 +901,86 @@ fn response_stream_client_matches_golden() {
         client.contents
     );
 }
+
+#[test]
+fn stream_runtime_type_module_names_are_diagnosed() {
+    let buffered = void_service("Ping");
+    let streaming = load_with("server-stream", |text| text);
+    let stream_only = [
+        "ResponseStream",
+        "StreamProtocolError",
+        "StreamHTTPBody",
+        "StreamFrames",
+        "StreamClaim",
+        "StreamCursor",
+    ];
+    for service in [&buffered, &streaming] {
+        let mut config = options();
+        config.module_name = "StreamRegistrations".into();
+        let diagnostics = emit(service, &config).err().unwrap();
+        assert_eq!(diagnostics.len(), 1, "StreamRegistrations: {diagnostics}");
+        assert_eq!(
+            diagnostics.iter().next().unwrap().message,
+            "invalid Swift module name"
+        );
+        config.module_name = options().module_name;
+        config.package_name = "StreamRegistrations".into();
+        assert!(emit(service, &config).is_ok());
+    }
+    for name in stream_only {
+        let mut config = options();
+        config.module_name = name.into();
+        assert!(
+            emit(&buffered, &config).is_ok(),
+            "buffered service should allow module name {name}"
+        );
+        let diagnostics = emit(&streaming, &config).err().unwrap();
+        assert_eq!(diagnostics.len(), 1, "{name}: {diagnostics}");
+        assert_eq!(
+            diagnostics.iter().next().unwrap().message,
+            "invalid Swift module name"
+        );
+        config.module_name = options().module_name;
+        config.package_name = name.into();
+        assert!(emit(&streaming, &config).is_ok(), "package name {name}");
+    }
+}
+
+#[test]
+fn streaming_guide_is_emitted_without_modeled_errors() {
+    let mut service = load_with("server-stream", |text| text);
+    for operation in &mut service.operations {
+        operation.errors.clear();
+    }
+    let opts = options();
+    let files = emit(&service, &opts).unwrap();
+    let readme = &files
+        .iter()
+        .find(|file| file.path == "README.md")
+        .unwrap()
+        .contents;
+    let agents = &files
+        .iter()
+        .find(|file| file.path == "AGENTS.md")
+        .unwrap()
+        .contents;
+    assert!(readme.contains("## Response streams"), "{readme}");
+    assert!(
+        readme.contains("Streaming calls open a single-consumer ResponseStream."),
+        "{readme}"
+    );
+    assert!(agents.contains("- Response streams:"), "{agents}");
+    assert!(
+        agents.contains("Streaming calls open a single-consumer ResponseStream."),
+        "{agents}"
+    );
+    let doc = crucible_codegen_swift::guide_document(&service, &opts);
+    assert!(
+        doc.sections.iter().any(|section| section.id == "streaming"
+            && section
+                .markdown
+                .contains("Streaming calls open a single-consumer ResponseStream.")),
+        "{:?}",
+        doc.sections
+    );
+}

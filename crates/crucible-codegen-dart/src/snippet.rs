@@ -396,7 +396,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         first included; 1 turns retries off), and `baseDelay` and `maxDelay` to change the backoff."
         .to_owned();
     if super::has_streams(service) {
-        guide.errors.push_str(" Streaming calls open a single-consumer ResponseStream. Use await-for and close it if abandoning it. Caller cancellation and the call deadline remain active throughout iteration. Modeled errors can arrive when opening or while iterating. Invalid framing raises StreamProtocolError. Set maxStreamEventBytes to bound a frame or opening error (1 MiB by default, minimum 256 bytes). A stream never reconnects after opening.");
+        guide.streaming = "Streaming calls open a single-consumer ResponseStream. Use await-for and close it if abandoning it. Caller cancellation and the call deadline remain active throughout iteration. Modeled errors can arrive when opening or while iterating. Invalid framing raises StreamProtocolError. Set maxStreamEventBytes to bound a frame or opening error (1 MiB by default, minimum 256 bytes). A stream never reconnects after opening.".to_owned();
     }
     guide.add_client_guide("dart");
     guide
