@@ -610,3 +610,51 @@ fn metadata_maps_to_python_packaging_and_private_guard() {
     assert_eq!(file("README.md"), "# Custom README\n");
     assert_eq!(file("src/weather_client/AGENTS.md"), "# Custom AGENTS\n");
 }
+
+#[test]
+fn streaming_guide_is_emitted_without_modeled_errors() {
+    let mut service = crucible_lang::load_service(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models/server-stream"),
+    )
+    .unwrap();
+    for operation in &mut service.operations {
+        operation.errors.clear();
+    }
+    let opts = Options {
+        package_name: "streams-client".into(),
+        module_name: "streams_client".into(),
+        ..options()
+    };
+    let files = emit(&service, &opts).unwrap();
+    let readme = &files
+        .iter()
+        .find(|file| file.path == "README.md")
+        .unwrap()
+        .contents;
+    let agents = &files
+        .iter()
+        .find(|file| file.path == "src/streams_client/AGENTS.md")
+        .unwrap()
+        .contents;
+    assert!(readme.contains("## Response streams"), "{readme}");
+    assert!(
+        readme
+            .contains("Streaming calls return ResponseStream[Item] or AsyncResponseStream[Item]."),
+        "{readme}"
+    );
+    assert!(agents.contains("- Response streams:"), "{agents}");
+    assert!(
+        agents
+            .contains("Streaming calls return ResponseStream[Item] or AsyncResponseStream[Item]."),
+        "{agents}"
+    );
+    let doc = crucible_codegen_python::guide_document(&service, &opts);
+    assert!(
+        doc.sections.iter().any(|section| section.id == "streaming"
+            && section.markdown.contains(
+                "Streaming calls return ResponseStream[Item] or AsyncResponseStream[Item]."
+            )),
+        "{:?}",
+        doc.sections
+    );
+}

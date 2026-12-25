@@ -945,3 +945,42 @@ fn stream_runtime_type_module_names_are_diagnosed() {
         assert!(emit(&streaming, &config).is_ok(), "package name {name}");
     }
 }
+
+#[test]
+fn streaming_guide_is_emitted_without_modeled_errors() {
+    let mut service = load_with("server-stream", |text| text);
+    for operation in &mut service.operations {
+        operation.errors.clear();
+    }
+    let opts = options();
+    let files = emit(&service, &opts).unwrap();
+    let readme = &files
+        .iter()
+        .find(|file| file.path == "README.md")
+        .unwrap()
+        .contents;
+    let agents = &files
+        .iter()
+        .find(|file| file.path == "AGENTS.md")
+        .unwrap()
+        .contents;
+    assert!(readme.contains("## Response streams"), "{readme}");
+    assert!(
+        readme.contains("Streaming calls open a single-consumer ResponseStream."),
+        "{readme}"
+    );
+    assert!(agents.contains("- Response streams:"), "{agents}");
+    assert!(
+        agents.contains("Streaming calls open a single-consumer ResponseStream."),
+        "{agents}"
+    );
+    let doc = crucible_codegen_swift::guide_document(&service, &opts);
+    assert!(
+        doc.sections.iter().any(|section| section.id == "streaming"
+            && section
+                .markdown
+                .contains("Streaming calls open a single-consumer ResponseStream.")),
+        "{:?}",
+        doc.sections
+    );
+}

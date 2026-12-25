@@ -722,3 +722,47 @@ fn error_documentation_is_opt_in_and_does_not_reserve_model_doc_url() {
     assert!(!runtime.contains("DocURL"));
     assert!(!runtime.contains("BEGIN ERROR DOCUMENTATION"));
 }
+
+#[test]
+fn streaming_guide_is_emitted_without_modeled_errors() {
+    let mut service = crucible_lang::load_service(&model_dir("server-stream")).unwrap();
+    for operation in &mut service.operations {
+        operation.errors.clear();
+    }
+    let opts = Options {
+        metadata: Default::default(),
+        module_path: "example.com/streams".into(),
+        package_name: "streams".into(),
+        endpoint: None,
+    };
+    let files = emit(&service, &opts).unwrap();
+    let readme = &files
+        .iter()
+        .find(|file| file.path == "README.md")
+        .unwrap()
+        .contents;
+    let agents = &files
+        .iter()
+        .find(|file| file.path == "AGENTS.md")
+        .unwrap()
+        .contents;
+    assert!(readme.contains("## Response streams"), "{readme}");
+    assert!(
+        readme.contains("Streaming calls return *ResponseStream[Item]."),
+        "{readme}"
+    );
+    assert!(agents.contains("- Response streams:"), "{agents}");
+    assert!(
+        agents.contains("Streaming calls return *ResponseStream[Item]."),
+        "{agents}"
+    );
+    let doc = crucible_codegen_go::guide_document(&service, &opts);
+    assert!(
+        doc.sections.iter().any(|section| section.id == "streaming"
+            && section
+                .markdown
+                .contains("Streaming calls return *ResponseStream[Item].")),
+        "{:?}",
+        doc.sections
+    );
+}

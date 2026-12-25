@@ -192,8 +192,8 @@ def errorless_stream_package(output):
 
 def qualify_streaming_snippet(output):
     """Compile and run the generated snippet for a streaming operation without
-    modelled errors, confirming top-level `defer` does not cancel the stream
-    before the loop reads it."""
+    modelled errors, with two controls proving that (1) cancelling before the
+    loop prevents reading the event and (2) the `defer` runs after the loop."""
     model = errorless_stream_package(output)
     sdk = output / "stream-snippet-sdk"
     generate(model, sdk, "Streams")
@@ -207,17 +207,33 @@ def qualify_streaming_snippet(output):
     ]
     assert len(watch_snippets) == 1, watch_snippets
     snippet = watch_snippets[0]
+    assert "defer { events.cancel() }" in snippet, snippet
+    cancel_before_loop = snippet.replace("defer { events.cancel() }", "events.cancel()", 1)
+    defer_order = snippet.replace(
+        "defer { events.cancel() }",
+        'defer { print("defer-ran"); events.cancel() }',
+        1,
+    )
     consumer = output / "stream-snippet-consumer"
-    sources = consumer / "Sources/WatchSnippet"
-    sources.mkdir(parents=True, exist_ok=True)
-    (sources / "main.swift").write_text(snippet, encoding="utf-8")
+    targets = (
+        ("WatchSnippet", snippet),
+        ("CancelBeforeLoop", cancel_before_loop),
+        ("DeferOrder", defer_order),
+    )
+    for name, code in targets:
+        sources = consumer / "Sources" / name
+        sources.mkdir(parents=True, exist_ok=True)
+        (sources / "main.swift").write_text(code, encoding="utf-8")
     (consumer / "Package.swift").write_text(
         '// swift-tools-version: 6.0\nimport PackageDescription\n'
         'let package = Package(name: "StreamSnippetConsumer", platforms: [.macOS(.v12)],\n'
         '    dependencies: [.package(path: "../stream-snippet-sdk")],\n'
         '    targets: [\n'
-        '        .executableTarget(name: "WatchSnippet", dependencies: [.product(name: "Streams", package: "stream-snippet-sdk")]),\n'
-        '    ])\n',
+        + "".join(
+            f'        .executableTarget(name: "{name}", dependencies: [.product(name: "Streams", package: "stream-snippet-sdk")]),\n'
+            for name, _ in targets
+        )
+        + '    ])\n',
         encoding="utf-8",
     )
     scratch = output / "stream-snippet-build"
@@ -245,30 +261,49 @@ def qualify_streaming_snippet(output):
                 pass
             self.close_connection = True
 
+    def run_target(name, env):
+        result = subprocess.run(
+            [SWIFT, "run", "--package-path", str(consumer), "--scratch-path", str(scratch), "--jobs", "2", name],
+            cwd=ROOT, env=env, text=True, capture_output=True, timeout=120,
+        )
+        print(f"{name} rc={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}")
+        return result
+
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
         env = dict(os.environ, STREAMS_ENDPOINT=f"http://127.0.0.1:{server.server_port}")
-        result = subprocess.run(
-            [SWIFT, "run", "--package-path", str(consumer), "--scratch-path", str(scratch), "--jobs", "2", "WatchSnippet"],
-            cwd=ROOT, env=env, text=True, capture_output=True, timeout=120,
-        )
-        if result.stdout:
-            print(f"WatchSnippet stdout: {result.stdout!r}")
-        if result.stderr:
-            print(f"WatchSnippet stderr:\n{result.stderr}")
-        if result.returncode != 0:
+        watch = run_target("WatchSnippet", env)
+        if watch.returncode != 0:
             raise RuntimeError(
-                f"WatchSnippet failed with rc={result.returncode}\n"
-                f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+                f"WatchSnippet failed with rc={watch.returncode}\n"
+                f"stdout:\n{watch.stdout}\nstderr:\n{watch.stderr}"
             )
-        assert "stream-ok" in result.stdout, result.stdout
+        assert "stream-ok" in watch.stdout, watch.stdout
+
+        cancelled = run_target("CancelBeforeLoop", env)
+        assert cancelled.returncode != 0 and "stream-ok" not in cancelled.stdout, (
+            f"CancelBeforeLoop should fail without printing the event: rc={cancelled.returncode}, "
+            f"stdout={cancelled.stdout!r}, stderr={cancelled.stderr!r}"
+        )
+        assert "CancellationError" in cancelled.stderr, cancelled.stderr
+
+        ordered = run_target("DeferOrder", env)
+        if ordered.returncode != 0:
+            raise RuntimeError(
+                f"DeferOrder failed with rc={ordered.returncode}\n"
+                f"stdout:\n{ordered.stdout}\nstderr:\n{ordered.stderr}"
+            )
+        assert "stream-ok" in ordered.stdout and "defer-ran" in ordered.stdout, ordered.stdout
+        assert ordered.stdout.index("stream-ok") < ordered.stdout.index("defer-ran"), (
+            f"expected defer marker after event, got: {ordered.stdout!r}"
+        )
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
-    assert requests == ["/events"], requests
+    assert requests == ["/events", "/events", "/events"], requests
 
 
 def qualify_snippets(output):
