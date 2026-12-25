@@ -555,9 +555,9 @@ pub fn complete(text: &str, offset: usize) -> Vec<CompletionItem> {
 /// Hover text for the key or table header under `offset`.
 pub fn hover(text: &str, offset: usize) -> Option<String> {
     let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.';
-    let start = text[..offset]
-        .rfind(|c: char| !is_word(c))
-        .map_or(0, |at| at + 1);
+    // `rfind` returns the start byte of the non-word char, which is wider
+    // than one byte for non-ASCII; trim the word suffix directly instead.
+    let start = text[..offset].trim_end_matches(is_word).len();
     let end = text[offset..]
         .find(|c: char| !is_word(c))
         .map_or(text.len(), |at| offset + at);
@@ -637,6 +637,48 @@ mod tests {
                 .contains("member names")
         );
         assert!(hover(text, 3).unwrap().contains("Naming conventions"));
+    }
+
+    #[test]
+    fn hover_and_completion_handle_multibyte_characters() {
+        // Non-ASCII characters immediately before the cursor or word: 4-byte
+        // emoji, 2-byte accented character, and a combining acute accent.
+        for marker in ["🦀", "é", "e\u{0301}"] {
+            let text = format!("[model]\n# {marker}\nnamespace = \"{marker}\"\n");
+            let after_comment = text.find(marker).unwrap() + marker.len();
+            assert_eq!(hover(&text, after_comment), None, "{marker:?}");
+            let before_value = text.rfind(marker).unwrap();
+            let after_value = before_value + marker.len();
+            assert_eq!(hover(&text, before_value), None, "{marker:?}");
+            assert_eq!(hover(&text, after_value), None, "{marker:?}");
+            assert!(
+                hover(&text, text.find("namespace").unwrap() + 2)
+                    .unwrap()
+                    .contains("package's namespace"),
+                "{marker:?}"
+            );
+
+            // A word immediately following a non-ASCII character (no ASCII separator).
+            let adjacent = format!("[model]\n# {marker}namespace\n");
+            let word_offset = adjacent.find("namespace").unwrap();
+            assert!(
+                hover(&adjacent, word_offset + 2)
+                    .unwrap()
+                    .contains("package's namespace"),
+                "{marker:?}"
+            );
+
+            // Inline completion after a multibyte value on the same line.
+            let inline = format!("[rules.naming]\nmembers = {{ case = \"{marker}\", severity = ");
+            let offered: Vec<String> = complete(&inline, inline.len())
+                .into_iter()
+                .map(|item| item.label)
+                .collect();
+            assert!(
+                offered.contains(&"warning".to_owned()),
+                "{marker:?}: {offered:?}"
+            );
+        }
     }
 
     #[test]

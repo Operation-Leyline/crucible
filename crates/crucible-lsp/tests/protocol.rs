@@ -362,7 +362,8 @@ fn uri(path: &Path) -> String {
 fn position(text: &str, word: &str, nth: usize) -> Value {
     let offset = text.match_indices(word).nth(nth).unwrap().0;
     let line = text[..offset].matches('\n').count();
-    let column = offset - text[..offset].rfind('\n').map_or(0, |index| index + 1);
+    let line_start = text[..offset].rfind('\n').map_or(0, |index| index + 1);
+    let column: usize = text[line_start..offset].chars().map(char::len_utf16).sum();
     json!({ "line": line, "character": column })
 }
 
@@ -1680,5 +1681,542 @@ fn the_versions_check_follows_naming_edits_and_rewritten_releases() {
                 .contains("changed after it was frozen")
         })
     });
+    client.stop();
+}
+
+/// Every request the server dispatches on a `crucible.toml` containing
+/// multibyte characters (4-byte emoji, 2-byte accented letter, combining
+/// accent) on both LF and CRLF lines: just before, inside, and just after
+/// the emoji, past the end of the line, and past the end of the file.
+#[test]
+fn manifest_requests_handle_emoji_combining_accents_and_crlf() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("lsp-manifest-emoji");
+    package(&dir);
+    let manifest_uri = uri(&dir.join("crucible.toml"));
+    let mut client = Client::start_with(json!({
+        "capabilities": {},
+        "initializationOptions": { "showReferences": true },
+    }));
+    // Default LSP encoding is UTF-16 (server omits `positionEncoding` or sets `"utf-16"`).
+    assert!(
+        client.capabilities["positionEncoding"].is_null()
+            || client.capabilities["positionEncoding"] == "utf-16",
+        "{}",
+        client.capabilities
+    );
+
+    let lf_manifest = concat!(
+        "[model]\n",
+        "# 🦀 é e\u{0301}\n",
+        "namespace = \"example.shop\"\n",
+        "exports = [\"🦀\", \"bad#a#b\"]\n",
+        "\n",
+        "[rules.naming]\n",
+        "members = { case = \"🦀\", severity = \"warning\" }\n",
+        "# 🦀namespace\n",
+        "# éseverity\n",
+        "# e\u{0301}severity",
+    );
+    let crlf_manifest = lf_manifest.replace('\n', "\r\n");
+
+    let mut version = 1;
+    for (label, text) in [("lf", lf_manifest), ("crlf", crlf_manifest.as_str())] {
+        if version == 1 {
+            client.open(&manifest_uri, text);
+        } else {
+            client.change(&manifest_uri, version, text);
+        }
+        version += 1;
+
+        // Diagnostics on `exports = ["🦀", "bad#a#b"]` must report UTF-16 columns:
+        // `exports = ["` (12) + `🦀` (2) + `", ` (3) = 17, `"bad#a#b"` length = 9 -> 17..26.
+        let diagnostics = client.diagnostics(&manifest_uri);
+        let bad_export = diagnostics
+            .iter()
+            .find(|d| d["message"].as_str().unwrap().contains("bad#a#b"))
+            .unwrap_or_else(|| panic!("{label}: {diagnostics:#?}"));
+        assert_eq!(
+            bad_export["range"],
+            json!({
+                "start": { "line": 3, "character": 17 },
+                "end": { "line": 3, "character": 26 },
+            }),
+            "{label}: {bad_export:#?}"
+        );
+
+        // Positions on line 1 (`# 🦀 é e\u{0301}`):
+        // `# ` (0..2), `🦀` (2..4; 3 is between UTF-16 surrogate units), ` ` (4),
+        // `é` (5..6), ` ` (6), `e` (7), `\u{0301}` (8..9), end (9), past end (99).
+        // Line 3 (`exports = ["🦀", "bad#a#b"]`): before 🦀 (12), inside 🦀 (13), after 🦀 (14).
+        // Line 6 (`members = { case = "🦀", severity = "warning" }`): inside 🦀 (21), after 🦀 (22), on `severity` (26).
+        // Line 7 (`# 🦀namespace`): inside 🦀 (3), after 🦀 / at `namespace` (4).
+        // Line 8 (`# éseverity`): after `é` / at `severity` (3).
+        // Line 9 (`# e\u{0301}severity`, EOF without trailing newline): after combining accent (4), past EOF (99, 0).
+        let positions = [
+            json!({ "line": 1, "character": 2 }),
+            json!({ "line": 1, "character": 3 }),
+            json!({ "line": 1, "character": 4 }),
+            json!({ "line": 1, "character": 5 }),
+            json!({ "line": 1, "character": 6 }),
+            json!({ "line": 1, "character": 8 }),
+            json!({ "line": 1, "character": 9 }),
+            json!({ "line": 1, "character": 99 }),
+            json!({ "line": 3, "character": 12 }),
+            json!({ "line": 3, "character": 13 }),
+            json!({ "line": 3, "character": 14 }),
+            json!({ "line": 6, "character": 20 }),
+            json!({ "line": 6, "character": 21 }),
+            json!({ "line": 6, "character": 22 }),
+            json!({ "line": 6, "character": 26 }),
+            json!({ "line": 7, "character": 3 }),
+            json!({ "line": 7, "character": 4 }),
+            json!({ "line": 8, "character": 3 }),
+            json!({ "line": 9, "character": 4 }),
+            json!({ "line": 99, "character": 0 }),
+        ];
+
+        let doc = json!({ "uri": manifest_uri });
+        for pos in &positions {
+            let td_pos = json!({ "textDocument": doc, "position": pos });
+            let _ = client.request("textDocument/hover", td_pos.clone());
+            let _ = client.request("textDocument/completion", td_pos.clone());
+            let _ = client.request("textDocument/definition", td_pos.clone());
+            let _ = client.request("textDocument/typeDefinition", td_pos.clone());
+            let _ = client.request("textDocument/documentHighlight", td_pos.clone());
+            let _ = client.request("textDocument/prepareRename", td_pos.clone());
+            let _ = client.request("textDocument/signatureHelp", td_pos.clone());
+            let _ = client.request(
+                "textDocument/references",
+                json!({
+                    "textDocument": doc,
+                    "position": pos,
+                    "context": { "includeDeclaration": true },
+                }),
+            );
+            let _ = client.request(
+                "textDocument/rename",
+                json!({ "textDocument": doc, "position": pos, "newName": "Renamed" }),
+            );
+        }
+
+        // Document-wide / range requests on `crucible.toml`.
+        let range = json!({
+            "start": { "line": 1, "character": 3 },
+            "end": { "line": 99, "character": 0 },
+        });
+        let _ = client.request("textDocument/documentLink", json!({ "textDocument": doc }));
+        let _ = client.request(
+            "textDocument/documentSymbol",
+            json!({ "textDocument": doc }),
+        );
+        let _ = client.request("textDocument/foldingRange", json!({ "textDocument": doc }));
+        let _ = client.request("textDocument/codeLens", json!({ "textDocument": doc }));
+        let _ = client.request(
+            "textDocument/semanticTokens/full",
+            json!({ "textDocument": doc }),
+        );
+        let _ = client.request(
+            "textDocument/inlayHint",
+            json!({ "textDocument": doc, "range": range }),
+        );
+        let _ = client.request(
+            "textDocument/formatting",
+            json!({
+                "textDocument": doc,
+                "options": { "tabSize": 4, "insertSpaces": true },
+            }),
+        );
+        let _ = client.request(
+            "textDocument/rangeFormatting",
+            json!({
+                "textDocument": doc,
+                "range": range,
+                "options": { "tabSize": 4, "insertSpaces": true },
+            }),
+        );
+        let _ = client.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": doc,
+                "range": range,
+                "context": { "diagnostics": [] },
+            }),
+        );
+
+        // Verify actual hover answers (not merely panic-free).
+        let ns_hover = client.request(
+            "textDocument/hover",
+            json!({ "textDocument": doc, "position": position(text, "namespace", 0) }),
+        );
+        assert!(
+            ns_hover["contents"]["value"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{label}: no hover: {ns_hover}"))
+                .contains("package's namespace"),
+            "{label}: {ns_hover}"
+        );
+        let sev_hover = client.request(
+            "textDocument/hover",
+            json!({ "textDocument": doc, "position": { "line": 6, "character": 26 } }),
+        );
+        assert!(
+            sev_hover["contents"]["value"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{label}: no hover: {sev_hover}"))
+                .contains("default severity"),
+            "{label}: {sev_hover}"
+        );
+        // Hovering just after `🦀` in `# 🦀` returns null, not a panic.
+        let empty_hover = client.request(
+            "textDocument/hover",
+            json!({ "textDocument": doc, "position": { "line": 1, "character": 4 } }),
+        );
+        assert!(empty_hover.is_null(), "{label}: {empty_hover}");
+        // Hovering past end of a line ending with a key works on both LF and CRLF.
+        let key_at_eol = if label == "lf" {
+            "[model]\nnamespace\n"
+        } else {
+            "[model]\r\nnamespace\r\n"
+        };
+        client.change(&manifest_uri, version, key_at_eol);
+        version += 1;
+        client.diagnostics(&manifest_uri);
+        let eol_hover = client.request(
+            "textDocument/hover",
+            json!({ "textDocument": doc, "position": { "line": 1, "character": 99 } }),
+        );
+        assert!(
+            eol_hover["contents"]["value"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{label}: no hover at EOL: {eol_hover}"))
+                .contains("package's namespace"),
+            "{label}: {eol_hover}"
+        );
+
+        // Completion after `🦀` on the same line, including past-end-of-line on CRLF.
+        let completing = if label == "lf" {
+            "[rules.naming]\nmembers = { case = \"🦀\", severity = \"\n"
+        } else {
+            "[rules.naming]\r\nmembers = { case = \"🦀\", severity = \"\r\n"
+        };
+        client.change(&manifest_uri, version, completing);
+        version += 1;
+        client.diagnostics(&manifest_uri);
+        // Line 1: `members = { case = "` (20) + `🦀` (2) + `", severity = "` (15) = 37 UTF-16 units.
+        for col in [37, 99] {
+            let items = client.request(
+                "textDocument/completion",
+                json!({ "textDocument": doc, "position": { "line": 1, "character": col } }),
+            );
+            let offered = labels(&items);
+            assert!(
+                offered.contains(&"warning".to_owned()),
+                "{label} col {col}: {offered:?}"
+            );
+            // Already quoted, so `insertText` must not add a second pair of quotes
+            // (regression check for CRLF past-end-of-line clamping before `\r`).
+            let warning = items
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["label"] == "warning")
+                .unwrap();
+            assert_eq!(
+                warning["insertText"], "warning",
+                "{label} col {col}: {warning}"
+            );
+        }
+    }
+
+    client.stop();
+}
+
+/// Model (`.cru`) requests with 4-byte emoji, 2-byte character, combining
+/// accent, and CRLF line endings return accurate UTF-16 ranges and never
+/// panic on mid-surrogate, past-end-of-line, or past-end-of-file positions.
+#[test]
+fn model_requests_handle_emoji_combining_accents_and_crlf() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("lsp-model-emoji");
+    package(&dir);
+    let model_lf = concat!(
+        "/// 🦀 é e\u{0301} See [ItemId] and https://example.com/docs.\n",
+        "resource Box {\n",
+        "    id boxId: ItemId\n",
+        "}\n",
+        "@since(\"🦀\") readonly operation CheckBox reads Box {\n",
+        "    http GET \"/boxes/{boxId}\"\n",
+        "    input { @query(\"🦀\") $boxId }\n",
+        "    output { missing: MissingType }\n",
+        "}\n",
+    );
+    let model_crlf = model_lf.replace('\n', "\r\n");
+
+    let model_uri = uri(&dir.join("emoji.cru"));
+    let mut client = Client::start_with(json!({
+        "capabilities": {},
+        "initializationOptions": { "showReferences": true },
+    }));
+
+    let mut version = 1;
+    for (label, text) in [("lf", model_lf), ("crlf", model_crlf.as_str())] {
+        if version == 1 {
+            client.open(&model_uri, text);
+        } else {
+            client.change(&model_uri, version, text);
+        }
+        version += 1;
+        let diagnostics = client.diagnostics(&model_uri);
+        let missing = diagnostics
+            .iter()
+            .find(|d| d["message"].as_str().unwrap().contains("MissingType"))
+            .unwrap_or_else(|| panic!("{label}: {diagnostics:#?}"));
+        assert_eq!(
+            missing["range"]["start"],
+            position(text, "MissingType", 0),
+            "{label}: {missing}"
+        );
+
+        let doc = json!({ "uri": model_uri });
+
+        // Hover on `CheckBox` after `@since("🦀")` on line 4:
+        // `@since("` (8) + `🦀` (2) + `") readonly operation ` (22) = UTF-16 col 32..40.
+        let check_box_pos = json!({ "line": 4, "character": 32 });
+        assert_eq!(check_box_pos, position(text, "CheckBox", 0));
+        let hover = client.request(
+            "textDocument/hover",
+            json!({ "textDocument": doc, "position": check_box_pos }),
+        );
+        assert!(
+            hover["contents"]["value"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{label}: {hover}"))
+                .contains("operation CheckBox"),
+            "{label}: {hover}"
+        );
+        assert_eq!(
+            hover["range"],
+            json!({
+                "start": { "line": 4, "character": 32 },
+                "end": { "line": 4, "character": 40 },
+            }),
+            "{label}: {hover}"
+        );
+
+        // References, highlights, prepareRename, rename, and workspace/symbol
+        // for `CheckBox` on line 4 must all report UTF-16 range 32..40.
+        let check_box_range = json!({
+            "start": { "line": 4, "character": 32 },
+            "end": { "line": 4, "character": 40 },
+        });
+        let highlights = client.request(
+            "textDocument/documentHighlight",
+            json!({ "textDocument": doc, "position": check_box_pos }),
+        );
+        assert_eq!(
+            highlights[0]["range"], check_box_range,
+            "{label}: {highlights}"
+        );
+        let refs = client.request(
+            "textDocument/references",
+            json!({
+                "textDocument": doc,
+                "position": check_box_pos,
+                "context": { "includeDeclaration": true },
+            }),
+        );
+        assert_eq!(refs[0]["range"], check_box_range, "{label}: {refs}");
+        let prepared = client.request(
+            "textDocument/prepareRename",
+            json!({ "textDocument": doc, "position": check_box_pos }),
+        );
+        assert_eq!(prepared["range"], check_box_range, "{label}: {prepared}");
+        let renamed = client.request(
+            "textDocument/rename",
+            json!({
+                "textDocument": doc,
+                "position": check_box_pos,
+                "newName": "InspectBox",
+            }),
+        );
+        assert_eq!(
+            renamed["changes"][model_uri.as_str()][0]["range"],
+            check_box_range,
+            "{label}: {renamed}"
+        );
+        let ws_symbols = client.request("workspace/symbol", json!({ "query": "CheckBox" }));
+        let ws_check = ws_symbols
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "CheckBox")
+            .unwrap_or_else(|| panic!("{label}: {ws_symbols}"));
+        assert_eq!(
+            ws_check["location"]["range"], check_box_range,
+            "{label}: {ws_check}"
+        );
+
+        // Definition from doc link `[ItemId]` after `/// 🦀 é e\u{0301} See ` on line 0:
+        // `/// ` (4) + `🦀` (2) + ` ` (1) + `é` (1) + ` ` (1) + `e` (1) + `\u{0301}` (1) + ` See [` (6) = 17.
+        let doc_link_pos = json!({ "line": 0, "character": 17 });
+        assert_eq!(doc_link_pos, position(text, "ItemId", 0));
+        let definition = client.request(
+            "textDocument/definition",
+            json!({ "textDocument": doc, "position": doc_link_pos }),
+        );
+        assert!(
+            definition["uri"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{label}: {definition}"))
+                .to_lowercase()
+                .ends_with("types.cru"),
+            "{label}: {definition}"
+        );
+
+        // DocumentLink URL after `/// 🦀 é e\u{0301} See [ItemId] and ` on line 0:
+        // 17 + `ItemId] and ` (12) = 29..53.
+        let links = client.request("textDocument/documentLink", json!({ "textDocument": doc }));
+        assert_eq!(
+            links[0]["target"], "https://example.com/docs",
+            "{label}: {links}"
+        );
+        assert_eq!(
+            links[0]["range"],
+            json!({
+                "start": { "line": 0, "character": 29 },
+                "end": { "line": 0, "character": 53 },
+            }),
+            "{label}: {links}"
+        );
+
+        // InlayHint for `$boxId` after `@query("🦀") ` on line 6:
+        // `    input { @query("` (20) + `🦀` (2) + `") $boxId` (9) = 31.
+        let hints = client.request(
+            "textDocument/inlayHint",
+            json!({
+                "textDocument": doc,
+                "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 99, "character": 0 } },
+            }),
+        );
+        let box_hint = hints
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["label"] == ": ItemId")
+            .unwrap_or_else(|| panic!("{label}: {hints}"));
+        assert_eq!(
+            box_hint["position"],
+            json!({ "line": 6, "character": 31 }),
+            "{label}: {box_hint}"
+        );
+
+        // CodeLens for `CheckBox` on line 4 has UTF-16 range 32..40.
+        let lenses = client.request("textDocument/codeLens", json!({ "textDocument": doc }));
+        let check_lens = lenses
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["range"]["start"]["line"] == 4)
+            .unwrap_or_else(|| panic!("{label}: {lenses}"));
+        assert_eq!(
+            check_lens["range"],
+            json!({
+                "start": { "line": 4, "character": 32 },
+                "end": { "line": 4, "character": 40 },
+            }),
+            "{label}: {check_lens}"
+        );
+
+        // DocumentSymbol for `CheckBox` on line 4 has UTF-16 selectionRange 32..40.
+        let symbols = client.request(
+            "textDocument/documentSymbol",
+            json!({ "textDocument": doc }),
+        );
+        let check_sym = symbols
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "CheckBox")
+            .unwrap_or_else(|| panic!("{label}: {symbols}"));
+        assert_eq!(
+            check_sym["selectionRange"],
+            json!({
+                "start": { "line": 4, "character": 32 },
+                "end": { "line": 4, "character": 40 },
+            }),
+            "{label}: {check_sym}"
+        );
+
+        // Semantic tokens on line 4: decode delta encoding and verify `CheckBox` is at col 32 len 8.
+        let tokens = client.request(
+            "textDocument/semanticTokens/full",
+            json!({ "textDocument": doc }),
+        );
+        let data = tokens["data"].as_array().unwrap();
+        let (mut line, mut col) = (0u64, 0u64);
+        let mut found_check_box = false;
+        for chunk in data.chunks(5) {
+            let dl = chunk[0].as_u64().unwrap();
+            let ds = chunk[1].as_u64().unwrap();
+            let len = chunk[2].as_u64().unwrap();
+            if dl > 0 {
+                line += dl;
+                col = ds;
+            } else {
+                col += ds;
+            }
+            if line == 4 && col == 32 && len == 8 {
+                found_check_box = true;
+            }
+        }
+        assert!(
+            found_check_box,
+            "{label}: CheckBox token not at UTF-16 col 32"
+        );
+
+        // Dollar-binding completion after `@query("🦀") $bo` returns a UTF-16 `textEdit.range`.
+        let completing = text.replace("$boxId", "$bo");
+        client.change(&model_uri, version, &completing);
+        version += 1;
+        client.diagnostics(&model_uri);
+        // Line 6: `    input { @query("` (20) + `🦀` (2) + `") $` (4) = 26, `$bo` ends at 28.
+        let items = client.request(
+            "textDocument/completion",
+            json!({ "textDocument": doc, "position": { "line": 6, "character": 28 } }),
+        );
+        let box_item = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["label"] == "boxId")
+            .unwrap_or_else(|| panic!("{label}: {items}"));
+        assert_eq!(
+            box_item["textEdit"]["range"],
+            json!({
+                "start": { "line": 6, "character": 26 },
+                "end": { "line": 6, "character": 28 },
+            }),
+            "{label}: {box_item}"
+        );
+
+        // Edge positions on `.cru`: before/inside/after `🦀`, past EOL, past EOF.
+        for pos in [
+            json!({ "line": 0, "character": 4 }),
+            json!({ "line": 0, "character": 5 }),
+            json!({ "line": 0, "character": 6 }),
+            json!({ "line": 0, "character": 99 }),
+            json!({ "line": 4, "character": 8 }),
+            json!({ "line": 4, "character": 9 }),
+            json!({ "line": 4, "character": 10 }),
+            json!({ "line": 99, "character": 0 }),
+        ] {
+            let td_pos = json!({ "textDocument": doc, "position": pos });
+            let _ = client.request("textDocument/hover", td_pos.clone());
+            let _ = client.request("textDocument/completion", td_pos.clone());
+            let _ = client.request("textDocument/definition", td_pos.clone());
+            let _ = client.request("textDocument/typeDefinition", td_pos.clone());
+            let _ = client.request("textDocument/signatureHelp", td_pos);
+        }
+    }
+
     client.stop();
 }
