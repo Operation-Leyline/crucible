@@ -40,15 +40,17 @@ impl<'a> Lines<'a> {
         let Some(&start) = self.starts.get(position.line as usize) else {
             return self.text.len();
         };
-        let end = self
-            .starts
-            .get(position.line as usize + 1)
-            .map_or(self.text.len(), |next| next - 1);
         // Exclude a CRLF carriage return so positions past the line end
         // clamp to the line's content rather than landing after `\r`.
-        let end = self.text[start..end]
-            .strip_suffix('\r')
-            .map_or(end, |line| start + line.len());
+        let end = match self.starts.get(position.line as usize + 1) {
+            Some(&next) => {
+                let end = next - 1;
+                self.text[start..end]
+                    .strip_suffix('\r')
+                    .map_or(end, |line| start + line.len())
+            }
+            None => self.text.len(),
+        };
         let mut units = 0;
         for (index, ch) in self.text[start..end].char_indices() {
             if units >= position.character as usize {
@@ -122,5 +124,9 @@ mod tests {
 
         // A mid-character byte offset passed to `position` does not panic.
         assert_eq!(lines.position(crab + 1), Position::new(0, 1));
+
+        // A bare terminal `\r` without a following `\n` is not CRLF and stays addressable.
+        let bare_cr = Lines::new("abc\r");
+        assert_eq!(bare_cr.offset(Position::new(0, 4)), 4);
     }
 }
