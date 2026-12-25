@@ -125,6 +125,10 @@ version's section when it is prepared.
 
 ### Fixed
 
+- `crucible-lsp` no longer panics when hovering after a multi-byte UTF-8
+  character (such as an emoji, accented character, or combining mark) in
+  `crucible.toml`, and clamps positions past the end of CRLF lines before
+  `\r`.
 - Generated Rust channel clients no longer send the service's token to an
   `anonymous` channel.
 - Escape a channel's path in the documentation of its generated TypeScript
