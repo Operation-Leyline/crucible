@@ -192,8 +192,8 @@ def errorless_stream_package(output):
 
 def qualify_streaming_snippet(output):
     """Compile and run the generated snippet for a streaming operation without
-    modelled errors, and verify that an unscoped top-level `defer` cancels the
-    stream before the loop can read it."""
+    modelled errors, confirming top-level `defer` does not cancel the stream
+    before the loop reads it."""
     model = errorless_stream_package(output)
     sdk = output / "stream-snippet-sdk"
     generate(model, sdk, "Streams")
@@ -207,45 +207,21 @@ def qualify_streaming_snippet(output):
     ]
     assert len(watch_snippets) == 1, watch_snippets
     snippet = watch_snippets[0]
-    unscoped = snippet.replace(
-        "do {\n"
-        "    let events = try await client.watch()\n"
-        "    defer { events.cancel() }\n"
-        "    for try await event in events {\n"
-        "        print(event)\n"
-        "    }\n"
-        "}\n",
-        "let events = try await client.watch()\n"
-        "defer { events.cancel() }\n"
-        "for try await event in events {\n"
-        "    print(event)\n"
-        "}\n",
-    )
-    assert unscoped != snippet, f"expected scoped do-block in streaming snippet:\n{snippet}"
     consumer = output / "stream-snippet-consumer"
-    for name, code in (("ScopedWatch", snippet), ("UnscopedWatch", unscoped)):
-        sources = consumer / "Sources" / name
-        sources.mkdir(parents=True, exist_ok=True)
-        (sources / "main.swift").write_text(code, encoding="utf-8")
+    sources = consumer / "Sources/WatchSnippet"
+    sources.mkdir(parents=True, exist_ok=True)
+    (sources / "main.swift").write_text(snippet, encoding="utf-8")
     (consumer / "Package.swift").write_text(
         '// swift-tools-version: 6.0\nimport PackageDescription\n'
         'let package = Package(name: "StreamSnippetConsumer", platforms: [.macOS(.v12)],\n'
         '    dependencies: [.package(path: "../stream-snippet-sdk")],\n'
         '    targets: [\n'
-        '        .executableTarget(name: "ScopedWatch", dependencies: [.product(name: "Streams", package: "stream-snippet-sdk")]),\n'
-        '        .executableTarget(name: "UnscopedWatch", dependencies: [.product(name: "Streams", package: "stream-snippet-sdk")]),\n'
+        '        .executableTarget(name: "WatchSnippet", dependencies: [.product(name: "Streams", package: "stream-snippet-sdk")]),\n'
         '    ])\n',
         encoding="utf-8",
     )
     scratch = output / "stream-snippet-build"
-    build = subprocess.run(
-        [SWIFT, "build", "--package-path", str(consumer), "--scratch-path", str(scratch), "--jobs", "2"],
-        cwd=ROOT, text=True, capture_output=True, check=True, timeout=1200,
-    )
-    if build.stdout:
-        print(build.stdout)
-    if build.stderr:
-        print(build.stderr)
+    swift("build", consumer, scratch)
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -274,26 +250,25 @@ def qualify_streaming_snippet(output):
     thread.start()
     try:
         env = dict(os.environ, STREAMS_ENDPOINT=f"http://127.0.0.1:{server.server_port}")
-        scoped_run = subprocess.run(
-            [SWIFT, "run", "--package-path", str(consumer), "--scratch-path", str(scratch), "--jobs", "2", "ScopedWatch"],
-            cwd=ROOT, env=env, text=True, capture_output=True, check=True, timeout=120,
-        )
-        print(f"ScopedWatch stdout: {scoped_run.stdout!r}")
-        assert "stream-ok" in scoped_run.stdout, scoped_run.stdout
-        unscoped_run = subprocess.run(
-            [SWIFT, "run", "--package-path", str(consumer), "--scratch-path", str(scratch), "--jobs", "2", "UnscopedWatch"],
+        result = subprocess.run(
+            [SWIFT, "run", "--package-path", str(consumer), "--scratch-path", str(scratch), "--jobs", "2", "WatchSnippet"],
             cwd=ROOT, env=env, text=True, capture_output=True, timeout=120,
         )
-        print(f"UnscopedWatch rc={unscoped_run.returncode} stdout={unscoped_run.stdout!r} stderr={unscoped_run.stderr!r}")
-        assert unscoped_run.returncode != 0 and "stream-ok" not in unscoped_run.stdout, (
-            f"expected top-level defer to cancel before reading: rc={unscoped_run.returncode}, "
-            f"stdout={unscoped_run.stdout!r}, stderr={unscoped_run.stderr!r}"
-        )
+        if result.stdout:
+            print(f"WatchSnippet stdout: {result.stdout!r}")
+        if result.stderr:
+            print(f"WatchSnippet stderr:\n{result.stderr}")
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"WatchSnippet failed with rc={result.returncode}\n"
+                f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+            )
+        assert "stream-ok" in result.stdout, result.stdout
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
-    assert requests == ["/events", "/events"], requests
+    assert requests == ["/events"], requests
 
 
 def qualify_snippets(output):

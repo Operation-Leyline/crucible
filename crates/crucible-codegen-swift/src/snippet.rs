@@ -383,11 +383,6 @@ pub(crate) fn snippets(
                  {INDENT}print(\"{shown} (HTTP \\(error.metadata.status)):\"{message})\n}}\n"
             ));
         }
-        None if call.operation.response_mode == crucible_ir::ir::ResponseMode::ServerStream => {
-            // Top-level `defer` runs at the end of its own statement; wrap the
-            // stream in a `do` block so cancellation runs after the loop.
-            body.push_str(&format!("do {{\n{call_line}}}\n"));
-        }
         None => {
             body.push_str(&unindent(&call_line));
             body.push_str(&unindent(&reads));
