@@ -243,11 +243,14 @@ fn child<'a>(
 }
 
 fn validator(schema: &Value) -> Result<jsonschema::Validator, String> {
-    jsonschema::options()
+    let (build_schema, has_rewritten_multiple) =
+        super::numeric_keywords::prepare_schema_for_build(schema)?;
+    let mut options = jsonschema::options();
+    options
         .with_draft(jsonschema::Draft::Draft202012)
-        .should_validate_formats(true)
-        .build(schema)
-        .map_err(|e| e.to_string())
+        .should_validate_formats(true);
+    super::numeric_keywords::register(&mut options, has_rewritten_multiple);
+    options.build(&build_schema).map_err(|e| e.to_string())
 }
 
 // Descriptors are a projection while generated server types retain internal
