@@ -838,3 +838,83 @@ async fn annotated_tools_require_their_scope_even_without_an_authenticator() {
     );
     assert!(body.is_empty());
 }
+
+#[tokio::test]
+async fn numbers_outside_f64_or_fractional_return_invalid_arguments_over_mcp() {
+    let app = service(McpConfig::new().allow_all_external());
+    let almost_one = format!("1.{}1", "0".repeat(400));
+
+    // Modelled Long (`expectedRevision`) and Integer (`maxResults`): out-of-f64 and
+    // non-integral numbers that round to integers must return JSON-RPC -32602, not panic.
+    for (body, expected_keyword) in [
+        (
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"CreateCity","arguments":{"name":"Paris","expectedRevision":1e309}}}"#
+                .to_owned(),
+            "anyOf",
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"CreateCity","arguments":{"name":"Paris","expectedRevision":-1e309}}}"#
+                .to_owned(),
+            "anyOf",
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"CreateCity","arguments":{"name":"Paris","expectedRevision":1e1000000000}}}"#
+                .to_owned(),
+            "anyOf",
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"CreateCity","arguments":{"name":"Paris","expectedRevision":1e-325}}}"#
+                .to_owned(),
+            "anyOf",
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"CreateCity","arguments":{"name":"Paris","expectedRevision":1e-999}}}"#
+                .to_owned(),
+            "anyOf",
+        ),
+        (
+            format!(
+                r#"{{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{{"name":"CreateCity","arguments":{{"name":"Paris","expectedRevision":{almost_one}}}}}}}"#
+            ),
+            "anyOf",
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"ListCities","arguments":{"maxResults":1e309}}}"#
+                .to_owned(),
+            "anyOf",
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"ListCities","arguments":{"maxResults":1e-325}}}"#
+                .to_owned(),
+            "anyOf",
+        ),
+    ] {
+        let (status, _, bytes) = request(&app, "POST", &body, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let reply: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(reply["error"]["code"], -32602, "{body}: {reply}");
+        assert!(
+            reply["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(expected_keyword),
+            "{body}: {reply}"
+        );
+    }
+
+    // Integral spellings (`1.0`, `1e2`, `100e-2`) pass JSON Schema `integer` validation
+    // (before Rust `i64` decoding rejects non-integer JSON tokens).
+    for (id, city, rev) in [(10, "Rome", "1.0"), (11, "Oslo", "1e2"), (12, "Bern", "100e-2")] {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"CreateCity","arguments":{{"name":"{city}","expectedRevision":{rev}}}}}}}"#
+        );
+        let (status, _, bytes) = request(&app, "POST", &body, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let reply: Value = serde_json::from_slice(&bytes).unwrap();
+        let message = reply["error"]["message"].as_str().unwrap_or_default();
+        assert!(
+            !message.contains("does not satisfy the schema"),
+            "{body}: {reply}"
+        );
+    }
+}

@@ -872,6 +872,16 @@ mod lambda_event {
                 url::Url::parse(&format!("http://localhost{path}")).map(|url| url.path().to_owned())
             }
             Some(host) => {
+                // An empty or tab-only Host builds `https:///prefix/ping`, where
+                // `url::Url` strips tabs and takes `prefix` as the host; characters
+                // that end the authority similarly move the host/path boundary.
+                if host.is_empty()
+                    || host.bytes().any(|b| {
+                        b.is_ascii_whitespace() || matches!(b, b'/' | b'\\' | b'?' | b'#' | b'@')
+                    })
+                {
+                    return false;
+                }
                 let scheme = headers
                     .get("x-forwarded-proto")
                     .and_then(|scheme| scheme.to_str().ok())

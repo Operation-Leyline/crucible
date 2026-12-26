@@ -523,3 +523,114 @@ async fn modeled_internal_errors_retain_their_cause_only_in_logs() {
     assert_eq!(metrics[0]["class"], "fault");
     assert_eq!(metrics[0]["tool"], json!({"name":"GetCity","custom":false}));
 }
+
+struct EchoNumbers;
+#[async_trait]
+impl CustomToolHandler for EchoNumbers {
+    async fn call(&self, _ctx: ToolContext, args: Value) -> Result<Value, ToolCallError> {
+        if args.get("emitBadOutput").and_then(Value::as_bool) == Some(true) {
+            return Ok(serde_json::from_str(r#"{"count": 1e309}"#).unwrap());
+        }
+        if args.get("emitTinyOutput").and_then(Value::as_bool) == Some(true) {
+            return Ok(serde_json::from_str(r#"{"count": 1e-325}"#).unwrap());
+        }
+        Ok(json!({ "count": 1, "free": args.get("free").cloned().unwrap_or(Value::Null) }))
+    }
+}
+
+#[tokio::test]
+async fn custom_tool_handles_extreme_and_fractional_numbers_without_panicking() {
+    let custom = CustomTool::new(
+        "numbers",
+        "Check numeric keywords",
+        json!({
+            "type": "object",
+            "properties": {
+                "int": { "type": "integer", "minimum": 0, "maximum": 1000 },
+                "step": { "type": "number", "multipleOf": 0.1 },
+                "exact": { "const": 1 },
+                "choice": { "enum": [1, 2, 100] },
+                "map": { "type": "object", "additionalProperties": { "type": "integer" } },
+                "list": { "type": "array", "items": { "type": "integer" }, "uniqueItems": true },
+                "free": {},
+                "emitBadOutput": { "type": "boolean" },
+                "emitTinyOutput": { "type": "boolean" }
+            },
+            "additionalProperties": false
+        }),
+        EchoNumbers,
+    )
+    .output_schema(json!({
+        "type": "object",
+        "properties": {
+            "count": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "free": {}
+        },
+        "additionalProperties": false
+    }));
+    let app = service(McpConfig::new().allow_any_origin().custom_tool(custom));
+
+    async fn send_raw(app: &Crucible, raw_body: &str) -> Value {
+        let req = Request::post("/mcp")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::HOST, "api.example")
+            .header(header::ORIGIN, "https://agent.example")
+            .body(Body::from(raw_body.to_owned()))
+            .unwrap();
+        let (parts, body) = app.handle(req).await.into_parts();
+        assert_eq!(parts.status, StatusCode::OK, "{raw_body}");
+        serde_json::from_slice(&to_bytes(body, usize::MAX).await.unwrap()).unwrap()
+    }
+
+    let almost_one = format!("1.{}1", "0".repeat(400));
+    for (args, expected) in [
+        (r#"{"int": 1e309}"#, "/int does not satisfy the schema's `maximum`"),
+        (r#"{"int": -1e309}"#, "/int does not satisfy the schema's `minimum`"),
+        (r#"{"int": 1e1000000000}"#, "/int does not satisfy the schema's `maximum`"),
+        (r#"{"int": 1e-325}"#, "/int does not satisfy the schema's `type`"),
+        (r#"{"int": 1e-999}"#, "/int does not satisfy the schema's `type`"),
+        (&format!(r#"{{"int": {almost_one}}}"#), "/int does not satisfy the schema's `type`"),
+        (r#"{"step": 1e-325}"#, "/step does not satisfy the schema's `multipleOf`"),
+        (r#"{"exact": 1e309}"#, "/exact does not satisfy the schema's `const`"),
+        (r#"{"choice": 1e309}"#, "/choice does not satisfy the schema's `enum`"),
+        (r#"{"map": {"k": 1e-325}}"#, "/map/[key] does not satisfy the schema's `type`"),
+        (r#"{"list": [1e309, 10e308]}"#, "/list does not satisfy the schema's `uniqueItems`"),
+    ] {
+        let raw = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"numbers","arguments":{args}}}}}"#
+        );
+        let reply = send_raw(&app, &raw).await;
+        assert_eq!(reply["error"]["code"], -32602, "{args}: {reply}");
+        assert_eq!(reply["error"]["message"], expected, "{args}: {reply}");
+    }
+
+    // Integral spellings, exact multipleOf, and free-form document numbers pass through unchanged.
+    for args in [
+        r#"{"int": 1.0, "step": 0.3, "exact": 100e-2, "choice": 1e2}"#,
+        r#"{"free": 1e309}"#,
+        r#"{"free": 1e-325}"#,
+        r#"{"free": 1e1000000000}"#,
+    ] {
+        let raw = format!(
+            r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"numbers","arguments":{args}}}}}"#
+        );
+        let reply = send_raw(&app, &raw).await;
+        assert_eq!(reply["result"]["isError"], false, "{args}: {reply}");
+    }
+    let reply = send_raw(
+        &app,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"numbers","arguments":{"free": 1e309}}}"#,
+    )
+    .await;
+    let expected_free: Value = serde_json::from_str("1e309").unwrap();
+    assert_eq!(reply["result"]["structuredContent"]["free"], expected_free);
+
+    // Output validation rejects extreme and fractional output numbers with -32603, never panics.
+    for flag in ["emitBadOutput", "emitTinyOutput"] {
+        let raw = format!(
+            r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"numbers","arguments":{{"{flag}": true}}}}}}"#
+        );
+        let reply = send_raw(&app, &raw).await;
+        assert_eq!(reply["error"]["code"], -32603, "{flag}: {reply}");
+    }
+}

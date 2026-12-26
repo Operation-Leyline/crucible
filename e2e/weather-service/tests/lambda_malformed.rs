@@ -203,3 +203,99 @@ async fn a_host_the_uri_cannot_be_built_from_is_refused_before_the_conversion() 
     let body: Value = serde_json::from_str(answer["body"].as_str().unwrap()).unwrap();
     assert_ne!(body["message"], UNREADABLE, "{answer}");
 }
+
+#[tokio::test]
+async fn an_empty_or_whitespace_host_does_not_drop_the_first_path_segment() {
+    let make_alb = |path: &str, headers: Value| {
+        json!({
+            "requestContext": { "elb": { "targetGroupArn": "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/weather/0123456789abcdef" } },
+            "httpMethod": "GET",
+            "path": path,
+            "queryStringParameters": {},
+            "headers": headers,
+            "isBase64Encoded": false
+        })
+    };
+    for headers in [
+        json!({ "host": "" }),
+        json!({ "host": ["", "example.com"] }),
+        json!({ "host": "\t" }),
+        json!({ "host": " " }),
+        json!({ "host": "/" }),
+    ] {
+        let answer = answer_without_panicking(make_alb("/prefix/ping", headers.clone())).await;
+        assert_eq!(answer["statusCode"], 400, "{headers}: {answer}");
+        let body: Value = serde_json::from_str(answer["body"].as_str().unwrap()).unwrap();
+        assert_eq!(body["message"], UNREADABLE, "{headers}: {answer}");
+    }
+    // An ALB event carrying Host only in multiValueHeaders leaves headers.host absent,
+    // so lambda_http builds a relative URI and preserves the path (`/prefix/ping` -> 404,
+    // `/ping` -> 200).
+    let make_mv_alb = |path: &str| {
+        json!({
+            "requestContext": { "elb": { "targetGroupArn": "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/weather/0123456789abcdef" } },
+            "httpMethod": "GET",
+            "path": path,
+            "queryStringParameters": {},
+            "multiValueHeaders": { "host": [""] },
+            "isBase64Encoded": false
+        })
+    };
+    let answer = answer_without_panicking(make_mv_alb("/prefix/ping")).await;
+    assert_eq!(answer["statusCode"], 400, "{answer}");
+    let body: Value = serde_json::from_str(answer["body"].as_str().unwrap()).unwrap();
+    assert_eq!(body["reason"], "unknownOperation", "{answer}");
+    let answer = answer_without_panicking(make_mv_alb("/ping")).await;
+    assert_eq!(answer["statusCode"], 200, "{answer}");
+
+    // API Gateway v1 and v2 events with an empty or whitespace Host header also fail
+    // URI construction instead of adopting `prefix` as the authority.
+    let make_rest = |headers: Value| {
+        json!({
+            "httpMethod": "GET",
+            "path": "/prefix/ping",
+            "headers": headers,
+            "requestContext": { "stage": "$default", "requestId": "rest-empty-host", "httpMethod": "GET" },
+            "isBase64Encoded": false
+        })
+    };
+    let make_v2 = |headers: Value| {
+        json!({
+            "version": "2.0",
+            "routeKey": "$default",
+            "rawPath": "/prefix/ping",
+            "rawQueryString": "",
+            "headers": headers,
+            "requestContext": {
+                "http": { "method": "GET", "path": "/prefix/ping", "protocol": "HTTP/1.1", "sourceIp": "192.0.2.1" },
+                "requestId": "v2-empty-host",
+                "stage": "$default"
+            },
+            "isBase64Encoded": false
+        })
+    };
+    for headers in [
+        json!({ "host": "" }),
+        json!({ "host": ["", "example.com"] }),
+        json!({ "host": "\t" }),
+    ] {
+        for event in [make_rest(headers.clone()), make_v2(headers.clone())] {
+            let answer = answer_without_panicking(event.clone()).await;
+            assert_eq!(answer["statusCode"], 400, "{event}: {answer}");
+            let body: Value = serde_json::from_str(answer["body"].as_str().unwrap()).unwrap();
+            assert_eq!(body["message"], UNREADABLE, "{event}: {answer}");
+        }
+    }
+    // API Gateway v1 with only multiValueHeaders (and no headers.host or domainName) keeps `/prefix/ping`.
+    let mv_rest = json!({
+        "httpMethod": "GET",
+        "path": "/prefix/ping",
+        "multiValueHeaders": { "host": [""] },
+        "requestContext": { "stage": "$default", "requestId": "rest-mv-host", "httpMethod": "GET" },
+        "isBase64Encoded": false
+    });
+    let answer = answer_without_panicking(mv_rest).await;
+    assert_eq!(answer["statusCode"], 400, "{answer}");
+    let body: Value = serde_json::from_str(answer["body"].as_str().unwrap()).unwrap();
+    assert_eq!(body["reason"], "unknownOperation", "{answer}");
+}
