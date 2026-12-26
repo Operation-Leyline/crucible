@@ -62,7 +62,7 @@ const SUBSCHEMA_KEYWORDS: &[&str] = &[
 const SUBSCHEMA_ARRAY_KEYWORDS: &[&str] = &["allOf", "anyOf", "oneOf", "prefixItems"];
 
 /// Register exact-decimal implementations of every numeric/equality keyword on `options`.
-pub(crate) fn register(options: &mut ValidationOptions) {
+pub(crate) fn register(options: &mut ValidationOptions, has_rewritten_multiple: bool) {
     options
         .with_keyword("type", compile_type)
         .with_keyword("minimum", compile_bound(BoundKind::Minimum))
@@ -75,7 +75,7 @@ pub(crate) fn register(options: &mut ValidationOptions) {
             "exclusiveMaximum",
             compile_bound(BoundKind::ExclusiveMaximum),
         )
-        .with_keyword("multipleOf", compile_multiple_of)
+        .with_keyword("multipleOf", compile_multiple_of(has_rewritten_multiple))
         .with_keyword("const", compile_const)
         .with_keyword("enum", compile_enum)
         .with_keyword("uniqueItems", compile_unique_items);
@@ -92,15 +92,18 @@ pub(crate) fn register(options: &mut ValidationOptions) {
 ///   validate positivity here, stash its exact text on the parent object in a
 ///   build-only copy, and substitute `1` so meta-schema validation succeeds while
 ///   `compile_multiple_of` still compiles the exact divisor (including across `$ref`).
+///
+/// Returns the schema to pass to `build()` and whether any `multipleOf` node was rewritten.
 pub(crate) fn prepare_schema_for_build<'a>(
     schema: &'a Value,
-) -> Result<std::borrow::Cow<'a, Value>, String> {
+) -> Result<(std::borrow::Cow<'a, Value>, bool), String> {
     if !needs_meta_rewrite(schema) {
-        return Ok(std::borrow::Cow::Borrowed(schema));
+        return Ok((std::borrow::Cow::Borrowed(schema), false));
     }
     let mut owned = schema.clone();
-    rewrite_schema_node(&mut owned)?;
-    Ok(std::borrow::Cow::Owned(owned))
+    let mut rewrote_multiple = false;
+    rewrite_schema_node(&mut owned, &mut rewrote_multiple)?;
+    Ok((std::borrow::Cow::Owned(owned), rewrote_multiple))
 }
 
 fn number_breaks_meta(n: &serde_json::Number) -> bool {
@@ -140,10 +143,12 @@ fn needs_meta_rewrite(schema: &Value) -> bool {
     false
 }
 
-fn rewrite_schema_node(node: &mut Value) -> Result<(), String> {
+fn rewrite_schema_node(node: &mut Value, rewrote_multiple: &mut bool) -> Result<(), String> {
     let Some(map) = node.as_object_mut() else {
         return Ok(());
     };
+    // Strip any pre-existing internal key so a schema author cannot spoof a rewrite.
+    map.remove(EXACT_MULTIPLE_OF_KEY);
     let mut stashed_multiple: Option<String> = None;
     for (k, val) in map.iter_mut() {
         let key = k.as_str();
@@ -173,20 +178,21 @@ fn rewrite_schema_node(node: &mut Value) -> Result<(), String> {
         if SCHEMA_MAP_KEYWORDS.contains(&key) {
             if let Some(sub) = val.as_object_mut() {
                 for child in sub.values_mut() {
-                    rewrite_schema_node(child)?;
+                    rewrite_schema_node(child, rewrote_multiple)?;
                 }
             }
         } else if SUBSCHEMA_KEYWORDS.contains(&key) {
-            rewrite_schema_node(val)?;
+            rewrite_schema_node(val, rewrote_multiple)?;
         } else if SUBSCHEMA_ARRAY_KEYWORDS.contains(&key)
             && let Some(items) = val.as_array_mut()
         {
             for child in items {
-                rewrite_schema_node(child)?;
+                rewrite_schema_node(child, rewrote_multiple)?;
             }
         }
     }
     if let Some(raw) = stashed_multiple {
+        *rewrote_multiple = true;
         map.insert(EXACT_MULTIPLE_OF_KEY.to_owned(), Value::String(raw));
     }
     Ok(())
@@ -403,38 +409,51 @@ impl Keyword for ExactMultipleOf {
 }
 
 #[allow(clippy::result_large_err)]
-fn compile_multiple_of<'a>(
-    parent: &'a Map<String, Value>,
-    schema: &'a Value,
-    location: Location,
-) -> Result<Box<dyn Keyword>, ValidationError<'a>> {
-    let raw = if let Some(override_text) = parent.get(EXACT_MULTIPLE_OF_KEY).and_then(Value::as_str)
-    {
-        override_text
-    } else if let Some(n) = schema.as_number() {
-        n.as_str()
-    } else {
-        return Err(ValidationError::custom(
-            Location::new(),
-            location,
-            schema,
-            "`multipleOf` must be a number",
-        ));
-    };
-    let Some(divisor) = ExactNumber::parse(raw).and_then(|num| ExactDivisor::from_number(&num))
-    else {
-        return Err(ValidationError::custom(
-            Location::new(),
-            location,
-            schema,
-            "`multipleOf` must be strictly greater than 0",
-        ));
-    };
-    Ok(Box::new(ExactMultipleOf { divisor, location }))
+fn compile_multiple_of(
+    has_rewritten_multiple: bool,
+) -> impl for<'a> Fn(
+    &'a Map<String, Value>,
+    &'a Value,
+    Location,
+) -> Result<Box<dyn Keyword>, ValidationError<'a>>
++ Send
++ Sync
++ 'static {
+    move |parent, schema, location| {
+        let raw = if has_rewritten_multiple
+            && let Some(override_text) = parent.get(EXACT_MULTIPLE_OF_KEY).and_then(Value::as_str)
+        {
+            override_text
+        } else if let Some(n) = schema.as_number() {
+            n.as_str()
+        } else {
+            return Err(ValidationError::custom(
+                Location::new(),
+                location,
+                schema,
+                "`multipleOf` must be a number",
+            ));
+        };
+        let Some(divisor) = ExactNumber::parse(raw).and_then(|num| ExactDivisor::from_number(&num))
+        else {
+            return Err(ValidationError::custom(
+                Location::new(),
+                location,
+                schema,
+                "`multipleOf` must be strictly greater than 0",
+            ));
+        };
+        Ok(Box::new(ExactMultipleOf { divisor, location }))
+    }
+}
+
+enum ExactConstTarget {
+    Number(ExactNumber),
+    Other(Value),
 }
 
 struct ExactConst {
-    expected: Value,
+    expected: ExactConstTarget,
     location: Location,
 }
 
@@ -457,7 +476,13 @@ impl Keyword for ExactConst {
     }
 
     fn is_valid(&self, instance: &Value) -> bool {
-        json_equal(instance, &self.expected)
+        match (&self.expected, instance) {
+            (ExactConstTarget::Number(expected), Value::Number(n)) => {
+                ExactNumber::parse(n.as_str()).is_some_and(|v| v == *expected)
+            }
+            (ExactConstTarget::Number(_), _) => false,
+            (ExactConstTarget::Other(expected), _) => json_equal(instance, expected),
+        }
     }
 }
 
@@ -467,14 +492,25 @@ fn compile_const<'a>(
     schema: &'a Value,
     location: Location,
 ) -> Result<Box<dyn Keyword>, ValidationError<'a>> {
-    Ok(Box::new(ExactConst {
-        expected: schema.clone(),
-        location,
-    }))
+    let expected = match schema {
+        Value::Number(n) => ExactNumber::parse(n.as_str())
+            .map(ExactConstTarget::Number)
+            .ok_or_else(|| {
+                ValidationError::custom(
+                    Location::new(),
+                    location.clone(),
+                    schema,
+                    "invalid numeric `const`",
+                )
+            })?,
+        other => ExactConstTarget::Other(other.clone()),
+    };
+    Ok(Box::new(ExactConst { expected, location }))
 }
 
 struct ExactEnum {
-    items: Vec<Value>,
+    numbers: HashSet<ExactNumber>,
+    others: Vec<Value>,
     location: Location,
 }
 
@@ -497,7 +533,14 @@ impl Keyword for ExactEnum {
     }
 
     fn is_valid(&self, instance: &Value) -> bool {
-        self.items.iter().any(|item| json_equal(instance, item))
+        if let Value::Number(n) = instance {
+            if self.numbers.is_empty() {
+                return false;
+            }
+            ExactNumber::parse(n.as_str()).is_some_and(|v| self.numbers.contains(&v))
+        } else {
+            self.others.iter().any(|item| json_equal(instance, item))
+        }
     }
 }
 
@@ -515,8 +558,26 @@ fn compile_enum<'a>(
             "`enum` must be an array",
         ));
     };
+    let mut numbers = HashSet::new();
+    let mut others = Vec::new();
+    for item in items {
+        if let Value::Number(n) = item {
+            let exact = ExactNumber::parse(n.as_str()).ok_or_else(|| {
+                ValidationError::custom(
+                    Location::new(),
+                    location.clone(),
+                    item,
+                    "invalid numeric `enum` value",
+                )
+            })?;
+            numbers.insert(exact);
+        } else {
+            others.push(item.clone());
+        }
+    }
     Ok(Box::new(ExactEnum {
-        items: items.clone(),
+        numbers,
+        others,
         location,
     }))
 }

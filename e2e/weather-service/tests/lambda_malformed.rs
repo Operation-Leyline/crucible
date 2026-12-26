@@ -222,6 +222,10 @@ async fn an_empty_or_whitespace_host_does_not_drop_the_first_path_segment() {
         json!({ "host": "\t" }),
         json!({ "host": " " }),
         json!({ "host": "/" }),
+        json!({ "host": "example.com@other" }),
+        json!({ "host": "a?b" }),
+        json!({ "host": "a#b" }),
+        json!({ "host": "a\\b" }),
     ] {
         let answer = answer_without_panicking(make_alb("/prefix/ping", headers.clone())).await;
         assert_eq!(answer["statusCode"], 400, "{headers}: {answer}");

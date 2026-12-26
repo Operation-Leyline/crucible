@@ -826,11 +826,15 @@ mod lambda_event {
         }
     }
 
-    /// Whether lambda_http (1.3, `build_request_uri`) can build the URI of
+    /// Whether lambda_http (1.3, `build_request_uri`) can build a valid URI for
     /// `request`: it parses `{scheme}://{host}{path}` with `url`, the scheme
     /// from `X-Forwarded-Proto` and the host from `Host` (else the domain
     /// name), and panics where that fails or the result is not an
-    /// `http::Uri`. The query is no part of it: lambda_http writes the
+    /// `http::Uri`. Also refuses an empty `Host` or one containing whitespace
+    /// or authority-delimiting characters (`/`, `\`, `?`, `#`, `@`), which
+    /// `url` would otherwise parse without panicking by moving the host/path
+    /// boundary (for example turning `https:///prefix/ping` into host `prefix`
+    /// and path `/ping`). The query is no part of it: lambda_http writes the
     /// REST and ALB ones form-encoded, and the HTTP API's raw one was
     /// encoded already.
     fn uri_builds(request: &LambdaRequest) -> bool {

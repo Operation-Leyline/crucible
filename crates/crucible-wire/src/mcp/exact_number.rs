@@ -2,15 +2,292 @@
 //!
 //! Represents every JSON number in canonical scientific form
 //! `(-1)^negative * digits * 10^exponent` with no leading or trailing zeros in
-//! `digits` (empty for zero). All operations are linear in the written number
-//! length and never expand an exponent into a digit string.
+//! `digits` (empty for zero). Exponents are stored inline in `i128` when they
+//! fit and as canonical base-10 ASCII digits otherwise, so parsing, comparison,
+//! hashing, integrality, and `multipleOf` all run in linear time in the written
+//! number length without quadratic radix conversion or exponent expansion.
 
-use bigdecimal::num_bigint::{BigInt, BigUint, Sign};
-use bigdecimal::{ToPrimitive, Zero};
+use bigdecimal::Zero;
+use bigdecimal::num_bigint::BigUint;
 use serde_json::Value;
 use std::cmp::Ordering;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+
+/// Canonical signed integer exponent.
+///
+/// Invariant: `Huge` never holds a value that fits in `i128`, and its `digits`
+/// are non-empty ASCII digits with no leading zeros. That keeps derived `Eq`
+/// and `Hash` canonical across every spelling.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum DecimalExp {
+    Small(i128),
+    Huge { negative: bool, digits: Vec<u8> },
+}
+
+impl DecimalExp {
+    fn from_written(negative: bool, raw_digits: &[u8], shift: i128) -> Self {
+        let start = raw_digits.iter().take_while(|&&b| b == b'0').count();
+        let sig = &raw_digits[start..];
+        if sig.is_empty() {
+            return Self::Small(shift);
+        }
+        if sig.len() <= 39
+            && let Some(mag) = parse_u128_ascii(sig)
+            && let Some(signed) = signed_i128(negative, mag)
+            && let Some(sum) = signed.checked_add(shift)
+        {
+            return Self::Small(sum);
+        }
+        let delta = shift.unsigned_abs();
+        if delta == 0 {
+            return Self::canonicalize(negative, sig.to_vec());
+        }
+        let same_sign = (!negative && shift > 0) || (negative && shift < 0);
+        if same_sign {
+            Self::canonicalize(negative, add_mag(sig, delta))
+        } else {
+            // `sig` could not fit with `shift` into `i128`, whereas `delta <= isize::MAX`
+            // is at most 19 digits, so `|sig| > delta` always holds here.
+            Self::canonicalize(negative, sub_mag_u128(sig, delta))
+        }
+    }
+
+    fn canonicalize(negative: bool, mut digits: Vec<u8>) -> Self {
+        let start = digits.iter().take_while(|&&b| b == b'0').count();
+        if start == digits.len() {
+            return Self::Small(0);
+        }
+        if start > 0 {
+            digits.drain(..start);
+        }
+        if digits.len() <= 39
+            && let Some(mag) = parse_u128_ascii(&digits)
+            && let Some(signed) = signed_i128(negative, mag)
+        {
+            return Self::Small(signed);
+        }
+        Self::Huge { negative, digits }
+    }
+
+    fn is_negative(&self) -> bool {
+        match self {
+            Self::Small(x) => *x < 0,
+            Self::Huge { negative, .. } => *negative,
+        }
+    }
+
+    fn add_u128(&self, delta: u128) -> Self {
+        if delta == 0 {
+            return self.clone();
+        }
+        match self {
+            Self::Small(x) => {
+                if let Ok(d) = i128::try_from(delta)
+                    && let Some(sum) = x.checked_add(d)
+                {
+                    return Self::Small(sum);
+                }
+                if *x >= 0 {
+                    let mag = (*x as u128).checked_add(delta);
+                    if let Some(m) = mag {
+                        Self::canonicalize(false, m.to_string().into_bytes())
+                    } else {
+                        Self::canonicalize(false, add_mag(x.to_string().as_bytes(), delta))
+                    }
+                } else {
+                    let x_abs = x.unsigned_abs();
+                    if delta >= x_abs {
+                        Self::canonicalize(false, (delta - x_abs).to_string().into_bytes())
+                    } else {
+                        Self::canonicalize(true, (x_abs - delta).to_string().into_bytes())
+                    }
+                }
+            }
+            Self::Huge {
+                negative: false,
+                digits,
+            } => Self::Huge {
+                negative: false,
+                digits: add_mag(digits, delta),
+            },
+            Self::Huge {
+                negative: true,
+                digits,
+            } => {
+                // `Huge` magnitude > `i128::MAX` (39 digits), whereas callers only pass
+                // `usize` or `u64` (<= 20 digits), so `|digits| > delta`.
+                Self::canonicalize(true, sub_mag_u128(digits, delta))
+            }
+        }
+    }
+
+    /// Returns `None` if `self < other`, otherwise `Some(min(self - other, cap))` in `O(n)`.
+    fn bounded_sub(&self, other: &Self, cap: u64) -> Option<u64> {
+        if self < other {
+            return None;
+        }
+        if let (Self::Small(a), Self::Small(b)) = (self, other) {
+            let diff = a.abs_diff(*b);
+            return Some(u64::try_from(diff).map_or(cap, |d| d.min(cap)));
+        }
+        if other.add_u128(u128::from(cap)) <= *self {
+            return Some(cap);
+        }
+        // Here `0 <= self - other < cap <= u64::MAX`, so both have the same sign (since
+        // at least one is `Huge`, whose magnitude exceeds `i128::MAX > u64::MAX`).
+        let (sa, da) = self.to_sign_digits();
+        let (sb, db) = other.to_sign_digits();
+        debug_assert_eq!(sa, sb);
+        let diff_digits = if !sa {
+            sub_mag_slice(&da, &db)
+        } else {
+            sub_mag_slice(&db, &da)
+        };
+        let diff = parse_u128_ascii(&diff_digits)
+            .and_then(|v| u64::try_from(v).ok())
+            .unwrap_or(cap);
+        Some(diff.min(cap))
+    }
+
+    fn to_sign_digits(&self) -> (bool, std::borrow::Cow<'_, [u8]>) {
+        match self {
+            Self::Small(x) => (
+                *x < 0,
+                std::borrow::Cow::Owned(x.unsigned_abs().to_string().into_bytes()),
+            ),
+            Self::Huge { negative, digits } => (*negative, std::borrow::Cow::Borrowed(digits)),
+        }
+    }
+}
+
+impl PartialOrd for DecimalExp {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for DecimalExp {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::Small(a), Self::Small(b)) => a.cmp(b),
+            (Self::Small(_), Self::Huge { negative, .. }) => {
+                if *negative {
+                    Ordering::Greater
+                } else {
+                    Ordering::Less
+                }
+            }
+            (Self::Huge { negative, .. }, Self::Small(_)) => {
+                if *negative {
+                    Ordering::Less
+                } else {
+                    Ordering::Greater
+                }
+            }
+            (
+                Self::Huge {
+                    negative: na,
+                    digits: da,
+                },
+                Self::Huge {
+                    negative: nb,
+                    digits: db,
+                },
+            ) => nb.cmp(na).then_with(|| {
+                let mag = da.len().cmp(&db.len()).then_with(|| da.cmp(db));
+                if *na { mag.reverse() } else { mag }
+            }),
+        }
+    }
+}
+
+fn parse_u128_ascii(digits: &[u8]) -> Option<u128> {
+    let mut acc = 0_u128;
+    for &b in digits {
+        acc = acc.checked_mul(10)?.checked_add(u128::from(b - b'0'))?;
+    }
+    Some(acc)
+}
+
+fn signed_i128(negative: bool, mag: u128) -> Option<i128> {
+    if !negative {
+        i128::try_from(mag).ok()
+    } else if mag == i128::MIN.unsigned_abs() {
+        Some(i128::MIN)
+    } else {
+        i128::try_from(mag).ok().map(|v| -v)
+    }
+}
+
+/// Base-10 `digits + delta` in `O(digits.len())`.
+fn add_mag(digits: &[u8], mut carry: u128) -> Vec<u8> {
+    let mut rev = Vec::with_capacity(digits.len() + 1);
+    for &b in digits.iter().rev() {
+        let sum = u128::from(b - b'0') + (carry % 10);
+        carry = carry / 10 + sum / 10;
+        rev.push(b'0' + (sum % 10) as u8);
+    }
+    while carry > 0 {
+        rev.push(b'0' + (carry % 10) as u8);
+        carry /= 10;
+    }
+    rev.reverse();
+    rev
+}
+
+/// Base-10 `digits - delta` in `O(digits.len())` (requires `digits >= delta`).
+fn sub_mag_u128(digits: &[u8], mut borrow_val: u128) -> Vec<u8> {
+    let mut rev = Vec::with_capacity(digits.len());
+    let mut borrow = 0_u128;
+    for &b in digits.iter().rev() {
+        let d = u128::from(b - b'0');
+        let sub = (borrow_val % 10) + borrow;
+        borrow_val /= 10;
+        if d >= sub {
+            rev.push(b'0' + (d - sub) as u8);
+            borrow = 0;
+        } else {
+            // `sub` is at most 10 (9 + 1), so `d + 10 >= sub`.
+            rev.push(b'0' + (d + 10 - sub) as u8);
+            borrow = 1;
+        }
+    }
+    rev.reverse();
+    rev
+}
+
+/// Base-10 `a - b` in `O(a.len())` (requires `a >= b`, both canonical unsigned ASCII digits).
+fn sub_mag_slice(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut rev = Vec::with_capacity(a.len());
+    let mut borrow = 0_u8;
+    let mut ib = b.len();
+    for &da in a.iter().rev() {
+        let db = if ib > 0 {
+            ib -= 1;
+            b[ib] - b'0'
+        } else {
+            0
+        };
+        let d = da - b'0';
+        let sub = db + borrow;
+        if d >= sub {
+            rev.push(b'0' + (d - sub));
+            borrow = 0;
+        } else {
+            rev.push(b'0' + (d + 10 - sub));
+            borrow = 1;
+        }
+    }
+    rev.reverse();
+    let start = rev.iter().take_while(|&&x| x == b'0').count();
+    if start == rev.len() {
+        vec![b'0']
+    } else {
+        rev.drain(..start);
+        rev
+    }
+}
 
 /// Canonical exact decimal number (`(-1)^negative * digits * 10^exponent`).
 ///
@@ -21,7 +298,7 @@ use std::hash::{Hash, Hasher};
 pub(crate) struct ExactNumber {
     negative: bool,
     digits: Vec<u8>,
-    exponent: BigInt,
+    exponent: DecimalExp,
 }
 
 impl ExactNumber {
@@ -99,17 +376,12 @@ impl ExactNumber {
             return Some(Self {
                 negative: false,
                 digits,
-                exponent: BigInt::ZERO,
+                exponent: DecimalExp::Small(0),
             });
         }
 
-        let written = if exp_slice.is_empty() {
-            BigInt::ZERO
-        } else {
-            let mag = BigInt::parse_bytes(exp_slice, 10)?;
-            if exp_neg { -mag } else { mag }
-        };
-        let exponent = written - BigInt::from(frac_len) + BigInt::from(trailing);
+        let shift = i128::try_from(trailing).ok()? - i128::try_from(frac_len).ok()?;
+        let exponent = DecimalExp::from_written(exp_neg, exp_slice, shift);
         Some(Self {
             negative,
             digits,
@@ -127,10 +399,10 @@ impl ExactNumber {
 
     /// Mathematical integer: zero, or no digits right of the decimal point.
     pub(crate) fn is_integer(&self) -> bool {
-        self.digits.is_empty() || self.exponent.sign() != Sign::Minus
+        self.digits.is_empty() || !self.exponent.is_negative()
     }
 
-    /// Fast integrality check for JSON number text without allocating a `BigInt`
+    /// Fast integrality check for JSON number text without allocating a `Vec`
     /// when there is no exponent.
     pub(crate) fn is_integer_str(text: &str) -> bool {
         if !text.contains(['e', 'E']) {
@@ -165,7 +437,7 @@ impl Ord for ExactNumber {
             if self.digits.is_empty() {
                 return Ordering::Equal;
             }
-            let leading = |n: &Self| BigInt::from(n.digits.len()) + &n.exponent;
+            let leading = |n: &Self| n.exponent.add_u128(n.digits.len() as u128);
             let mag = leading(self)
                 .cmp(&leading(other))
                 .then_with(|| self.digits.cmp(&other.digits));
@@ -177,7 +449,7 @@ impl Ord for ExactNumber {
 /// Precompiled positive `multipleOf` divisor.
 #[derive(Clone, Debug)]
 pub(crate) struct ExactDivisor {
-    exponent: BigInt,
+    exponent: DecimalExp,
     digits: BigUint,
     is_one: bool,
     bits: u64,
@@ -210,10 +482,9 @@ impl ExactDivisor {
         if value.is_zero() {
             return true;
         }
-        let shift = &value.exponent - &self.exponent;
-        if shift.sign() == Sign::Minus {
+        let Some(gap) = value.exponent.bounded_sub(&self.exponent, self.bits) else {
             return false;
-        }
+        };
         if self.is_one {
             return true;
         }
@@ -221,7 +492,6 @@ impl ExactDivisor {
         if rem_a.is_zero() {
             return true;
         }
-        let gap = shift.to_u64().map_or(self.bits, |s| s.min(self.bits));
         if gap == 0 {
             return false;
         }

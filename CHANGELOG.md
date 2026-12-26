@@ -125,10 +125,11 @@ version's section when it is prepared.
 
 ### Fixed
 
-- MCP tool arguments with numbers outside the range of `f64` are now answered
-  as invalid arguments instead of panicking during schema validation, and
-  numeric schema keywords (`type: integer`, bounds, `multipleOf`, `const`,
-  `enum`, and `uniqueItems`) evaluate exact decimal values without rounding.
+- MCP tool arguments are validated without panicking on numbers outside the
+  range of `f64`; values that violate their schema are answered as invalid
+  arguments, and numeric schema keywords (`type: integer`, bounds,
+  `multipleOf`, `const`, `enum`, and `uniqueItems`) evaluate exact decimal
+  values without rounding.
 - Lambda HTTP events with an empty or whitespace `Host` header now answer with
   HTTP 400 before URI construction instead of parsing the first path segment as
   the host.

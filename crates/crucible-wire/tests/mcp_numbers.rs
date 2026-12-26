@@ -657,3 +657,90 @@ fn validator_matches_exact_decimal_oracle_across_number_table() {
         }
     }
 }
+
+#[test]
+fn huge_digit_exponents_stay_linear_and_exact() {
+    let registry = ToolRegistry::new(&TOOLS).unwrap();
+    let big_exp = format!("1{}", "0".repeat(200_000));
+    let near_big_exp = format!("1{}5", "0".repeat(199_999));
+
+    let pos_huge = format!("1e{big_exp}");
+    let neg_huge = format!("1e-{big_exp}");
+    let pos_near = format!("1e{near_big_exp}");
+
+    // `type: integer`, `minimum`/`maximum`, `multipleOf`, `const`, `enum`, `uniqueItems`
+    // all handle a 200,000-digit exponent in linear time without quadratic BigInt parsing.
+    assert!(
+        registry
+            .arguments("Check", parse(&format!(r#"{{"int": {pos_huge}}}"#)))
+            .is_ok()
+    );
+    assert_eq!(
+        registry
+            .arguments("Check", parse(&format!(r#"{{"int": {neg_huge}}}"#)))
+            .unwrap_err(),
+        "/int does not satisfy the schema's `type`"
+    );
+    assert_eq!(
+        registry
+            .arguments("Check", parse(&format!(r#"{{"bounded": {pos_huge}}}"#)))
+            .unwrap_err(),
+        "/bounded does not satisfy the schema's `maximum`"
+    );
+    assert!(
+        registry
+            .arguments("Check", parse(&format!(r#"{{"step": {pos_huge}}}"#)))
+            .is_ok()
+    );
+    assert_eq!(
+        registry
+            .arguments("Check", parse(&format!(r#"{{"choice": {pos_huge}}}"#)))
+            .unwrap_err(),
+        "/choice does not satisfy the schema's `enum`"
+    );
+
+    // Exact ordering and bounded subtraction across two 200,000-digit exponents.
+    let listing = parse(&format!(
+        r#"{{"name":"Huge","description":"","inputSchema":{{"type":"object","properties":{{"v":{{"minimum":{pos_huge},"multipleOf":4e{big_exp}}}}}}}}}"#
+    ));
+    let huge_reg = ToolRegistry::from_entries([Ok(((), listing, false))]).unwrap();
+    assert!(
+        huge_reg
+            .arguments("Huge", parse(&format!(r#"{{"v": {pos_near}}}"#)))
+            .is_ok()
+    );
+    assert_eq!(
+        huge_reg
+            .arguments("Huge", parse(&format!(r#"{{"v": 2e{big_exp}}}"#)))
+            .unwrap_err(),
+        "/v does not satisfy the schema's `multipleOf`"
+    );
+    assert!(
+        huge_reg
+            .arguments("Huge", parse(&format!(r#"{{"v": 4e{big_exp}}}"#)))
+            .is_ok()
+    );
+}
+
+#[test]
+fn internal_multiple_of_key_in_input_schema_cannot_override_multiple_of() {
+    // Both without and with another rewritten node in the same schema, a pre-existing
+    // NUL-prefixed annotation key must not override the real `multipleOf` divisor.
+    for listing in [
+        parse(
+            r#"{"name":"Spoof1","description":"","inputSchema":{"type":"object","properties":{"v":{"type":"number","multipleOf":3,"\u0000crucible_exact_multiple_of":"1"}}}}"#,
+        ),
+        parse(
+            r#"{"name":"Spoof2","description":"","inputSchema":{"type":"object","properties":{"big":{"type":"number","multipleOf":1e309},"v":{"type":"number","multipleOf":3,"\u0000crucible_exact_multiple_of":"1"}}}}"#,
+        ),
+    ] {
+        let name = listing["name"].as_str().unwrap().to_owned();
+        let reg = ToolRegistry::from_entries([Ok(((), listing, false))]).unwrap();
+        assert_eq!(
+            reg.arguments(&name, parse(r#"{"v": 2}"#)).unwrap_err(),
+            "/v does not satisfy the schema's `multipleOf`",
+            "{name}"
+        );
+        assert!(reg.arguments(&name, parse(r#"{"v": 6}"#)).is_ok(), "{name}");
+    }
+}
