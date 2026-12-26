@@ -720,6 +720,90 @@ fn huge_digit_exponents_stay_linear_and_exact() {
             .arguments("Huge", parse(&format!(r#"{{"v": 4e{big_exp}}}"#)))
             .is_ok()
     );
+
+    // Non-zero mantissa shifts on >i128 exponents exercise `add_mag` and `sub_mag_u128`.
+    let e40 = "10000000000000000000000000000000000000000";
+    let e40_plus1 = "10000000000000000000000000000000000000001";
+    let e40_minus1 = "9999999999999999999999999999999999999999";
+    assert_eq!(
+        registry
+            .arguments(
+                "Check",
+                parse(&format!(r#"{{"unique": [10e{e40}, 1e{e40_plus1}]}}"#))
+            )
+            .unwrap_err(),
+        "/unique does not satisfy the schema's `uniqueItems`"
+    );
+    assert_eq!(
+        registry
+            .arguments(
+                "Check",
+                parse(&format!(r#"{{"unique": [0.1e{e40}, 1e{e40_minus1}]}}"#))
+            )
+            .unwrap_err(),
+        "/unique does not satisfy the schema's `uniqueItems`"
+    );
+    assert!(
+        registry
+            .arguments("Check", parse(&format!(r#"{{"exclusive": 1e-{e40}}}"#)))
+            .is_ok()
+    );
+    assert_eq!(
+        registry
+            .arguments("Check", parse(&format!(r#"{{"exclusive": -1e-{e40}}}"#)))
+            .unwrap_err(),
+        "/exclusive does not satisfy the schema's `exclusiveMinimum`"
+    );
+}
+
+#[test]
+fn nested_combinator_and_dependency_schemas_with_extreme_multiple_of_compile() {
+    let listing = parse(
+        r#"{
+            "name": "NestedExtreme",
+            "description": "",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "opt": { "anyOf": [{ "type": "number", "multipleOf": 1e309 }, { "type": "null" }] },
+                    "arr": { "type": "array", "items": { "type": "number", "multipleOf": 1e309 } },
+                    "map": { "type": "object", "additionalProperties": { "type": "number", "multipleOf": 1e309 } },
+                    "trigger": { "type": "boolean" }
+                },
+                "dependencies": {
+                    "trigger": { "properties": { "dep": { "type": "number", "multipleOf": 1e309 } } }
+                }
+            }
+        }"#,
+    );
+    let reg = ToolRegistry::from_entries([Ok(((), listing, false))]).unwrap();
+    assert!(
+        reg.arguments(
+            "NestedExtreme",
+            parse(r#"{"opt": 2e309, "arr": [1e309], "map": {"a": 3e309}, "trigger": true, "dep": 4e309}"#)
+        )
+        .is_ok()
+    );
+    assert_eq!(
+        reg.arguments("NestedExtreme", parse(r#"{"opt": 1e308}"#))
+            .unwrap_err(),
+        "/opt does not satisfy the schema's `anyOf`"
+    );
+    assert_eq!(
+        reg.arguments("NestedExtreme", parse(r#"{"arr": [1e308]}"#))
+            .unwrap_err(),
+        "/arr/0 does not satisfy the schema's `multipleOf`"
+    );
+    assert_eq!(
+        reg.arguments("NestedExtreme", parse(r#"{"map": {"k": 1e308}}"#))
+            .unwrap_err(),
+        "/map/[key] does not satisfy the schema's `multipleOf`"
+    );
+    assert_eq!(
+        reg.arguments("NestedExtreme", parse(r#"{"trigger": true, "dep": 1e308}"#))
+            .unwrap_err(),
+        "/[key] does not satisfy the schema's `multipleOf`"
+    );
 }
 
 #[test]

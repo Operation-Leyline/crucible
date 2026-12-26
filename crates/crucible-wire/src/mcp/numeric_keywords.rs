@@ -42,6 +42,7 @@ const SCHEMA_MAP_KEYWORDS: &[&str] = &[
     "properties",
     "patternProperties",
     "dependentSchemas",
+    "dependencies",
 ];
 
 const SUBSCHEMA_KEYWORDS: &[&str] = &[

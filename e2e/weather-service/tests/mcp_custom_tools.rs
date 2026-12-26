@@ -584,17 +584,50 @@ async fn custom_tool_handles_extreme_and_fractional_numbers_without_panicking() 
 
     let almost_one = format!("1.{}1", "0".repeat(400));
     for (args, expected) in [
-        (r#"{"int": 1e309}"#, "/int does not satisfy the schema's `maximum`"),
-        (r#"{"int": -1e309}"#, "/int does not satisfy the schema's `minimum`"),
-        (r#"{"int": 1e1000000000}"#, "/int does not satisfy the schema's `maximum`"),
-        (r#"{"int": 1e-325}"#, "/int does not satisfy the schema's `type`"),
-        (r#"{"int": 1e-999}"#, "/int does not satisfy the schema's `type`"),
-        (&format!(r#"{{"int": {almost_one}}}"#), "/int does not satisfy the schema's `type`"),
-        (r#"{"step": 1e-325}"#, "/step does not satisfy the schema's `multipleOf`"),
-        (r#"{"exact": 1e309}"#, "/exact does not satisfy the schema's `const`"),
-        (r#"{"choice": 1e309}"#, "/choice does not satisfy the schema's `enum`"),
-        (r#"{"map": {"k": 1e-325}}"#, "/map/[key] does not satisfy the schema's `type`"),
-        (r#"{"list": [1e309, 10e308]}"#, "/list does not satisfy the schema's `uniqueItems`"),
+        (
+            r#"{"int": 1e309}"#,
+            "/int does not satisfy the schema's `maximum`",
+        ),
+        (
+            r#"{"int": -1e309}"#,
+            "/int does not satisfy the schema's `minimum`",
+        ),
+        (
+            r#"{"int": 1e1000000000}"#,
+            "/int does not satisfy the schema's `maximum`",
+        ),
+        (
+            r#"{"int": 1e-325}"#,
+            "/int does not satisfy the schema's `type`",
+        ),
+        (
+            r#"{"int": 1e-999}"#,
+            "/int does not satisfy the schema's `type`",
+        ),
+        (
+            &format!(r#"{{"int": {almost_one}}}"#),
+            "/int does not satisfy the schema's `type`",
+        ),
+        (
+            r#"{"step": 1e-325}"#,
+            "/step does not satisfy the schema's `multipleOf`",
+        ),
+        (
+            r#"{"exact": 1e309}"#,
+            "/exact does not satisfy the schema's `const`",
+        ),
+        (
+            r#"{"choice": 1e309}"#,
+            "/choice does not satisfy the schema's `enum`",
+        ),
+        (
+            r#"{"map": {"k": 1e-325}}"#,
+            "/map/[key] does not satisfy the schema's `type`",
+        ),
+        (
+            r#"{"list": [1e309, 10e308]}"#,
+            "/list does not satisfy the schema's `uniqueItems`",
+        ),
     ] {
         let raw = format!(
             r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"numbers","arguments":{args}}}}}"#

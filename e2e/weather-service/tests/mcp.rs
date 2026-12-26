@@ -904,7 +904,11 @@ async fn numbers_outside_f64_or_fractional_return_invalid_arguments_over_mcp() {
 
     // Integral spellings (`1.0`, `1e2`, `100e-2`) pass JSON Schema `integer` validation
     // (before Rust `i64` decoding rejects non-integer JSON tokens).
-    for (id, city, rev) in [(10, "Rome", "1.0"), (11, "Oslo", "1e2"), (12, "Bern", "100e-2")] {
+    for (id, city, rev) in [
+        (10, "Rome", "1.0"),
+        (11, "Oslo", "1e2"),
+        (12, "Bern", "100e-2"),
+    ] {
         let body = format!(
             r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"CreateCity","arguments":{{"name":"{city}","expectedRevision":{rev}}}}}}}"#
         );

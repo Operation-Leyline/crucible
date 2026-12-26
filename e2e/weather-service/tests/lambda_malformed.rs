@@ -233,8 +233,8 @@ async fn an_empty_or_whitespace_host_does_not_drop_the_first_path_segment() {
         assert_eq!(body["message"], UNREADABLE, "{headers}: {answer}");
     }
     // An ALB event carrying Host only in multiValueHeaders leaves headers.host absent,
-    // so lambda_http builds a relative URI and preserves the path (`/prefix/ping` -> 404,
-    // `/ping` -> 200).
+    // so lambda_http builds a relative URI and preserves the path (`/prefix/ping` ->
+    // 400 unknownOperation, `/ping` -> 200).
     let make_mv_alb = |path: &str| {
         json!({
             "requestContext": { "elb": { "targetGroupArn": "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/weather/0123456789abcdef" } },
