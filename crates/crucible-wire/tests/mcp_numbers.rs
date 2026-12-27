@@ -838,6 +838,7 @@ static FLOATS: [ToolDescriptor; 1] = [ToolDescriptor::new(
             "single": { "type": "number", "format": "float" },
             "double": { "type": "number", "format": "double" },
             "nullable": { "type": ["number", "null"], "format": "double" },
+            "optional": { "anyOf": [{ "type": "number", "format": "double" }, { "type": "null" }] },
             "list": { "type": "array", "items": { "type": "number", "format": "double" } },
             "decimal": { "type": "number" }
         },
@@ -864,7 +865,15 @@ fn numbers_too_large_for_a_float_or_double_are_refused() {
             "{arguments}"
         );
     }
+    // Generated schemas wrap an optional member, whose refusal then names the
+    // wrapper, as its other refusals do.
+    assert_eq!(
+        registry.arguments("Floats", parse(r#"{"optional": 1e309}"#)),
+        Err("/optional does not satisfy the schema's `anyOf`".to_owned())
+    );
     for arguments in [
+        r#"{"optional": 1e308}"#,
+        r#"{"optional": null}"#,
         r#"{"double": 1.7976931348623157e308}"#,
         r#"{"double": -1e308}"#,
         r#"{"double": 1e-400}"#,
@@ -880,4 +889,18 @@ fn numbers_too_large_for_a_float_or_double_are_refused() {
             "{arguments}"
         );
     }
+}
+
+#[test]
+fn a_custom_tool_reads_its_own_numbers() {
+    let listing = json!({"name": "Custom", "inputSchema": {
+        "type": "object",
+        "properties": { "value": { "type": "number", "format": "double" } }
+    }});
+    let registry = ToolRegistry::from_entries([Ok(((), listing, false))]).unwrap();
+    let arguments = parse(r#"{"value": 1e309}"#);
+    assert_eq!(
+        registry.arguments("Custom", arguments.clone()),
+        Ok(arguments)
+    );
 }
