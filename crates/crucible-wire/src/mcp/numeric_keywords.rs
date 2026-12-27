@@ -17,6 +17,9 @@ const TYPE_STRING: u8 = 1 << 4;
 const TYPE_ARRAY: u8 = 1 << 5;
 const TYPE_OBJECT: u8 = 1 << 6;
 
+/// The error of a number that is infinity in the type its `format` names.
+pub(crate) const TOO_LARGE_FOR_FORMAT: &str = "number is too large for its format";
+
 const UNIQUE_HASH_THRESHOLD: usize = 15;
 
 /// Internal annotation key on the build-only schema copy carrying the original
@@ -63,9 +66,16 @@ const SUBSCHEMA_KEYWORDS: &[&str] = &[
 const SUBSCHEMA_ARRAY_KEYWORDS: &[&str] = &["allOf", "anyOf", "oneOf", "prefixItems"];
 
 /// Register exact-decimal implementations of every numeric/equality keyword on `options`.
-pub(crate) fn register(options: &mut ValidationOptions, has_rewritten_multiple: bool) {
+///
+/// With `finite_floats`, a `number` of format `float` or `double` must also be
+/// finite once read as that type, as the HTTP codec requires.
+pub(crate) fn register(
+    options: &mut ValidationOptions,
+    has_rewritten_multiple: bool,
+    finite_floats: bool,
+) {
     options
-        .with_keyword("type", compile_type)
+        .with_keyword("type", compile_type(finite_floats))
         .with_keyword("minimum", compile_bound(BoundKind::Minimum))
         .with_keyword("maximum", compile_bound(BoundKind::Maximum))
         .with_keyword(
@@ -214,7 +224,24 @@ fn type_bit(name: &str) -> Option<u8> {
 
 struct ExactType {
     mask: u8,
+    float: Option<FloatFormat>,
     location: Location,
+}
+
+#[derive(Clone, Copy)]
+enum FloatFormat {
+    Single,
+    Double,
+}
+
+impl FloatFormat {
+    /// Whether `text` stays finite when read as this type.
+    fn holds(self, text: &str) -> bool {
+        text.parse::<f64>().is_ok_and(|value| match self {
+            Self::Single => (value as f32).is_finite(),
+            Self::Double => value.is_finite(),
+        })
+    }
 }
 
 impl Keyword for ExactType {
@@ -223,19 +250,32 @@ impl Keyword for ExactType {
         instance: &'i Value,
         location: &LazyLocation,
     ) -> Result<(), ValidationError<'i>> {
-        if self.is_valid(instance) {
-            Ok(())
-        } else {
-            Err(ValidationError::custom(
+        if !self.is_valid(instance) {
+            return Err(ValidationError::custom(
                 self.location.clone(),
                 location.into(),
                 instance,
-                "value does not match `type`",
-            ))
+                if self.matches_type(instance) {
+                    TOO_LARGE_FOR_FORMAT
+                } else {
+                    "value does not match `type`"
+                },
+            ));
         }
+        Ok(())
     }
 
     fn is_valid(&self, instance: &Value) -> bool {
+        self.matches_type(instance)
+            && match (self.float, instance) {
+                (Some(float), Value::Number(n)) => float.holds(n.as_str()),
+                _ => true,
+            }
+    }
+}
+
+impl ExactType {
+    fn matches_type(&self, instance: &Value) -> bool {
         match instance {
             Value::Null => self.mask & TYPE_NULL != 0,
             Value::Bool(_) => self.mask & TYPE_BOOLEAN != 0,
@@ -252,9 +292,30 @@ impl Keyword for ExactType {
 
 // `jsonschema::ValidationOptions::with_keyword` requires returning `ValidationError<'a>` unboxed.
 #[allow(clippy::result_large_err)]
-fn compile_type<'a>(
-    _: &'a Map<String, Value>,
+fn compile_type(
+    finite_floats: bool,
+) -> impl for<'a> Fn(
+    &'a Map<String, Value>,
+    &'a Value,
+    Location,
+) -> Result<Box<dyn Keyword>, ValidationError<'a>>
++ Send
++ Sync
++ 'static {
+    move |parent, schema, location| {
+        let float = match parent.get("format").and_then(Value::as_str) {
+            Some("float") if finite_floats => Some(FloatFormat::Single),
+            Some("double") if finite_floats => Some(FloatFormat::Double),
+            _ => None,
+        };
+        exact_type(schema, float, location)
+    }
+}
+
+#[allow(clippy::result_large_err)]
+fn exact_type<'a>(
     schema: &'a Value,
+    float: Option<FloatFormat>,
     location: Location,
 ) -> Result<Box<dyn Keyword>, ValidationError<'a>> {
     let mut mask = 0_u8;
@@ -288,7 +349,11 @@ fn compile_type<'a>(
             ));
         }
     }
-    Ok(Box::new(ExactType { mask, location }))
+    Ok(Box::new(ExactType {
+        mask,
+        float,
+        location,
+    }))
 }
 
 #[derive(Clone, Copy)]

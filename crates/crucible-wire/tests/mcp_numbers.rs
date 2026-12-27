@@ -828,3 +828,56 @@ fn internal_multiple_of_key_in_input_schema_cannot_override_multiple_of() {
         assert!(reg.arguments(&name, parse(r#"{"v": 6}"#)).is_ok(), "{name}");
     }
 }
+
+static FLOATS: [ToolDescriptor; 1] = [ToolDescriptor::new(
+    "Floats",
+    "Check float arguments",
+    r##"{
+        "type": "object",
+        "properties": {
+            "single": { "type": "number", "format": "float" },
+            "double": { "type": "number", "format": "double" },
+            "nullable": { "type": ["number", "null"], "format": "double" },
+            "list": { "type": "array", "items": { "type": "number", "format": "double" } },
+            "decimal": { "type": "number" }
+        },
+        "additionalProperties": false
+    }"##,
+)];
+
+#[test]
+fn numbers_too_large_for_a_float_or_double_are_refused() {
+    let registry = ToolRegistry::new(&FLOATS).unwrap();
+    for (arguments, at) in [
+        (r#"{"double": 1e309}"#, "/double"),
+        (r#"{"double": -1e309}"#, "/double"),
+        (r#"{"double": 1.7976931348623159e308}"#, "/double"),
+        (r#"{"nullable": 1e309}"#, "/nullable"),
+        (r#"{"list": [1, 1e309]}"#, "/list/1"),
+        (r#"{"single": 1e39}"#, "/single"),
+        (r#"{"single": -1e39}"#, "/single"),
+        (r#"{"single": 1e309}"#, "/single"),
+    ] {
+        assert_eq!(
+            registry.arguments("Floats", parse(arguments)),
+            Err(format!("{at} does not satisfy the schema's `format`")),
+            "{arguments}"
+        );
+    }
+    for arguments in [
+        r#"{"double": 1.7976931348623157e308}"#,
+        r#"{"double": -1e308}"#,
+        r#"{"double": 1e-400}"#,
+        r#"{"double": 0e999999999999}"#,
+        r#"{"double": 1e39}"#,
+        r#"{"single": 3.4028235e38}"#,
+        r#"{"single": 1e-50}"#,
+        r#"{"nullable": null}"#,
+        r#"{"decimal": 1e309}"#,
+    ] {
+        assert!(
+            registry.arguments("Floats", parse(arguments)).is_ok(),
+            "{arguments}"
+        );
+    }
+}

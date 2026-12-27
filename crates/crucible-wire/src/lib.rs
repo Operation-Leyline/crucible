@@ -10,6 +10,7 @@ pub mod channel;
 pub mod codec;
 pub mod error;
 pub mod field;
+mod long_decimal;
 pub mod mcp;
 pub mod number;
 pub mod object;

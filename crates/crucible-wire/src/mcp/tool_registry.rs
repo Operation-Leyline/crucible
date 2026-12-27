@@ -91,10 +91,12 @@ impl<D> ToolRegistry<D> {
             if output.as_ref().is_some_and(|s| s["type"] != "object") {
                 return Err("MCP outputSchema must have type object".into());
             }
-            let input_validator = validator(&input).map_err(|e| e.to_string())?;
+            // Only a modelled tool's arguments become the model's types; a
+            // custom tool reads its own JSON.
+            let input_validator = validator(&input, project).map_err(|e| e.to_string())?;
             let output_validator = output
                 .as_ref()
-                .map(validator)
+                .map(|schema| validator(schema, false))
                 .transpose()
                 .map_err(|e| e.to_string())?;
             let tool = Tool {
@@ -165,7 +167,15 @@ impl<D> ToolRegistry<D> {
 /// property names and list indexes come from the model and stay.
 fn schema_failure(root: &Value, error: &jsonschema::ValidationError<'_>) -> String {
     let schema_path = error.schema_path.to_string();
-    let keyword = schema_path.rsplit('/').next().unwrap_or_default();
+    let keyword = match &error.kind {
+        // Raised by the `type` keyword, which alone sees the number's format.
+        jsonschema::error::ValidationErrorKind::Custom { message }
+            if message == super::numeric_keywords::TOO_LARGE_FOR_FORMAT =>
+        {
+            "format"
+        }
+        _ => schema_path.rsplit('/').next().unwrap_or_default(),
+    };
     let at = public_path(root, error.instance_path.as_str());
     let at = if at.is_empty() { "/" } else { at.as_str() };
     format!("{at} does not satisfy the schema's `{keyword}`")
@@ -242,14 +252,14 @@ fn child<'a>(
     None
 }
 
-fn validator(schema: &Value) -> Result<jsonschema::Validator, String> {
+fn validator(schema: &Value, finite_floats: bool) -> Result<jsonschema::Validator, String> {
     let (build_schema, has_rewritten_multiple) =
         super::numeric_keywords::prepare_schema_for_build(schema)?;
     let mut options = jsonschema::options();
     options
         .with_draft(jsonschema::Draft::Draft202012)
         .should_validate_formats(true);
-    super::numeric_keywords::register(&mut options, has_rewritten_multiple);
+    super::numeric_keywords::register(&mut options, has_rewritten_multiple, finite_floats);
     options.build(&build_schema).map_err(|e| e.to_string())
 }
 

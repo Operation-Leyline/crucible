@@ -77,8 +77,11 @@ pub fn render(
 /// What a doc link shows as plain text: its label, or its own text.
 pub fn plain<'a>(markdown: &'a str, link: &DocLink) -> &'a str {
     if link.full {
-        // `[text][Label]`: the text between the first brackets.
-        &markdown[link.span.start + 1..link.label_span.start - 2]
+        // `[text][Label]`: the text between the first brackets. CommonMark
+        // allows whitespace around the label, so look for where its bracket
+        // opens instead of counting back from it.
+        let before = &markdown[link.span.start + 1..link.label_span.start];
+        before.rfind("][").map_or(before, |end| &before[..end])
     } else {
         &markdown[link.label_span.clone()]
     }
@@ -141,6 +144,20 @@ mod tests {
             out,
             "Use {@link GetWidget} or the call, not Nothing or String; \\*x\\* Color.RED."
         );
+    }
+
+    #[test]
+    fn whitespace_around_the_target_leaves_no_bracket() {
+        let service = service();
+        for markdown in [
+            "See [the call][ GetWidget].",
+            "See [the call][  GetWidget ].",
+            "See [the call][\nGetWidget].",
+            "See [the call][\t GetWidget].",
+        ] {
+            let out = render(&service, markdown, str::to_owned, |_| None);
+            assert_eq!(out, "See the call.", "{markdown:?}");
+        }
     }
 
     #[test]

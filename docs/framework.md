@@ -2040,7 +2040,12 @@ deployment change. `host::serve(service, Host::..)` picks explicitly,
 `host::lambda_event(service, payload)` answers one event (for tests or a
 runtime loop of your own). Layers given to `Builder::tower_layer` run on every
 host, so they move with the service; `into_router()` gives an
-`axum::Router` for layers that belong to one HTTP deployment only.
+`axum::Router` for layers that belong to one HTTP deployment only. The host
+sets `TCP_NODELAY` on the connections it accepts; `axum::serve` does not, so
+a router you serve yourself needs
+`listener.tap_io(|stream| _ = stream.set_nodelay(true))`
+(`axum::serve::ListenerExt`), or small stream and channel messages can wait
+about 40 ms.
 
 ## Testing Strategies
 
