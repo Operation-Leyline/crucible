@@ -43,7 +43,9 @@ pub(crate) async fn dial(config: &ChannelConfig) -> Result<Socket, ChannelError>
     let socket_config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_MESSAGE_BYTES));
-    let connecting = connect_async_with_config(request, Some(socket_config), false);
+    // Channel messages are small: send each at once rather than wait out
+    // Nagle's algorithm and the peer's delayed acknowledgements.
+    let connecting = connect_async_with_config(request, Some(socket_config), true);
     match tokio::time::timeout(config.connect_timeout, connecting).await {
         Err(_) => Err(ChannelError::Transport("connecting timed out".into())),
         Ok(Ok((socket, _))) => Ok(socket),
@@ -68,5 +70,27 @@ pub(crate) fn permanent(error: &ChannelError) -> bool {
         }
         ChannelError::Invalid(_) => true,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_dialled_channel_sends_without_delay() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            tokio_tungstenite::accept_async(stream).await.unwrap()
+        });
+        let config = ChannelConfig::new(&crate::Config::new(url), "/").unwrap();
+        let socket = dial(&config).await.unwrap();
+        let MaybeTlsStream::Plain(stream) = socket.get_ref() else {
+            panic!("a ws:// channel is plain TCP");
+        };
+        assert!(stream.nodelay().unwrap());
+        server.await.unwrap();
     }
 }

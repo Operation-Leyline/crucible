@@ -23,6 +23,11 @@
 //!     .exception_translator(ExceptionTranslator::new())
 //!     .protocol(JsonProtocol)
 //!     .build()?;
+//!
+//! // Or `host::http_on(service, listener)`. `axum::serve` leaves Nagle's
+//! // algorithm on, which holds small stream chunks back, so turn it off.
+//! use axum::serve::ListenerExt;
+//! let listener = listener.tap_io(|stream| _ = stream.set_nodelay(true));
 //! axum::serve(listener, service.into_router()).await?;
 //! ```
 

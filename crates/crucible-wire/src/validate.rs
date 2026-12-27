@@ -419,7 +419,10 @@ impl Validator {
         min: Option<&crate::number::DecimalValue>,
         max: Option<&crate::number::DecimalValue>,
     ) {
-        if min.is_some_and(|min| value < min) || max.is_some_and(|max| value > max) {
+        use crate::long_decimal::compare;
+        if min.is_some_and(|min| compare(value, min).is_lt())
+            || max.is_some_and(|max| compare(value, max).is_gt())
+        {
             self.fail(range_message(
                 min.map(ToString::to_string),
                 max.map(ToString::to_string),

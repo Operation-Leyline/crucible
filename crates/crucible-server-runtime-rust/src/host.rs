@@ -178,7 +178,16 @@ mod http_server {
     async fn accept(listener: &TcpListener) -> TcpStream {
         loop {
             match listener.accept().await {
-                Ok((stream, _)) => return stream,
+                Ok((stream, _)) => {
+                    // A stream writes small chunks. Nagle's algorithm would
+                    // hold one back until the peer's delayed acknowledgement
+                    // of the one before, about 40 ms. A socket that refuses
+                    // the option still serves.
+                    if let Err(error) = stream.set_nodelay(true) {
+                        tracing::trace!("cannot set TCP_NODELAY: {error}");
+                    }
+                    return stream;
+                }
                 Err(error)
                     if matches!(
                         error.kind(),
@@ -191,6 +200,19 @@ mod http_server {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use tokio::net::{TcpListener, TcpStream};
+
+        #[tokio::test]
+        async fn accepted_connections_send_without_delay() {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let _client = TcpStream::connect(address).await.unwrap();
+            assert!(super::accept(&listener).await.nodelay().unwrap());
         }
     }
 }

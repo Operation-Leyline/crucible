@@ -125,6 +125,15 @@ version's section when it is prepared.
 
 ### Fixed
 
+- The HTTP host sets `TCP_NODELAY` on the connections it accepts, and the Rust
+  channel client on the one it opens, so small stream chunks and channel
+  messages no longer wait on Nagle's algorithm. A router served with
+  `axum::serve` [needs it set too](docs/framework.md).
+- A modelled MCP tool refuses numbers too large for the type of a `float` or
+  `double` argument as invalid arguments.
+- The Rust server and client validate long decimals faster.
+- A documentation link with whitespace before its target (`[text][ Name]`) no
+  longer leaves a stray bracket in generated comments.
 - MCP tool arguments are validated without panicking on numbers outside the
   range of `f64`; values that violate their schema are answered as invalid
   arguments, and numeric schema keywords (`type: integer`, bounds,

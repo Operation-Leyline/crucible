@@ -57,8 +57,7 @@ impl From<DecimalValue> for BigDecimal {
 impl FromStr for BigInteger {
     type Err = String;
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let value: DecimalValue = text
-            .parse()
+        let value = crate::long_decimal::parse(text)
             .map_err(|error: bigdecimal::ParseBigDecimalError| error.to_string())?;
         let (coefficient, scale) = value.as_bigint_and_scale();
         if coefficient.sign() == Sign::NoSign {
@@ -85,7 +84,7 @@ impl FromStr for BigInteger {
 impl FromStr for BigDecimal {
     type Err = bigdecimal::ParseBigDecimalError;
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        text.parse().map(Self)
+        crate::long_decimal::parse(text).map(Self)
     }
 }
 macro_rules! numeric_serde {

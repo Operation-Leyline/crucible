@@ -253,12 +253,8 @@ pub(crate) fn key(value: &impl Serialize) -> Result<String, serde_json::Error> {
     fn normalize(value: &mut serde_json::Value) {
         match value {
             serde_json::Value::Number(number) => {
-                if let Ok(decimal) = number.to_string().parse::<crate::number::DecimalValue>() {
-                    *number = decimal
-                        .normalized()
-                        .to_string()
-                        .parse()
-                        .expect("decimal is JSON numeric syntax");
+                if let Some(spelling) = crate::long_decimal::canonical(number.as_str()) {
+                    *number = spelling.parse().expect("decimal is JSON numeric syntax");
                 }
             }
             serde_json::Value::Array(items) => items.iter_mut().for_each(normalize),
