@@ -120,7 +120,7 @@ channel = { git = "git@github.com:Operation-Pigeon/mailpigeon-rs.git", tag = "v{
 Every error in the file is reported in one run, at its key.
 
 Rust and TypeScript packages map the common keys onto `Cargo.toml` and
-`package.json` (see [the mapping](sdk-packaging.md#the-common-keys-built-for-rust-and-typescript));
+`package.json` (see [the mapping](sdk-packaging.md#the-common-keys-built-for-rust-typescript-and-python));
 the README, AGENTS.md and license are copied into the package with LF line
 endings. Every language takes `readme`, `agents`, the URLs, `private` and
 the channel for its generated README.md and AGENTS.md
@@ -388,7 +388,7 @@ Public Crucible tooling needs no App credentials or version-parsing script.
 Install your SDK languages' toolchains for consumer tests. For private SDK
 channels, supply their read/publish credentials to the relevant jobs.
 
-The [SDK release CI example](sdk-packaging.md#5-releasing-crucible-sdk-built-for-npm-and-git-channels)
+The [SDK release CI example](sdk-packaging.md#5-releasing-crucible-sdk-built-for-npm-git-cargo-and-pypi-channels)
 shows how to build once, pass the selected compiler revision and release
 artifact to a later job, and publish only after the service's deployment.
 `generate` alone writes development exports; release CI uses `sdk build`,
