@@ -1,37 +1,10 @@
 use crucible_codegen_r::{Options, emit};
 use std::{fs, path::Path};
 
-/// A package under `tests/models`, lowered.
-fn load(name: &str) -> crucible_ir::ir::Service {
-    compile_with(name, |text| text)
-        .unwrap_or_else(|rendered| panic!("{name} compiles:\n{rendered}"))
-}
+#[path = "../../../tests/conformance/model_fixture.rs"]
+mod model_fixture;
+use model_fixture::{load, weather, weather_with};
 
-/// A package under `tests/models` with every source file rewritten first;
-/// the rendered diagnostics when it does not compile.
-fn compile_with(
-    name: &str,
-    edit: impl Fn(String) -> String,
-) -> Result<crucible_ir::ir::Service, String> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/models")
-        .join(name);
-    let mut package = crucible_lang::load_package(&dir).unwrap();
-    for file in &mut package.files {
-        file.text = edit(std::mem::take(&mut file.text).replace("\r\n", "\n"));
-    }
-    let compiled = crucible_lang::compile(&package, None);
-    compiled.service.clone().ok_or_else(|| compiled.render())
-}
-
-/// The weather package with its sources rewritten first.
-fn weather_with(edit: impl Fn(String) -> String) -> crucible_ir::ir::Service {
-    compile_with("weather", edit).unwrap_or_else(|rendered| panic!("weather compiles:\n{rendered}"))
-}
-
-fn weather() -> crucible_ir::ir::Service {
-    load("weather")
-}
 fn options() -> Options {
     Options {
         metadata: Default::default(),
