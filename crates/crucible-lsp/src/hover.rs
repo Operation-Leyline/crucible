@@ -999,6 +999,34 @@ mod tests {
     }
 
     #[test]
+    fn only_rejected_declarations_hover_as_unsupported() {
+        for (word, _, about, example) in KEYWORDS {
+            let text = about.to_ascii_lowercase();
+            if !["not supported", "not yet supported", "unsupported"]
+                .iter()
+                .any(|phrase| text.contains(phrase))
+            {
+                continue;
+            }
+            let package = crucible_lang::Package::new(
+                "example.hover",
+                vec![crucible_lang::SourceFile {
+                    path: "example.cru".into(),
+                    text: (*example).into(),
+                }],
+            );
+            let rejection = format!("`{word}` declarations are not supported");
+            assert!(
+                crucible_lang::compile(&package, None)
+                    .diagnostics
+                    .iter()
+                    .any(|item| item.diagnostic.message.starts_with(&rejection)),
+                "stale hover for `{word}`: {about}"
+            );
+        }
+    }
+
+    #[test]
     fn a_word_means_one_thing_per_context() {
         for (index, (word, contexts, _, _)) in KEYWORDS.iter().enumerate() {
             for (other, other_contexts, _, _) in &KEYWORDS[index + 1..] {
@@ -1554,14 +1582,14 @@ operation EditInbox updates Inbox {
     }
 
     #[test]
-    fn words_in_templates_explain_nothing_yet() {
+    fn template_hover_explains_what_operations_inherit() {
         let source = "template lists {\n    paginated(items: items)\n}\n";
         assert_eq!(hover_at(source, "lists", 0), None);
         assert_eq!(hover_at(source, "paginated", 0), None);
         assert!(
             hover_at(source, "template", 0)
                 .unwrap()
-                .contains("Not supported by the compiler yet")
+                .contains("every operation of the role")
         );
     }
 }

@@ -93,19 +93,19 @@ pub(super) const KEYWORDS: &[Row] = &[
     (
         "rule",
         DECLARATION,
-        "Declares a policy rule (`every .. must ..`, `no ..`). Not supported by the compiler yet: policy lives in `crucible.toml`.",
+        "Declares a policy rule the compiler checks on the package's model. `every .. must ..` requires a condition and `no ..` forbids a match. A violation fails the build unless excused by `except` or reported as `advice`.",
         "rule Documented {\n    every operation\n    must documented\n}",
     ),
     (
         "template",
         DECLARATION,
-        "Declares what every operation of a role carries, such as the pagination members of every `lists` operation. Not supported by the compiler yet.",
+        "Adds `input` and `output` members, `errors` and `paginated` arguments to every operation of the role. An operation cannot repeat a member or pagination key from its template.",
         "template lists {\n    paginated(items: items)\n}",
     ),
     (
         "except",
         DECLARATION,
-        "Excepts one shape or operation from a rule, with the reason. Not supported by the compiler yet.",
+        "Excuses a rule violation for a shape, operation or resource. `because` gives the reason. The compiler rejects unused exceptions and exceptions to `strict` or `advice` rules.",
         "except Documented for Ping because \"a health check\"",
     ),
     (
@@ -431,7 +431,7 @@ pub(super) const KEYWORDS: &[Row] = &[
     (
         "for",
         &["except"],
-        "The shape or operation the exception applies to.",
+        "The shape, operation or resource the exception applies to.",
         "except Documented for Ping because \"a health check\"",
     ),
     (
