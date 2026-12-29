@@ -34,16 +34,6 @@ pub fn load_with(name: &str, edit: impl FnOnce(&mut Package)) -> Service {
         .unwrap_or_else(|| panic!("{name} (edited) compiles:\n{rendered}"))
 }
 
-/// The package with `text` added as one more source file.
-pub fn load_plus(name: &str, text: &str) -> Service {
-    load_with(name, |package| {
-        package.files.push(SourceFile {
-            path: "added.cru".into(),
-            text: text.into(),
-        })
-    })
-}
-
 /// The package with `old` replaced by `new` in whichever file holds it.
 pub fn load_replacing(name: &str, old: &str, new: &str) -> Service {
     load_with(name, |package| {
