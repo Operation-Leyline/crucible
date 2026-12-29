@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 mod common;
+
+use common::{failure, success};
+
 const RUNTIME: &str = r#"runtime = { git = "https://github.com/Operation-Leyline/crucible", rev = "0123456789abcdef0123456789abcdef01234567", version = "0.6" }"#;
 
 struct Service {
@@ -134,25 +137,7 @@ fn lock(version: &str) -> String {
     )
 }
 
-fn success(output: Output) -> String {
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
-}
-
-fn failure(output: Output) -> String {
-    assert!(
-        !output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    String::from_utf8(output.stderr).unwrap()
-}
-
+// Release commands print JSON to stdout. The other SDK tests read generated files.
 fn json(text: &str) -> serde_json::Value {
     serde_json::from_str(text).unwrap()
 }
