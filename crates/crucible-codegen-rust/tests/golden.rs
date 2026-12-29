@@ -104,20 +104,9 @@ fn newly_added_streams_also_need_adapters_in_older_projected_releases() {
     assert!(code.contains(".add_versioned_stream_identity::<old::Watch, super::Watch>"));
 }
 
-/// The typed permissions fixture with its source rewritten first.
-fn leyline_with(edit: impl Fn(String) -> String) -> crucible_ir::ir::Service {
-    let dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/permissions");
-    let mut package = crucible_lang::load_package(&dir).unwrap();
-    for file in &mut package.files {
-        file.text = edit(std::mem::take(&mut file.text));
-    }
-    let compiled = crucible_lang::compile(&package, None);
-    let rendered = compiled.render();
-    compiled
-        .service
-        .unwrap_or_else(|| panic!("the fixture compiles:\n{rendered}"))
-}
+#[path = "../../../tests/conformance/permission_fixture.rs"]
+mod permission_fixture;
+use permission_fixture::leyline_with;
 
 fn leyline() -> crucible_ir::ir::Service {
     leyline_with(|text| text)
