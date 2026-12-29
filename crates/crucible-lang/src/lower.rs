@@ -21,7 +21,7 @@ use serde_json::{Map as JsonMap, Number, Value as Json};
 
 use crate::Parsed;
 use crate::ast::{
-    Body, Decl, Doc, Ident, Item, Key, Member, NumLit, Operation, ResourceEntry, ResourceEntryKind,
+    Body, Decl, Ident, Item, Key, Member, NumLit, Operation, ResourceEntry, ResourceEntryKind,
     Value,
 };
 use crate::compile::{FileDiagnostic, Location, Naming, Package, SourceMap};
@@ -482,10 +482,6 @@ fn is_type(decl: &Decl) -> bool {
             | Decl::List(_)
             | Decl::Map(_)
     )
-}
-
-fn doc_text(doc: Option<&Doc>) -> Option<String> {
-    doc.map(|doc| doc.text.clone())
 }
 
 #[derive(Clone)]

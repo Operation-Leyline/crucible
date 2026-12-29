@@ -17,7 +17,7 @@ use crucible_ir::ShapeId;
 use crucible_ir::ir::{Hook, Operation, RetypeBy, Service, Shape, VersionStep};
 use crucible_policy::{Config, Finding, Renames, Severity};
 
-use crate::ast::{Decl, Doc, Dotted, Ident, Migration, RequireHow, Step, StepKind};
+use crate::ast::{Decl, Doc, Dotted, Ident, Migration, RequireHow, Step, StepKind, doc_text};
 use crate::compile::{Compiled, FileDiagnostic, Package};
 use crate::diagnostic::Diagnostic;
 
@@ -666,11 +666,6 @@ struct Dropped {
     excepted: bool,
     /// At the migration's `from`: an error, or a warning when excepted.
     diagnostic: Diagnostic,
-}
-
-/// A `///` comment's text, as the IR keeps documentation.
-fn doc_text(doc: Option<&Doc>) -> Option<String> {
-    doc.map(|doc| doc.text.clone())
 }
 
 impl Context<'_> {

@@ -8,11 +8,11 @@ use serde_json::{Map as JsonMap, Value as Json};
 use super::constraints::within;
 use super::{
     Annotations, ConstraintInfo, EntryRef, Lowerer, MemberContext, Position, Site, TemplateBodies,
-    WRITES, builtin, doc_text, entry_mutability, member_differences, mutability_annotation,
+    WRITES, builtin, entry_mutability, member_differences, mutability_annotation,
     mutability_keyword, view_of,
 };
 use crate::ast::{
-    Decl, Ident, Member, MemberKind, Resource, ResourceEntry, ResourceEntryKind, TypeRef,
+    Decl, Ident, Member, MemberKind, Resource, ResourceEntry, ResourceEntryKind, TypeRef, doc_text,
 };
 use crate::span::Span;
 

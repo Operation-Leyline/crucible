@@ -22,7 +22,7 @@ use crucible_ir::ir::{
 };
 
 use super::Lowerer;
-use crate::ast::{Decl, Ident, ResourceEntry, ResourceEntryKind};
+use crate::ast::{Decl, Ident, ResourceEntry, ResourceEntryKind, doc_text};
 
 /// Owner shape → lowered member name → resource name → the entry the member
 /// carries and whether it is an identifier or a property.
@@ -118,7 +118,7 @@ impl<'a> Lowerer<'a> {
                 bindings: BTreeMap::new(),
                 traits: Traits::new(),
                 // The doc's links were checked with the resource.
-                docs: decl.item.doc.as_ref().map(|doc| doc.text.clone()),
+                docs: doc_text(decl.item.doc.as_ref()),
                 notes: self.resource_notes.get(name).cloned().unwrap_or_default(),
             };
             let mut instance = BTreeSet::new();
