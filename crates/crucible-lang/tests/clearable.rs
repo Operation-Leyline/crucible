@@ -1,14 +1,11 @@
 //! Clearable optional input members retain explicit clearing intent in the IR.
-use std::path::{Path, PathBuf};
+
+mod fixtures;
 
 use crucible_ir::{Capabilities, Feature, ir::Shape};
 use crucible_lang::{FormatOptions, format};
 
-fn package(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/models")
-        .join(name)
-}
+use fixtures::model as package;
 
 fn refuses(name: &str, message: &str) {
     let error = crucible_lang::load_service(&package(name)).unwrap_err();

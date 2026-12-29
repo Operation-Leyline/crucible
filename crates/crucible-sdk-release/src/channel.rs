@@ -150,3 +150,30 @@ pub enum ChannelError {
     #[error("publishing to {channel} failed: {reason}")]
     Publish { channel: String, reason: String },
 }
+
+/// Keep the channel description and artifact path on errors from every transport.
+pub(crate) trait ChannelErrors: Channel {
+    fn unreadable(&self, reason: impl Into<String>) -> ChannelError {
+        ChannelError::Unreadable {
+            channel: self.describe(),
+            reason: reason.into(),
+        }
+    }
+
+    fn publish_error(&self, reason: impl Into<String>) -> ChannelError {
+        ChannelError::Publish {
+            channel: self.describe(),
+            reason: reason.into(),
+        }
+    }
+
+    fn artifact_error(&self, path: &Path, reason: impl Into<String>) -> ChannelError {
+        ChannelError::Artifact {
+            channel: self.describe(),
+            path: path.to_owned(),
+            reason: reason.into(),
+        }
+    }
+}
+
+impl<T: Channel> ChannelErrors for T {}

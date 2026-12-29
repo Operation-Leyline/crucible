@@ -17,7 +17,9 @@ use serde_json::Value;
 use url::Url;
 
 use crate::archive::{read_tarball_files, sri_matches};
-use crate::channel::{Channel, ChannelError, PublishOutcome, PublishRequest, Published};
+use crate::channel::{
+    Channel, ChannelError, ChannelErrors, PublishOutcome, PublishRequest, Published,
+};
 use crate::command::{CommandLine, CommandRunner, SystemRunner};
 use crate::http::{self, Credential, HttpTransport, UreqTransport};
 use crate::legacy::LegacyRecord;
@@ -228,14 +230,10 @@ impl NpmChannel {
     /// GitHub Actions Trusted Publishing needs npm 11.5.1 and can exchange
     /// a workflow identity when the registry has no usable token.
     fn ready_to_publish(&self) -> Result<(), ChannelError> {
-        let failed = |reason: String| ChannelError::Publish {
-            channel: self.describe(),
-            reason,
-        };
         if let Some(problem) = &self.publish_problem
             && !self.trusted_publishing
         {
-            return Err(failed(problem.clone()));
+            return Err(self.publish_error(problem.clone()));
         }
         let mut command = CommandLine::new(&self.npm).arg("--version");
         if let Some(project) = &self.project {
@@ -244,7 +242,7 @@ impl NpmChannel {
         let output = self
             .runner
             .run(&command)
-            .map_err(|error| failed(error.to_string()))?;
+            .map_err(|error| self.publish_error(error.to_string()))?;
         let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
         let minimum = if self.trusted_publishing {
             Version::new(11, 5, 1)
@@ -258,10 +256,10 @@ impl NpmChannel {
         };
         match Version::parse(&text) {
             Ok(version) if output.success && version >= minimum => Ok(()),
-            Ok(version) => Err(failed(format!(
+            Ok(version) => Err(self.publish_error(format!(
                 "npm {version} is too old: publishing needs npm {requirement} or later"
             ))),
-            Err(_) => Err(failed(format!(
+            Err(_) => Err(self.publish_error(format!(
                 "`{} --version` printed {text:?}, not a version",
                 self.npm
             ))),
@@ -284,13 +282,6 @@ impl NpmChannel {
     /// Whether reads carry a credential.
     pub fn authenticated(&self) -> bool {
         self.credential.is_some()
-    }
-
-    fn unreadable(&self, reason: impl Into<String>) -> ChannelError {
-        ChannelError::Unreadable {
-            channel: self.describe(),
-            reason: reason.into(),
-        }
     }
 
     /// `reason`, with why a configured credential was skipped.
@@ -403,11 +394,7 @@ impl NpmChannel {
     /// Checks the tested tarball is this package at this version, bound
     /// for this registry, before anything is uploaded.
     fn check_artifact(&self, request: &PublishRequest<'_>) -> Result<(), ChannelError> {
-        let refuse = |reason: String| ChannelError::Artifact {
-            channel: self.describe(),
-            path: request.artifact.to_owned(),
-            reason,
-        };
+        let refuse = |reason: String| self.artifact_error(request.artifact, reason);
         let bytes = fs::read(request.artifact).map_err(|error| refuse(error.to_string()))?;
         let files =
             read_tarball_files(&bytes, &["package.json"], PACKUMENT_LIMIT).map_err(refuse)?;
@@ -514,11 +501,8 @@ impl NpmChannel {
     fn publish_command(&self, artifact: &Path, tag: &str) -> Result<CommandLine, ChannelError> {
         let absolute;
         let artifact = if self.trusted_publishing {
-            absolute = std::path::absolute(artifact).map_err(|error| ChannelError::Artifact {
-                channel: self.describe(),
-                path: artifact.to_owned(),
-                reason: error.to_string(),
-            })?;
+            absolute = std::path::absolute(artifact)
+                .map_err(|error| self.artifact_error(artifact, error.to_string()))?;
             &absolute
         } else {
             artifact
@@ -557,19 +541,13 @@ impl NpmChannel {
                 return Ok(());
             }
         }
-        Err(ChannelError::Publish {
-            channel: self.describe(),
-            reason: format!(
+        Err(self.publish_error(format!(
                 "npm reported success, but the registry does not show {what}; nothing is recorded as published"
-            ),
-        })
+            )))
     }
 
     fn run(&self, command: &CommandLine) -> Result<(), ChannelError> {
-        let failed = |reason: String| ChannelError::Publish {
-            channel: self.describe(),
-            reason: self.redact(&reason),
-        };
+        let failed = |reason: String| self.publish_error(self.redact(&reason));
         let output = self
             .runner
             .run(command)
@@ -694,11 +672,8 @@ impl Channel for NpmChannel {
         version: &Version,
         artifact: &Path,
     ) -> Result<Published, ChannelError> {
-        let bytes = fs::read(artifact).map_err(|error| ChannelError::Artifact {
-            channel: self.describe(),
-            path: artifact.to_owned(),
-            reason: error.to_string(),
-        })?;
+        let bytes =
+            fs::read(artifact).map_err(|error| self.artifact_error(artifact, error.to_string()))?;
         let Some(packument) = self.packument()? else {
             return Ok(Published::Absent);
         };
@@ -754,25 +729,15 @@ impl Channel for NpmChannel {
             .trusted_publishing
             .then(tempfile::tempdir)
             .transpose()
-            .map_err(|error| ChannelError::Publish {
-                channel: self.describe(),
-                reason: error.to_string(),
-            })?;
+            .map_err(|error| self.publish_error(error.to_string()))?;
         if let Some(directory) = &temporary {
-            fs::write(directory.path().join("package.json"), "{}\n").map_err(|error| {
-                ChannelError::Publish {
-                    channel: self.describe(),
-                    reason: error.to_string(),
-                }
-            })?;
+            fs::write(directory.path().join("package.json"), "{}\n")
+                .map_err(|error| self.publish_error(error.to_string()))?;
             command = command.cwd(directory.path());
         }
         self.run(&command)?;
-        let bytes = fs::read(request.artifact).map_err(|error| ChannelError::Artifact {
-            channel: self.describe(),
-            path: request.artifact.to_owned(),
-            reason: error.to_string(),
-        })?;
+        let bytes = fs::read(request.artifact)
+            .map_err(|error| self.artifact_error(request.artifact, error.to_string()))?;
         self.confirm(
             &format!("{} with the tested bytes", request.version),
             |packument| {
@@ -800,10 +765,9 @@ impl Channel for NpmChannel {
             Some(current) if current >= *version => Ok(Vec::new()),
             _ => {
                 if let Some(problem) = &self.publish_problem {
-                    return Err(ChannelError::Publish {
-                        channel: self.describe(),
-                        reason: format!("repairing a dist-tag needs a registry token: {problem}"),
-                    });
+                    return Err(self.publish_error(format!(
+                        "repairing a dist-tag needs a registry token: {problem}"
+                    )));
                 }
                 self.ready_to_publish()?;
                 let command = self.npm_command([

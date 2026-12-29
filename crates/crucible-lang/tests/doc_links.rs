@@ -1,17 +1,14 @@
 //! `[Name]` doc links (decision 80): what they resolve to, what the
 //! compiler refuses, and what an external projection leaves of them.
 
+mod fixtures;
+
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 use crucible_ir::{Audience, ShapeId, project};
 use crucible_lang::load_service;
 
-fn model(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/models")
-        .join(name)
-}
+use fixtures::model;
 
 fn id(name: &str) -> ShapeId {
     ShapeId::new("example.links", name)

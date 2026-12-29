@@ -7,6 +7,8 @@ use std::process::{Command, Output};
 
 mod common;
 
+use common::{failure, json, success};
+
 const SDK_FILE: &str = r#"schema_version = 1
 model = "weather"
 
@@ -33,6 +35,7 @@ runtime = { git = "https://github.com/Operation-Leyline/crucible", rev = "012345
 channel = { git = "git@github.com:example/weather-rs.git" }
 "#;
 
+// SDK generation resolves the endpoint from this process environment.
 fn crucible(directory: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_crucible"))
         .current_dir(directory)
@@ -40,25 +43,6 @@ fn crucible(directory: &Path, args: &[&str]) -> Output {
         .args(args)
         .output()
         .unwrap()
-}
-
-fn success(output: Output) -> String {
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
-}
-
-fn failure(output: Output) -> String {
-    assert!(
-        !output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    String::from_utf8(output.stderr).unwrap()
 }
 
 /// A service repository with an SDK file, a model and a README.
@@ -71,10 +55,6 @@ fn service(sdk_file: &str) -> tempfile::TempDir {
     fs::write(root.join("sdk/README.md"), "# Weather\r\n\r\nThe SDK.\r\n").unwrap();
     fs::write(root.join("crucible-sdk.toml"), sdk_file).unwrap();
     directory
-}
-
-fn json(path: &Path) -> serde_json::Value {
-    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
 
 #[test]

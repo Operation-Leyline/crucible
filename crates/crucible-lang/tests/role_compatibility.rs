@@ -3,11 +3,17 @@
 //! role. The rules are `crucible-policy`'s, applied to the IR; the guard
 //! tests at the end declare them in a migration.
 
+mod compatibility;
+mod fixtures;
+
 use std::path::{Path, PathBuf};
 
 use crucible_ir::ir::Service;
 use crucible_lang::{Guard, Package, SourceFile, compile, guard, load_package};
 use crucible_policy::{Config, Finding, Severity, diff};
+
+use compatibility::{edit, none_of};
+use fixtures::model;
 
 const BASE: &str = r#"
 service Atlas {
@@ -160,12 +166,6 @@ fn findings(new: &str) -> Vec<Finding> {
     findings_from(BASE, new)
 }
 
-/// `model` with `from` replaced by `to`, which must occur.
-fn edit(model: &str, from: &str, to: &str) -> String {
-    assert!(model.contains(from), "no {from:?} in the model");
-    model.replacen(from, to, 1)
-}
-
 /// The findings at `shape` under `rule`, as `severity: message`.
 fn at(findings: &[Finding], rule: &str, shape: &str) -> Vec<String> {
     findings
@@ -180,15 +180,6 @@ fn at(findings: &[Finding], rule: &str, shape: &str) -> Vec<String> {
             format!("{severity}: {}", f.message)
         })
         .collect()
-}
-
-#[track_caller]
-fn none_of(findings: &[Finding], rules: &[&str]) {
-    let found: Vec<&Finding> = findings
-        .iter()
-        .filter(|f| rules.contains(&f.rule.as_str()))
-        .collect();
-    assert!(found.is_empty(), "{found:#?}");
 }
 
 /// The role findings, and the SDK findings at a role or scope.
@@ -1673,13 +1664,6 @@ fn a_role_step_parses_and_a_misspelled_one_is_refused() {
             .any(|m| m.contains("expected `operation`, `role` or `scope`")),
         "{messages:?}"
     );
-}
-
-/// The shared test package `tests/models/<name>`.
-fn model(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/models")
-        .join(name)
 }
 
 /// The guard, and the chain of releases built, for a shared package.

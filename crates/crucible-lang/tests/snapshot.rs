@@ -1,16 +1,16 @@
 //! Release snapshots read back as the IR they froze.
 
-use std::path::{Path, PathBuf};
+mod fixtures;
+
+use std::path::Path;
 
 use crucible_ir::ir::Service;
 use crucible_ir::snapshot;
 
-fn models() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models")
-}
+use fixtures::{model, models};
 
 fn weather() -> Service {
-    crucible_lang::load_service(&models().join("weather")).unwrap_or_else(|error| panic!("{error}"))
+    crucible_lang::load_service(&model("weather")).unwrap_or_else(|error| panic!("{error}"))
 }
 
 #[test]
@@ -138,8 +138,8 @@ fn format_4(service: &Service) -> serde_json::Value {
 /// release file itself, and so its lock digest, is never rewritten.
 #[test]
 fn a_format_4_snapshot_reads_with_the_prelude_mapped() {
-    let service = crucible_lang::load_service(&models().join("hardening"))
-        .unwrap_or_else(|error| panic!("{error}"));
+    let service =
+        crucible_lang::load_service(&model("hardening")).unwrap_or_else(|error| panic!("{error}"));
     assert!(!service.auth.is_empty() && service.auth.iter().all(|id| id.is_prelude()));
     let mut value = format_4(&service);
     // The model's own text is not an id, even when it spells one.

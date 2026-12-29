@@ -36,6 +36,11 @@ pub struct Doc {
     pub line_starts: Vec<u32>,
 }
 
+/// A `///` comment's text, as the IR keeps documentation.
+pub(crate) fn doc_text(doc: Option<&Doc>) -> Option<String> {
+    doc.map(|doc| doc.text.clone())
+}
+
 impl Doc {
     /// The source span of `range`, a byte range of [`Doc::text`].
     pub fn source_span(&self, range: std::ops::Range<usize>) -> Span {

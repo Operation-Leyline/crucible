@@ -2,17 +2,13 @@
 //! `Operation::sender`, what the compiler refuses of it, and the client
 //! view that leaves such operations out.
 
-use std::path::{Path, PathBuf};
+mod fixtures;
 
 use crucible_ir::ir::Sender;
 use crucible_ir::{ShapeId, client_view};
 use crucible_lang::load_service;
 
-fn model(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/models")
-        .join(name)
-}
+use fixtures::model;
 
 fn id(name: &str) -> ShapeId {
     ShapeId::new("example.hooks", name)

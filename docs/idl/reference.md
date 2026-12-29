@@ -1009,6 +1009,6 @@ migrations (51-59).
 
 `crucible-lsp` explains each keyword, built-in type, constraint and
 built-in annotation on hover from one table, `KEYWORDS` in
-`crates/crucible-lsp/src/hover.rs`, written from this reference and
+`crates/crucible-lsp/src/hover/keywords.rs`, written from this reference and
 [decisions.md](decisions.md). Change it with them: its test parses every
 example in it and hovers the word it explains.

@@ -5,16 +5,14 @@
 //! an exception; a projection that is not its frozen release. Each package
 //! under `tests/models/` is refused at the place its diagnostic names.
 
-use std::path::{Path, PathBuf};
+mod fixtures;
+
+use std::path::Path;
 
 use crucible_lang::{LineIndex, check_in, compile, load_package};
 use crucible_policy::Config;
 
-fn model(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/models")
-        .join(name)
-}
+use fixtures::model;
 
 fn policy(dir: &Path) -> Config {
     let manifest = dir.join("crucible.toml");

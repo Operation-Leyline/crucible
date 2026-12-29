@@ -10,35 +10,14 @@ use std::process::{Command, Output};
 
 mod common;
 
+use common::{failure, json, success};
+
 fn crucible(directory: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_crucible"))
         .current_dir(directory)
         .args(args)
         .output()
         .unwrap()
-}
-
-fn success(output: Output) -> String {
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
-}
-
-fn failure(output: Output) -> String {
-    assert!(
-        !output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    String::from_utf8(output.stderr).unwrap()
-}
-
-fn json(path: &Path) -> serde_json::Value {
-    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
 
 /// A service repository holding the versioned shop as `shop/`.

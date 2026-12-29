@@ -1,14 +1,10 @@
-use std::path::{Path, PathBuf};
+mod fixtures;
 
 use crucible_ir::ir::{ApiVersion, AuthScheme, Hook, Service, Shape, VersionStep};
 use crucible_ir::{Audience, Diagnostics, Feature};
 use crucible_policy::diff;
 
-fn model(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/models")
-        .join(name)
-}
+use fixtures::model;
 
 fn edited(edits: &[(&str, &str)]) -> Service {
     let compiled = compile_edited(edits, None);
