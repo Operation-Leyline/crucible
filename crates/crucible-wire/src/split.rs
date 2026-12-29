@@ -22,7 +22,7 @@ pub fn write<T: Serialize + ?Sized>(
     write_typed(value, members, None, out)
 }
 
-/// [`write`], with `"__type": type_name` appended when one is given: how an
+/// [`write()`], with `"__type": type_name` appended when one is given: how an
 /// error body names its error.
 pub fn write_typed<T: Serialize + ?Sized>(
     value: &T,

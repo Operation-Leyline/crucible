@@ -69,7 +69,7 @@ pub async fn http(service: Crucible, address: SocketAddr) -> Result<(), BoxError
     http_on(service, tokio::net::TcpListener::bind(address).await?).await
 }
 
-/// [`http`] on a listener the caller bound: to learn the port of `:0`, or to
+/// [`http()`] on a listener the caller bound: to learn the port of `:0`, or to
 /// take a socket from a supervisor.
 #[cfg(feature = "http")]
 pub async fn http_on(service: Crucible, listener: tokio::net::TcpListener) -> Result<(), BoxError> {

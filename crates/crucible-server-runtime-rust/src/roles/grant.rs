@@ -5,8 +5,7 @@ pub enum Grant {
     No,
     /// Wherever a binding of the role covers the target.
     Yes,
-    /// `grants .. by service`: the service decides when
-    /// ([`BindingSource::decide_by_service`](super::BindingSource::decide_by_service),
-    /// behind the `roles` feature).
+    /// For `grants .. by service`, the service decides through
+    /// `ServiceGrants::decide_by_service` behind the `roles` feature.
     ByService,
 }

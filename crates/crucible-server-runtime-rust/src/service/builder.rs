@@ -16,8 +16,6 @@ use {
 };
 
 use super::{Crucible, DEFAULT_BODY_LIMIT, Inner, Reject, RequestIdGenerator, RequestIdSource};
-#[cfg(doc)]
-use crate::RequestMeta;
 use crate::error::ModelledError;
 use crate::middlewares::ServiceLog;
 use crate::operation::{Operation, OperationInfo};
@@ -228,8 +226,9 @@ impl Builder {
     }
 
     /// Generates a fresh request id when neither [`Builder::request_id`] nor
-    /// [`RequestMeta::request_id`] supplies one. Useful on `wasm32` hosts (for
-    /// example delegating to Web Crypto `crypto.randomUUID()`) and in
+    /// [`RequestMeta::request_id`](crate::RequestMeta::request_id) supplies one.
+    /// Useful on `wasm32` hosts (for example delegating to Web Crypto
+    /// `crypto.randomUUID()`) and in
     /// deterministic tests. Invalid or overlong ids fall back to the default
     /// generator.
     pub fn request_id_generator(
@@ -294,7 +293,7 @@ impl Builder {
     /// On `wasm32`, the runtime has no built-in timer, so [`Builder::build`]
     /// refuses a configured `request_timeout` rather than silently ignoring it;
     /// enforce request deadlines in the host and optionally pass an advisory
-    /// [`RequestMeta::deadline_at`](crate::RequestMeta::deadline_at).
+    /// deadline in the `deadline_at` field of [`RequestMeta`](crate::RequestMeta).
     pub fn request_timeout(mut self, timeout: Duration) -> Self {
         self.request_timeout = Some(timeout);
         self
