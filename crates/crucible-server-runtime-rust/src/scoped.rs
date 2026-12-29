@@ -70,74 +70,48 @@ scope_extension!(OperationMiddlewareExt, OperationAwareMiddleware);
 scope_extension!(InterceptorExt, Interceptor);
 scope_extension!(ProtocolExt, Protocol);
 
-impl<T: OperationAwareMiddleware> OperationAwareMiddleware for Scoped<T> {
-    fn stream_complete(
-        &self,
-        job: &OperationJob<'_>,
-        response: &Response,
-        completion: &crate::StreamCompletion,
-    ) {
-        if (self.applies)(job.operation()) {
-            self.inner.stream_complete(job, response, completion);
+// Only the before hook sees a different job at each phase.
+macro_rules! scoped_hooks {
+    ($extension:ident, $before:ident) => {
+        impl<T: $extension> $extension for Scoped<T> {
+            fn stream_complete(
+                &self,
+                job: &OperationJob<'_>,
+                response: &Response,
+                completion: &crate::StreamCompletion,
+            ) {
+                if (self.applies)(job.operation()) {
+                    self.inner.stream_complete(job, response, completion);
+                }
+            }
+            fn before<'a>(&'a self, job: &'a mut $before<'_>) -> Hook<'a, Result<()>> {
+                if (self.applies)(job.operation()) {
+                    self.inner.before(job)
+                } else {
+                    Hook::Ready(Ok(()))
+                }
+            }
+            fn after<'a>(&'a self, job: &'a mut OperationJob<'_>) -> Hook<'a, ()> {
+                if (self.applies)(job.operation()) {
+                    self.inner.after(job)
+                } else {
+                    Hook::Ready(())
+                }
+            }
+            fn complete(&self, job: &OperationJob<'_>, response: &Response) {
+                if (self.applies)(job.operation()) {
+                    self.inner.complete(job, response);
+                }
+            }
+            fn prepare(&mut self, prepare: &Prepare<'_>) -> std::result::Result<(), String> {
+                self.inner.prepare(&prepare.within(&*self.applies))
+            }
         }
-    }
-    fn before<'a>(&'a self, job: &'a mut OperationJob<'_>) -> Hook<'a, Result<()>> {
-        if (self.applies)(job.operation()) {
-            self.inner.before(job)
-        } else {
-            Hook::Ready(Ok(()))
-        }
-    }
-    fn after<'a>(&'a self, job: &'a mut OperationJob<'_>) -> Hook<'a, ()> {
-        if (self.applies)(job.operation()) {
-            self.inner.after(job)
-        } else {
-            Hook::Ready(())
-        }
-    }
-    fn complete(&self, job: &OperationJob<'_>, response: &Response) {
-        if (self.applies)(job.operation()) {
-            self.inner.complete(job, response);
-        }
-    }
-    fn prepare(&mut self, prepare: &Prepare<'_>) -> std::result::Result<(), String> {
-        self.inner.prepare(&prepare.within(&*self.applies))
-    }
+    };
 }
-impl<T: Interceptor> Interceptor for Scoped<T> {
-    fn stream_complete(
-        &self,
-        job: &OperationJob<'_>,
-        response: &Response,
-        completion: &crate::StreamCompletion,
-    ) {
-        if (self.applies)(job.operation()) {
-            self.inner.stream_complete(job, response, completion);
-        }
-    }
-    fn before<'a>(&'a self, job: &'a mut DecodedJob<'_>) -> Hook<'a, Result<()>> {
-        if (self.applies)(job.operation()) {
-            self.inner.before(job)
-        } else {
-            Hook::Ready(Ok(()))
-        }
-    }
-    fn after<'a>(&'a self, job: &'a mut OperationJob<'_>) -> Hook<'a, ()> {
-        if (self.applies)(job.operation()) {
-            self.inner.after(job)
-        } else {
-            Hook::Ready(())
-        }
-    }
-    fn complete(&self, job: &OperationJob<'_>, response: &Response) {
-        if (self.applies)(job.operation()) {
-            self.inner.complete(job, response);
-        }
-    }
-    fn prepare(&mut self, prepare: &Prepare<'_>) -> std::result::Result<(), String> {
-        self.inner.prepare(&prepare.within(&*self.applies))
-    }
-}
+scoped_hooks!(OperationAwareMiddleware, OperationJob);
+scoped_hooks!(Interceptor, DecodedJob);
+
 impl<T: Protocol> Protocol for Scoped<T> {
     fn supports_server_stream(&self) -> bool {
         self.inner.supports_server_stream()

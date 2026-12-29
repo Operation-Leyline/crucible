@@ -1,7 +1,7 @@
 # Bearer authentication: JWTs and API keys
 
 Install `crucible-auth` explicitly to verify JWTs and API keys and enforce the
-model's authentication settings. `Crucible::defaults()` keeps
+model's authentication settings. `Builder::defaults()` keeps
 authentication off. The separate crate keeps JWT cryptography, JWKS HTTP
 fetching, and test issuers out of services that do not use bearer
 authentication.

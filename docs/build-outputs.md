@@ -251,7 +251,7 @@ fn main() {
 ### Package metadata
 
 The Rust and TypeScript helpers also set the common package metadata of
-[SDK packaging](sdk-packaging.md#the-common-keys-built-for-rust-and-typescript):
+[SDK packaging](sdk-packaging.md#the-common-keys-built-for-rust-typescript-and-python):
 
 ```rust
 model.rust_client("rust")

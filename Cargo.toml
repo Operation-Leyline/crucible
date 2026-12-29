@@ -29,7 +29,6 @@ crucible-codegen = { version = "=0.10.1", path = "crates/crucible-codegen", defa
 crucible-server-runtime-rust = { version = "=0.10.1", path = "crates/crucible-server-runtime-rust" }
 crucible-wire = { version = "=0.10.1", path = "crates/crucible-wire" }
 crucible-client-runtime-rust = { version = "=0.10.1", path = "crates/crucible-client-runtime-rust" }
-crucible-cli-runtime = { version = "=0.10.1", path = "crates/crucible-cli-runtime" }
 crucible-codegen-cli = { version = "=0.10.1", path = "crates/crucible-codegen-cli" }
 crucible-build = { version = "=0.10.1", path = "crates/crucible-build" }
 crucible-policy = { version = "=0.10.1", path = "crates/crucible-policy" }
@@ -58,12 +57,10 @@ crucible-codegen-r = { version = "=0.10.1", path = "crates/crucible-codegen-r" }
 crucible-codegen-ruby = { version = "=0.10.1", path = "crates/crucible-codegen-ruby" }
 crucible-codegen-php = { version = "=0.10.1", path = "crates/crucible-codegen-php" }
 crucible-codegen-dart = { version = "=0.10.1", path = "crates/crucible-codegen-dart" }
-crucible-test = { version = "=0.10.1", path = "crates/crucible-test" }
 # Exact model numbers: the server's `DecimalValue` (crucible-wire) and the
 # IR's checks against it (crucible-ir) must be the same type.
 bigdecimal = "0.4.10"
 clap = { version = "4", features = ["derive"] }
-indexmap = { version = "2", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 # The runtime crates (crucible, crucible-wire, crucible-client-runtime-rust) must not turn
 # on `preserve_order`: features unify across a consumer's build, and a

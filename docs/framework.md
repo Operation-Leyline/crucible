@@ -31,6 +31,10 @@ weather-service/    service package
 - [Architecture & Request Lifecycle](#architecture--request-lifecycle)
   - [The Four Extensibility Tiers](#the-four-extensibility-tiers)
 - [Start with one crate](#start-with-one-crate)
+- [Model packages](#model-packages)
+- [Generated code](#generated-code)
+- [Model Context Protocol](#model-context-protocol)
+- [Internal operations](#internal-operations)
 - [Opinionated Service Layout & Design](#opinionated-service-layout--design)
   - [Directory Structure](#directory-structure)
   - [Dependency Injection & Shared State](#dependency-injection--shared-state)
@@ -43,6 +47,7 @@ weather-service/    service package
   - [Extension helpers](#extension-helpers)
   - [Bodies and responses](#bodies-and-responses)
   - [Pagination tokens](#pagination-tokens)
+  - [Binding a token to its caller](#binding-a-token-to-its-caller)
   - [Idempotency tokens](#idempotency-tokens)
   - [Typed permissions](#typed-permissions)
   - [Roles](#roles)
@@ -54,7 +59,6 @@ weather-service/    service package
 - [Hosting](#hosting)
   - [Local API explorer](#local-api-explorer)
   - [Host selection](#host-selection)
-- [Model Context Protocol](#model-context-protocol)
 - [Testing Strategies](#testing-strategies)
   - [Unit Testing Operation Handlers Directly](#1-unit-testing-operation-handlers-directly)
   - [In-Process Pipeline Testing with invoke](#2-in-process-pipeline-testing-with-invoke)
@@ -252,35 +256,12 @@ can own client inclusion so applications import its service-named client.
 The [named SDK guide](build-outputs.md#consuming-the-rust-sdk-and-service-contract)
 shows how to wire both directly by hand.
 
-The service implements the trait. Grouping is free: one type can implement
-every operation, or one type per resource.
-
-```rust
-use crate::operations::Weather;
-use crate::weather::{GetCityInput, GetCityOperation, GetCityOutput, NotFoundError};
-use crucible_server_runtime_rust::Result;
-
-impl GetCityOperation for Weather {
-    async fn get_city(&self, input: GetCityInput) -> Result<GetCityOutput> {
-        let caller = self.context().attribute::<Principal>();
-        let city = self.cities.get(&input.city_id).await?;          // any error: `?`
-        let city = city.ok_or_else(|| NotFoundError {
-            message: "no such city".into(),
-            resource_id: Some(input.city_id),
-        })?;
-        Ok(GetCityOutput {
-            city,
-            forecast: None,
-            request_id: None,
-        })
-    }
-}
-```
-
-Registration is checked at compile time: the generated
-`operations(service: Arc<T>)` requires `T` to implement every operation
-trait. For split implementations, the generated module-level `builder()` API
-(e.g. `weather::builder()`) takes one operation at a time and `build()` names the missing ones.
+The generated `operations(service: Arc<T>)` requires `T` to implement every
+operation trait at compile time. To split implementations across types, use
+`weather::builder()` to register one operation at a time. Its `build()`
+returns `Err(MissingOperations)` listing any unregistered operations.
+See [Implementing Operation Handlers](#implementing-operation-handlers) for a
+`GetCityOperation` implementation.
 
 Types are generated with serde and `Validate`. Errors implement
 `crucible_server_runtime_rust::ModelledError` (wire name, status, fault). None of it is
@@ -385,7 +366,7 @@ let state = Arc::new(AppState { db, cache, config });
 let service = Arc::new(WeatherService::new(state));
 
 let crucible = Crucible::builder(weather::operations(service))
-    .middleware(ServiceLog::default())
+    .middleware(ServiceLog::errors_only())
     .protocol(JsonProtocol)
     .build()?;
 ```
@@ -397,13 +378,13 @@ Each operation file contains exactly one trait implementation. Handlers are asyn
 ```rust
 use crate::operations::WeatherService;
 use crate::weather::{GetCityInput, GetCityOperation, GetCityOutput, NotFoundError};
-use crucible_server_runtime_rust::Result;
+use crucible_server_runtime_rust::{Result, WithContext};
 
 impl GetCityOperation for WeatherService {
     async fn get_city(&self, input: GetCityInput) -> Result<GetCityOutput> {
         // 1. Read request context attributes (e.g. caller identity)
         let caller = self.context().attribute::<Principal>();
-        let request_id = self.context().request_id();
+        let request_id = self.context().request_id().to_owned();
 
         // 2. Query application storage via shared state
         let row = sqlx::query_as!(CityRecord, "SELECT name, temp FROM cities WHERE id = $1", input.city_id)
@@ -420,14 +401,11 @@ impl GetCityOperation for WeatherService {
         Ok(GetCityOutput {
             city: record.into(),
             forecast: None,
-            request_id: Some(request_id.to_string()),
+            request_id: Some(request_id),
         })
     }
 }
 ```
-
-> [!TIP]
-> Grouping is flexible: a single struct can implement every operation in the service, or you can split operations across separate structs using the generated module-level operations builder (e.g. `weather::builder()`). If any operation lacks an implementation at build time, the Rust compiler fails with an explicit list of missing operations.
 
 ## The request context
 
@@ -578,7 +556,8 @@ impl OperationAwareMiddleware for BearerAuth {
 
 ### Recipe 2: Operation-Specific Hook (`TypedInterceptor<O>`)
 
-To inspect or mutate the strongly-typed input and output of a specific operation (e.g. logging metrics or cache invalidation):
+A typed interceptor receives shared references to one operation's input and output.
+It can record metrics or invalidate a cache.
 
 ```rust
 use crucible_server_runtime_rust::interceptors::TypedInterceptor;
@@ -2053,24 +2032,26 @@ Crucible services can be tested at three distinct levels, ranging from pure unit
 
 ### 1. Unit Testing Operation Handlers Directly
 
-Because operation traits (`GetCityOperation`, etc.) are standard Rust async traits on your service struct, you can test them directly in isolation by injecting mock or in-memory repositories:
+Call a handler directly when it only needs the dependencies on the service
+struct. If it calls `self.context()`, use [`invoke`](#2-in-process-pipeline-testing-with-invoke)
+so the framework sets up the request context.
 
 ```rust
+use std::sync::Arc;
+use weather_service::weather::{ListCitiesInput, ListCitiesOperation};
+use weather_service::{MemoryCities, Weather};
+
 #[tokio::test]
-async fn test_get_city_handler_directly() {
-    let state = Arc::new(AppState {
-        db: mock_pool(),
-        cache: mock_cache(),
-        config: AppConfig::default(),
-    });
-    let service = WeatherService::new(state);
-
-    let input = GetCityInput {
-        city_id: "c-12345678".into(),
+async fn an_empty_store_lists_no_cities() {
+    let service = Weather::new(Arc::new(MemoryCities::default()));
+    let input = ListCitiesInput {
+        next_token: None,
+        max_results: Some(10),
+        tags: None,
     };
-
-    let result = service.get_city(input).await;
-    assert!(result.is_err()); // City does not exist yet
+    let page = service.list_cities(input).await.unwrap();
+    assert!(page.cities.is_empty());
+    assert!(page.next_token.is_none());
 }
 ```
 
@@ -2197,9 +2178,10 @@ the labels (percent-encoded into the path), query parameters (repeated for
 lists) and headers. A payload goes as its bytes, under its media type, and
 a payload response is read raw, sharing the response's buffer. A response is read back the way the server reads a
 request, with `bound::read` laying response-header members over the body. An
-error response decodes by its body's `__type`, else by status when exactly
-one declared error has it; anything else is `Error::Unknown` with the status,
-type name, message and request id.
+error response is identified by `X-Crucible-Error`, then the body's `__type`.
+If neither names the error, the client uses the status when exactly one
+declared error has it. Unrecognized or undecodable errors become
+`Error::Unknown` with the status, type name, message and request id.
 
 Retries follow the [shared client contract](clients.md#http-retry-contract):
 modeled throttling errors are eligible for retry, while explicitly retryable
