@@ -3,7 +3,7 @@
 //! against Leyline's catalogue and one package per construct and refusal
 //! under `tests/models/roles-*`.
 
-use std::path::{Path, PathBuf};
+mod fixtures;
 
 use crucible_ir::ShapeId;
 use crucible_ir::ir::permissions::Binding;
@@ -14,12 +14,10 @@ use crucible_ir::{Audience, project, snapshot};
 use crucible_lang::ast::{Decl, GrantList, RoleEntryKind, ScopeTarget as AstScopeTarget};
 use crucible_lang::{Compiled, Severity, compile, load_package, load_service, parse};
 
-fn models() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models")
-}
+use fixtures::model;
 
 fn compiled_with(package: &str, edit: impl Fn(&str) -> String) -> Compiled {
-    let mut package = load_package(&models().join(package)).unwrap();
+    let mut package = load_package(&model(package)).unwrap();
     for file in &mut package.files {
         file.text = edit(&file.text.replace("\r\n", "\n"));
     }
@@ -551,7 +549,7 @@ fn a_model_without_roles_has_no_granted_by() {
         );
     }
     let compiled = compile(
-        &load_package(&models().join("../fixtures/permissions")).unwrap(),
+        &load_package(&model("../fixtures/permissions")).unwrap(),
         None,
     );
     let service = compiled.service.expect("the permissions fixture compiles");
@@ -1319,7 +1317,7 @@ fn a_model_without_roles_lowers_to_byte_identical_ir() {
             "04ea192f538bc812618a2993e1c98a5728a1c5c0f4f1b03306548c440f44a3fe",
         ),
     ] {
-        let mut service = load_service(&models().join(package)).unwrap();
+        let mut service = load_service(&model(package)).unwrap();
         // Weather acquired an explicit tool annotation after this snapshot.
         // Compare the original contract and keep the pre-roles digest intact.
         if package == "weather" {

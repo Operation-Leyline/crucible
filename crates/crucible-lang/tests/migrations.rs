@@ -2,10 +2,14 @@
 //! compiles only when the migration from the baseline declares it, and a
 //! declared step must match what changed.
 
+mod fixtures;
+
 use std::path::{Path, PathBuf};
 
 use crucible_lang::{Guard, compile, guard, load_package};
 use crucible_policy::Config;
+
+use fixtures::model;
 
 const V1: &str = r#"service Shop {
     version "v1"
@@ -1597,13 +1601,6 @@ fn a_renamed_member_is_compared_with_its_new_self_wherever_it_is_bound() {
         "{:?}",
         rules(&required)
     );
-}
-
-/// The shared test package `tests/models/<name>`.
-fn model(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/models")
-        .join(name)
 }
 
 #[test]

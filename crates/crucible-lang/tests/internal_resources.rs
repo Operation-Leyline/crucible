@@ -2,7 +2,9 @@
 //! refuses so that nothing internal reaches the external contract, what the
 //! projection leaves, and how releases and the guard treat the flag.
 
-use std::path::{Path, PathBuf};
+mod fixtures;
+
+use std::path::Path;
 
 use crucible_ir::ir::{Resource, Service, Shape};
 use crucible_ir::versions::visible;
@@ -10,12 +12,10 @@ use crucible_ir::{Audience, ShapeId, project, snapshot};
 use crucible_lang::{Compiled, Package, SourceFile, compile, guard, load_package, load_service};
 use crucible_policy::{Config, Severity, diff};
 
-fn models() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models")
-}
+use fixtures::model;
 
 fn full() -> Service {
-    load_service(&models().join("internal-resource"))
+    load_service(&model("internal-resource"))
         .unwrap_or_else(|rendered| panic!("internal-resource:\n{rendered}"))
 }
 
@@ -40,7 +40,7 @@ fn names(ids: &[ShapeId]) -> Vec<&str> {
 
 /// The package's sources with `edit` applied, CRLF checkouts normalized.
 fn compiled_with(edit: impl Fn(&str) -> String) -> Compiled {
-    let mut package = load_package(&models().join("internal-resource")).unwrap();
+    let mut package = load_package(&model("internal-resource")).unwrap();
     for file in &mut package.files {
         file.text = edit(&file.text.replace("\r\n", "\n"));
     }
@@ -94,7 +94,7 @@ fn an_internal_resource_compiles_with_every_role_and_internal_entries() {
 
 #[test]
 fn the_compiler_refuses_what_would_reach_the_external_contract() {
-    let refused = load_service(&models().join("internal-resource-refusals")).unwrap_err();
+    let refused = load_service(&model("internal-resource-refusals")).unwrap_err();
     for message in [
         "`Hidden` is internal, and `GetHidden` is part of the external contract: an operation bound to an internal resource must be `internal` too",
         "`Hidden` is internal, and `PokeHidden` is part of the external contract: an operation bound to an internal resource must be `internal` too",
@@ -135,7 +135,7 @@ fn only_a_public_service_refuses_a_public_permission_type_naming_an_internal_res
 #[test]
 fn every_refusal_lifts_when_the_operation_or_child_is_internal() {
     // The same refusals package, with what each one asked for done.
-    let mut package = load_package(&models().join("internal-resource-refusals")).unwrap();
+    let mut package = load_package(&model("internal-resource-refusals")).unwrap();
     for file in &mut package.files {
         file.text = file
             .text
@@ -402,7 +402,7 @@ fn released(name: &str, edit: impl Fn(&str) -> String) -> (Package, Compiled) {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     crucible_lang::release::freeze(&dir.join("releases"), &full(), "test").unwrap();
-    let source = std::fs::read_to_string(models().join("internal-resource/library.cru"))
+    let source = std::fs::read_to_string(model("internal-resource/library.cru"))
         .unwrap()
         .replace("\r\n", "\n");
     std::fs::write(
@@ -413,7 +413,7 @@ fn released(name: &str, edit: impl Fn(&str) -> String) -> (Package, Compiled) {
         ),
     )
     .unwrap();
-    let manifest = std::fs::read_to_string(models().join("internal-resource/crucible.toml"))
+    let manifest = std::fs::read_to_string(model("internal-resource/crucible.toml"))
         .unwrap()
         .replace("\r\n", "\n");
     std::fs::write(

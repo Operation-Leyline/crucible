@@ -2,9 +2,13 @@
 //! what breaks stored grants or SDK source, and what is an authorization
 //! change. The rules are `crucible-policy`'s, applied to the IR.
 
+mod compatibility;
+
 use crucible_ir::ir::Service;
 use crucible_lang::{Package, SourceFile, compile};
 use crucible_policy::{Config, Finding, Severity, diff};
+
+use compatibility::{edit, none_of};
 
 const BASE: &str = r#"
 service Leyline {
@@ -109,12 +113,6 @@ fn findings(new: &str) -> Vec<Finding> {
     findings_from(BASE, new)
 }
 
-/// `BASE` with `from` replaced by `to`, which must occur.
-fn edit(model: &str, from: &str, to: &str) -> String {
-    assert!(model.contains(from), "no {from:?} in the model");
-    model.replacen(from, to, 1)
-}
-
 #[track_caller]
 fn expect(findings: &[Finding], rule: &str, shape: &str, fragment: &str, severity: Severity) {
     assert!(
@@ -124,15 +122,6 @@ fn expect(findings: &[Finding], rule: &str, shape: &str, fragment: &str, severit
             && f.severity == severity),
         "no {rule} on {shape} with {fragment:?}: {findings:#?}"
     );
-}
-
-#[track_caller]
-fn none_of(findings: &[Finding], rules: &[&str]) {
-    let found: Vec<&Finding> = findings
-        .iter()
-        .filter(|f| rules.contains(&f.rule.as_str()))
-        .collect();
-    assert!(found.is_empty(), "{found:#?}");
 }
 
 const AUDIT: &str = "    @permissionOnly\n    permission audit = \"graph:audit\"\n";

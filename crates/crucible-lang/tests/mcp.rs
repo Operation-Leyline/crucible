@@ -1,14 +1,10 @@
-use std::path::{Path, PathBuf};
+mod fixtures;
 
 use crucible_ir::ir::McpTool;
 use crucible_ir::{Diagnostics, snapshot, validate};
 use crucible_lang::load_service;
 
-fn model(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/models")
-        .join(name)
-}
+use fixtures::model;
 
 #[test]
 fn bare_and_named_annotations_survive_snapshots() {
