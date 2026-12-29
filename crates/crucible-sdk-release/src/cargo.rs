@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::archive::{extract_tree_archive, sha256_bytes, sha256_file};
-use crate::channel::{Channel, ChannelError, PublishOutcome, PublishRequest, Published};
+use crate::channel::{
+    Channel, ChannelError, ChannelErrors, PublishOutcome, PublishRequest, Published,
+};
 use crate::command::{CommandLine, CommandRunner, SystemRunner};
 use crate::http::{self, Credential, HttpTransport, UreqTransport};
 use crate::provenance::{MODEL_FILE, PROVENANCE_FILE, Provenance};
@@ -170,28 +172,6 @@ impl CargoChannel {
             runner,
             token,
         })
-    }
-
-    fn unreadable(&self, reason: impl Into<String>) -> ChannelError {
-        ChannelError::Unreadable {
-            channel: self.describe(),
-            reason: reason.into(),
-        }
-    }
-
-    fn publish_error(&self, reason: impl Into<String>) -> ChannelError {
-        ChannelError::Publish {
-            channel: self.describe(),
-            reason: reason.into(),
-        }
-    }
-
-    fn artifact_error(&self, path: &Path, reason: impl Into<String>) -> ChannelError {
-        ChannelError::Artifact {
-            channel: self.describe(),
-            path: path.to_owned(),
-            reason: reason.into(),
-        }
     }
 
     fn get(&self, url: &Url, accept: &str) -> Result<http::HttpResponse, ChannelError> {

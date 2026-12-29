@@ -13,7 +13,9 @@ use serde::Deserialize;
 use url::Url;
 
 use crate::archive::{extract_tree_archive, read_tarball_matching, sha256_bytes, sha256_file};
-use crate::channel::{Channel, ChannelError, PublishOutcome, PublishRequest, Published};
+use crate::channel::{
+    Channel, ChannelError, ChannelErrors, PublishOutcome, PublishRequest, Published,
+};
 use crate::command::CommandLine;
 use crate::http::{self, Credential, HttpTransport, UreqTransport};
 use crate::provenance::{MODEL_FILE, PROVENANCE_FILE, Provenance};
@@ -168,20 +170,6 @@ impl PypiChannel {
             read_auth,
             http,
         })
-    }
-
-    fn unreadable(&self, reason: impl Into<String>) -> ChannelError {
-        ChannelError::Unreadable {
-            channel: self.describe(),
-            reason: reason.into(),
-        }
-    }
-
-    fn publish_error(&self, reason: impl Into<String>) -> ChannelError {
-        ChannelError::Publish {
-            channel: self.describe(),
-            reason: reason.into(),
-        }
     }
 
     fn distribution(
@@ -365,11 +353,7 @@ impl PypiChannel {
         version: &Version,
         archive: &Path,
     ) -> Result<(tempfile::TempDir, Vec<PathBuf>), ChannelError> {
-        let error = |reason: String| ChannelError::Artifact {
-            channel: self.describe(),
-            path: archive.to_owned(),
-            reason,
-        };
+        let error = |reason: String| self.artifact_error(archive, reason);
         let temp = tempfile::tempdir().map_err(|err| error(err.to_string()))?;
         extract_tree_archive(archive, temp.path()).map_err(|err| error(err.to_string()))?;
         let files =

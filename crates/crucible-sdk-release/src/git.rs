@@ -23,7 +23,9 @@ use semver::Version;
 use tempfile::TempDir;
 
 use crate::archive::{PackageFile, extract_tree_archive, is_relative_path, package_files};
-use crate::channel::{Channel, ChannelError, PublishOutcome, PublishRequest, Published};
+use crate::channel::{
+    Channel, ChannelError, ChannelErrors, PublishOutcome, PublishRequest, Published,
+};
 use crate::command::{CommandLine, CommandRunner, SystemRunner};
 use crate::legacy::{LegacyRecord, SDK_RELEASE_FILE};
 use crate::provenance::{MODEL_FILE, OWNERSHIP_FILE, PROVENANCE_FILE, Provenance};
@@ -195,28 +197,6 @@ impl GitTagChannel {
 
     pub fn template(&self) -> &TagTemplate {
         &self.template
-    }
-
-    fn unreadable(&self, reason: impl Into<String>) -> ChannelError {
-        ChannelError::Unreadable {
-            channel: self.describe(),
-            reason: reason.into(),
-        }
-    }
-
-    fn failed(&self, reason: impl Into<String>) -> ChannelError {
-        ChannelError::Publish {
-            channel: self.describe(),
-            reason: reason.into(),
-        }
-    }
-
-    fn artifact_error(&self, path: &Path, reason: impl Into<String>) -> ChannelError {
-        ChannelError::Artifact {
-            channel: self.describe(),
-            path: path.to_owned(),
-            reason: reason.into(),
-        }
     }
 
     /// `git`, with no prompt for credentials, no line-ending conversion
@@ -682,16 +662,18 @@ impl Channel for GitTagChannel {
                 .args(["check-ref-format"])
                 .arg(format!("refs/tags/{tag}")),
         )
-        .map_err(|_| self.failed(format!("{tag:?} is not a valid tag name")))?;
+        .map_err(|_| self.publish_error(format!("{tag:?} is not a valid tag name")))?;
         // Everything below works on the index and object store, never a
         // working tree: `git add` would apply the distribution repository's
         // attributes and filters (`ident`, `text`, LFS), and the bytes
         // pushed must be the bytes tested.
-        let work = tempfile::tempdir().map_err(|error| self.failed(error.to_string()))?;
+        let work = tempfile::tempdir().map_err(|error| self.publish_error(error.to_string()))?;
         let repo = work.path().join("repository");
         let repo = repo.as_path();
-        let step = |result: Result<Vec<u8>, String>| result.map_err(|reason| self.failed(reason));
-        let text = |result: Result<String, String>| result.map_err(|reason| self.failed(reason));
+        let step =
+            |result: Result<Vec<u8>, String>| result.map_err(|reason| self.publish_error(reason));
+        let text =
+            |result: Result<String, String>| result.map_err(|reason| self.publish_error(reason));
         step(
             self.run(
                 self.git()
@@ -733,7 +715,7 @@ impl Channel for GitTagChannel {
         };
         let (removed, cleared) = self
             .previous_paths(repo, parent.as_deref())
-            .map_err(|reason| self.failed(reason))?;
+            .map_err(|reason| self.publish_error(reason))?;
         for chunk in removed.chunks(HASH_CHUNK) {
             step(
                 self.run(
@@ -745,7 +727,7 @@ impl Channel for GitTagChannel {
         }
         let ids = self
             .hash(repo, &files, true)
-            .map_err(|reason| self.failed(reason))?;
+            .map_err(|reason| self.publish_error(reason))?;
         let prefix = self.prefix();
         let staged: Vec<(&PackageFile, &String)> = files.iter().zip(&ids).collect();
         for chunk in staged.chunks(HASH_CHUNK) {
@@ -766,18 +748,18 @@ impl Channel for GitTagChannel {
         // of the previous release's paths the package dropped.
         match self
             .compare(repo, &tree, &files)
-            .map_err(|reason| self.failed(reason))?
+            .map_err(|reason| self.publish_error(reason))?
         {
             Published::SameBytes => {}
             other => {
-                return Err(self.failed(format!(
+                return Err(self.publish_error(format!(
                     "the staged tree is not the tested package: {other:?}"
                 )));
             }
         }
         let written = self
             .tree(repo, &tree)
-            .map_err(|reason| self.failed(reason))?;
+            .map_err(|reason| self.publish_error(reason))?;
         let owned: std::collections::BTreeSet<&str> =
             files.iter().map(|file| file.path.as_str()).collect();
         if let Some(stale) = removed
@@ -785,7 +767,7 @@ impl Channel for GitTagChannel {
             .filter_map(|path| path.strip_prefix(&prefix))
             .find(|path| !owned.contains(path) && written.contains_key(*path))
         {
-            return Err(self.failed(format!("{stale} survived its removal")));
+            return Err(self.publish_error(format!("{stale} survived its removal")));
         }
         let message = release_message(request, &tag);
         let mut commit_tree = self.git_in(repo);
