@@ -82,6 +82,25 @@ pub fn service_exception_runtime_named(name: &str, source: &str) -> String {
         .replace("ServiceException", name)
 }
 
+/// Specialize a runtime template with optional `//` error documentation blocks.
+pub fn runtime_with_error_docs(service: &Service, source: &str) -> String {
+    let source = service_exception_runtime(service, source);
+    let mut include = true;
+    let mut result = String::new();
+    for line in source.lines() {
+        match line.trim() {
+            "// BEGIN ERROR DOCUMENTATION" => include = service.error_docs_base.is_some(),
+            "// END ERROR DOCUMENTATION" => include = true,
+            _ if include => {
+                result.push_str(line);
+                result.push('\n');
+            }
+            _ => {}
+        }
+    }
+    result
+}
+
 /// Whether a debug representation of `member` must hide its value: the member
 /// or its target is `@sensitive`, or it is a collection whose elements are.
 /// A collection with any sensitive element is hidden whole, never element by element.
@@ -121,6 +140,14 @@ pub fn check_service_exception_name(service: &Service) -> Result<(), crucible_ir
     } else {
         Err(diagnostics)
     }
+}
+
+/// Whether any operation in the projected service returns a response stream.
+pub fn has_streams(service: &Service) -> bool {
+    service
+        .operations
+        .iter()
+        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
 }
 
 /// Validate bindings for streaming transports that require identity encoding.

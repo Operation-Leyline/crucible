@@ -5,37 +5,9 @@
 use std::fs;
 use std::path::Path;
 
-/// A package under `tests/models`, lowered.
-fn load(name: &str) -> crucible_ir::ir::Service {
-    compile_with(name, |text| text)
-        .unwrap_or_else(|rendered| panic!("{name} compiles:\n{rendered}"))
-}
-
-/// A package under `tests/models` with every source file rewritten first;
-/// the rendered diagnostics when it does not compile.
-fn compile_with(
-    name: &str,
-    edit: impl Fn(String) -> String,
-) -> Result<crucible_ir::ir::Service, String> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/models")
-        .join(name);
-    let mut package = crucible_lang::load_package(&dir).unwrap();
-    for file in &mut package.files {
-        file.text = edit(std::mem::take(&mut file.text).replace("\r\n", "\n"));
-    }
-    let compiled = crucible_lang::compile(&package, None);
-    compiled.service.clone().ok_or_else(|| compiled.render())
-}
-
-/// The weather package with its sources rewritten first.
-fn weather_with(edit: impl Fn(String) -> String) -> crucible_ir::ir::Service {
-    compile_with("weather", edit).unwrap_or_else(|rendered| panic!("weather compiles:\n{rendered}"))
-}
-
-fn weather() -> crucible_ir::ir::Service {
-    load("weather")
-}
+#[path = "../../../tests/conformance/model_fixture.rs"]
+mod model_fixture;
+use model_fixture::{compile_with, load, weather, weather_with};
 
 #[test]
 fn stream_client_matches_golden() {
@@ -108,21 +80,9 @@ fn late_document_schemas_follow_reused_http_payloads_through_recursive_container
 
 use crucible_codegen_ts::{Middleware, Options, emit};
 
-/// The typed permissions fixture, a `.cru` package; `edit` rewrites its
-/// source first.
-fn leyline_with(edit: impl Fn(String) -> String) -> crucible_ir::ir::Service {
-    let dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/permissions");
-    let mut package = crucible_lang::load_package(&dir).unwrap();
-    for file in &mut package.files {
-        file.text = edit(std::mem::take(&mut file.text));
-    }
-    let compiled = crucible_lang::compile(&package, None);
-    let rendered = compiled.render();
-    compiled
-        .service
-        .unwrap_or_else(|| panic!("the fixture compiles:\n{rendered}"))
-}
+#[path = "../../../tests/conformance/permission_fixture.rs"]
+mod permission_fixture;
+use permission_fixture::leyline_with;
 
 fn leyline() -> crucible_ir::ir::Service {
     leyline_with(|text| text)

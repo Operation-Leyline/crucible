@@ -243,11 +243,7 @@ fn document_schema_names(
 
 /// Late errors can carry bound blobs through recursive JSON structures.
 fn late_document_shapes(service: &Service, converting: &BTreeSet<ShapeId>) -> BTreeSet<ShapeId> {
-    if !service
-        .operations
-        .iter()
-        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
-    {
+    if !crucible_codegen_common::has_streams(service) {
         return BTreeSet::new();
     }
     let mut affected = BTreeSet::new();

@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use crucible_codegen_common::describe::Description;
 use crucible_codegen_common::docs::IDEMPOTENCY_TOKEN_NOTE;
 use crucible_codegen_common::guide::{Section, code_span, used_kinds};
+use crucible_codegen_common::has_streams;
 use crucible_codegen_common::snippet::{PLACEHOLDER_SENTENCE, paginated, showcase};
 use crucible_codegen_common::surface::Middleware;
 use crucible_ir::Protocol;
@@ -42,15 +43,6 @@ pub(super) struct Facts<'a> {
     /// that operation too, so "a body is JSON" must not read as a rule
     /// without exception.
     pub other_bodies: bool,
-}
-
-/// Whether any operation answers with a stream of events rather than one
-/// body.
-fn has_streams(service: &Service) -> bool {
-    service
-        .operations
-        .iter()
-        .any(|op| op.response_mode == ResponseMode::ServerStream)
 }
 
 /// The stream's media type without its parameters: what a reader looks for.

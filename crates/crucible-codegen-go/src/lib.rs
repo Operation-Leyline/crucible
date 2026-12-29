@@ -667,7 +667,13 @@ fn emit_package(
             client.push_str(&format!("// {paginator} fetches pages sequentially and rejects repeated tokens. Do not share it across goroutines.\ntype {paginator} struct {{ client *{client_name}; input map[string]any; seen map[string]bool; done bool }}\n// {pages} snapshots input and creates a paginator without sending a request.\nfunc (c *{client_name}) {pages}(input {input}) (*{paginator}, error) {{\n values, err := encodeModel(c.schema, {}, input)\n if err != nil {{ return nil, err }}\n seen := map[string]bool{{}}\n if token, ok := values[{}].(string); ok && token != \"\" {{ seen[token] = true }}\n return &{paginator}{{client:c, input:values, seen:seen}}, nil\n}}\n// HasMorePages reports whether pagination has reached the end.\nfunc (p *{paginator}) HasMorePages() bool {{ return !p.done }}\n// NextPage fetches one page using ctx and advances its token; returns an error for exhausted or repeated tokens.\nfunc (p *{paginator}) NextPage(ctx context.Context) ({output}, error) {{\n var result {output}\n if p.done {{ return result, errNoMorePages }}\n values, err := p.client.callValues(ctx, {}, p.input)\n if err != nil {{ return result, err }}\n if err = decodeModel(p.client.schema, {}, values, &result); err != nil {{ return result, err }}\n token, err := pageToken(values, {})\n if err != nil {{ return result, err }}\n if token == \"\" {{ p.done = true }} else if p.seen[token] {{ p.done = true; return result, errRepeatedToken }} else {{ p.seen[token] = true; p.input[{}] = token }}\n return result, nil\n}}\n\n",literal(&op.input.as_ref().expect("paginated input").to_string()),literal(&input_token),literal(op.name()),literal(&target),literal(&output_token),literal(&input_token)));
         }
     }
-    let provenance = serde_json::to_string_pretty(&serde_json::json!({"generatorVersion":env!("CARGO_PKG_VERSION"),"service":service.id.to_string(),"serviceVersion":service.version,"schemaSha256":format!("{:x}",Sha256::digest(schema.as_bytes()))})).expect("serializes");
+    let provenance = crucible_codegen_common::provenance::legacy_record(
+        service,
+        env!("CARGO_PKG_VERSION"),
+        None,
+        format!("{:x}", Sha256::digest(schema.as_bytes())),
+    )
+    .expect("serializes");
     let mut files = vec![
         File {
             path: "go.mod".into(),

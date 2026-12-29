@@ -521,11 +521,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
         budget and backoff, and `retryMode` to `RetryMode.STANDARD` or `RetryMode.ADAPTIVE` for a \
         shared retry quota or client-side rate limiting."
         .to_owned();
-    if service
-        .operations
-        .iter()
-        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
-    {
+    if crucible_codegen_common::has_streams(service) {
         guide.retries.push_str(" Server streams can retry until successful headers open a single-consumer `ResponseStream<T>`. Collect `items` within `use` to release even an unconsumed stream. Coroutine cancellation and `ClientConfig.timeout` cover opening and body consumption. `maxStreamEventBytes` bounds frames and opening errors. Modeled terminal failures keep their generated types. Invalid framing or unexpected EOF throws `StreamProtocolError`.");
     }
     guide.add_client_guide("kotlin");

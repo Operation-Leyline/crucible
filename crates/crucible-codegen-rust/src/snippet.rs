@@ -469,11 +469,7 @@ pub(crate) fn guide(service: &Service, options: &ClientOptions) -> Guide {
         value. A builder's setter takes the value itself, so only a member you set appears in \
         the request."
         .to_owned();
-    if service
-        .operations
-        .iter()
-        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
-    {
+    if crucible_codegen_common::has_streams(service) {
         guide.streaming = "Streaming calls return ResponseStream<Item, OperationError>; next().await returns each item or a late error with the same operation error enum. Drop or cancel the stream when abandoning it.".to_owned();
         guide.retries.push_str(" Streaming operations retry eligible opening failures only; they never reconnect after successful response headers.");
     }

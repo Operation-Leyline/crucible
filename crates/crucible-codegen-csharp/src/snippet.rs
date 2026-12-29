@@ -527,10 +527,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
     guide
         .auth
         .push_str(" The client is `IDisposable`; share one instance.");
-    let streaming = service
-        .operations
-        .iter()
-        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream);
+    let streaming = crucible_codegen_common::has_streams(service);
     // Streaming operations have no blocking form, so the sentence names only buffered ones.
     guide.pagination = format!(
         "A paginated operation also has a `<Operation>PagesAsync` method returning \

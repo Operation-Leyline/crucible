@@ -11,7 +11,9 @@ use std::collections::BTreeSet;
 
 use crucible_codegen_common::docs;
 use crucible_codegen_common::permissions::constant_symbol;
-use crucible_codegen_common::roles::{ClientRole, client_roles, client_scopes, custom};
+use crucible_codegen_common::roles::{
+    CatalogueValue, ClientRole, ClientScope, client_roles, client_scopes, custom,
+};
 use crucible_ir::Diagnostics;
 use crucible_ir::ir::{DocNotes, Service};
 
@@ -79,7 +81,7 @@ fn class(
     header: &str,
     name: &str,
     what: &str,
-    values: &[(&str, &str, Option<&str>, &DocNotes)],
+    values: &[CatalogueValue<'_>],
 ) -> File {
     let mut out = header.to_owned();
     out.push_str(&docblock(
@@ -163,17 +165,7 @@ pub(crate) fn emit(service: &Service, namespace: &str) -> Vec<File> {
             &header,
             "Role",
             "role",
-            &roles
-                .iter()
-                .map(|r| {
-                    (
-                        r.role.symbol.as_str(),
-                        r.value,
-                        r.role.docs.as_deref(),
-                        &r.role.notes,
-                    )
-                })
-                .collect::<Vec<_>>(),
+            &roles.iter().map(ClientRole::constant).collect::<Vec<_>>(),
         ),
         class(
             service,
@@ -181,17 +173,7 @@ pub(crate) fn emit(service: &Service, namespace: &str) -> Vec<File> {
             &header,
             "Scope",
             "scope",
-            &scopes
-                .iter()
-                .map(|s| {
-                    (
-                        s.scope.symbol.as_str(),
-                        s.value,
-                        s.scope.docs.as_deref(),
-                        &s.scope.notes,
-                    )
-                })
-                .collect::<Vec<_>>(),
+            &scopes.iter().map(ClientScope::constant).collect::<Vec<_>>(),
         ),
     ];
     let mut out = header;

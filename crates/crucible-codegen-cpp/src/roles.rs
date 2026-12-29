@@ -11,9 +11,11 @@
 use crate::names::{field, identifier, literal};
 use crate::{File, Options};
 use crucible_codegen_common::permissions::{code_span, constant_symbol};
-use crucible_codegen_common::roles::{ClientRole, client_roles, client_scopes, custom};
+use crucible_codegen_common::roles::{
+    CatalogueValue, ClientRole, ClientScope, client_roles, client_scopes, custom,
+};
 use crucible_ir::Diagnostics;
-use crucible_ir::ir::{DocNotes, Service};
+use crucible_ir::ir::Service;
 use std::collections::BTreeSet;
 
 /// A value's factory, `known_owner`, as a model enum names a value's.
@@ -76,12 +78,7 @@ pub fn diagnose(service: &Service, diagnostics: &mut Diagnostics) {
 }
 
 /// One open string type: `Role` or `Scope`.
-fn open_type(
-    service: &Service,
-    name: &str,
-    what: &str,
-    values: &[(&str, &str, Option<&str>, &DocNotes)],
-) -> String {
+fn open_type(service: &Service, name: &str, what: &str, values: &[CatalogueValue<'_>]) -> String {
     let mut out = format!(
         "\n{}",
         crucible_codegen_common::doxygen(
@@ -183,29 +180,9 @@ pub fn emit(service: &Service, options: &Options) -> Option<File> {
     let mut out = format!(
         "#pragma once\n#include <array>\n#include <compare>\n#include <span>\n#include <string>\n#include <string_view>\n#include <utility>\n\nnamespace {ns}::roles {{\n"
     );
-    let role_values: Vec<(&str, &str, Option<&str>, &DocNotes)> = roles
-        .iter()
-        .map(|r| {
-            (
-                r.role.symbol.as_str(),
-                r.value,
-                r.role.docs.as_deref(),
-                &r.role.notes,
-            )
-        })
-        .collect();
+    let role_values: Vec<CatalogueValue<'_>> = roles.iter().map(ClientRole::constant).collect();
     out.push_str(&open_type(service, "Role", "role", &role_values));
-    let scope_values: Vec<(&str, &str, Option<&str>, &DocNotes)> = scopes
-        .iter()
-        .map(|s| {
-            (
-                s.scope.symbol.as_str(),
-                s.value,
-                s.scope.docs.as_deref(),
-                &s.scope.notes,
-            )
-        })
-        .collect();
+    let scope_values: Vec<CatalogueValue<'_>> = scopes.iter().map(ClientScope::constant).collect();
     out.push_str(&open_type(service, "Scope", "scope", &scope_values));
     out.push_str("\n/** One permission a role grants. */\nstruct RolePermission {\n    /** The resource type a grant names. */\n    std::string_view resource_type;\n    /** What grants store. */\n    std::string_view permission;\n};\n\n/** One role in the registry. */\nstruct RoleDescription {\n    /** What bindings store. */\n    std::string_view value;\n    /** The model's documentation for it, empty when it has none. */\n    std::string_view description;\n    /** The scope values it may be bound at, in catalogue order. */\n    std::span<const std::string_view> scopes;\n    /** The kinds of principal that may hold it; empty: any. */\n    std::span<const std::string_view> holders;\n    /** The roles whose holders alone may assign it; empty: whoever may write bindings. */\n    std::span<const std::string_view> assigned_by;\n    /** What it grants: the permissions this client knows. */\n    std::span<const RolePermission> permissions;\n};\n");
     let mut details = String::new();

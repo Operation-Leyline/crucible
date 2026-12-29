@@ -1,37 +1,9 @@
 use crucible_codegen_ruby::{Options, emit};
 use std::{fs, path::Path};
 
-/// A package under `tests/models`, lowered.
-fn load(name: &str) -> crucible_ir::ir::Service {
-    compile_with(name, |text| text)
-        .unwrap_or_else(|rendered| panic!("{name} compiles:\n{rendered}"))
-}
-
-/// A package under `tests/models` with every source file rewritten first;
-/// the rendered diagnostics when it does not compile.
-fn compile_with(
-    name: &str,
-    edit: impl Fn(String) -> String,
-) -> Result<crucible_ir::ir::Service, String> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/models")
-        .join(name);
-    let mut package = crucible_lang::load_package(&dir).unwrap();
-    for file in &mut package.files {
-        file.text = edit(std::mem::take(&mut file.text).replace("\r\n", "\n"));
-    }
-    let compiled = crucible_lang::compile(&package, None);
-    compiled.service.clone().ok_or_else(|| compiled.render())
-}
-
-/// The weather package with its sources rewritten first.
-fn weather_with(edit: impl Fn(String) -> String) -> crucible_ir::ir::Service {
-    compile_with("weather", edit).unwrap_or_else(|rendered| panic!("weather compiles:\n{rendered}"))
-}
-
-fn weather() -> crucible_ir::ir::Service {
-    load("weather")
-}
+#[path = "../../../tests/conformance/model_fixture.rs"]
+mod model_fixture;
+use model_fixture::{compile_with, load, weather, weather_with};
 
 #[test]
 fn streams_generate_a_native_iterator() {
@@ -343,109 +315,24 @@ fn vault_package_matches_golden() {
     );
 }
 
-/// The typed permissions fixture (`tests/fixtures/permissions`) as a client
-/// sees it (docs/permissions.md Ã‚Â§6.3), hostile documentation included: every
-/// generated file that names a permission, checked in under
-/// `tests/golden/permissions/`. No file names an internal permission, and a
-/// checked-in file no generated one matches any more is reported as stale
-/// (blessing removes it).
+#[path = "../../../tests/conformance/permission_fixture.rs"]
+mod permission_fixture;
+#[path = "../../../tests/conformance/permissions.rs"]
+mod permissions;
+
 #[test]
 fn permissions_match_goldens() {
-    let dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/permissions");
-    let compiled = crucible_lang::compile(&crucible_lang::load_package(&dir).unwrap(), None);
-    let rendered = compiled.render();
-    let full = compiled
-        .service
-        .unwrap_or_else(|| panic!("the fixture compiles:\n{rendered}"));
-    // Every internal value, an alias of an internal permission's included.
-    let internal: Vec<String> = full
-        .permissions
-        .values()
-        .flat_map(|resource| {
-            resource.permissions.iter().filter_map(move |p| {
-                let primary = p
-                    .alias_of
-                    .as_deref()
-                    .and_then(|symbol| resource.permission(symbol))
-                    .unwrap_or(p);
-                (primary.tier == crucible_ir::ir::Tier::Internal).then(|| p.value.clone())
-            })
-        })
-        .collect();
-    assert!(
-        !internal.is_empty(),
-        "the fixture declares internal permissions"
-    );
-    let service = crucible_ir::project(&full, crucible_ir::Audience::External).unwrap();
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/permissions");
-    let bless = std::env::var_os("CRUCIBLE_BLESS").is_some();
-    let mut expected = std::collections::BTreeSet::new();
-    for file in emit(&service, &options()).unwrap() {
-        for value in &internal {
-            assert!(
-                !file.contents.contains(value.as_str()),
-                "{} names {value}",
-                file.path
-            );
-        }
-        if !file.contents.contains("graph:read") {
-            continue;
-        }
-        expected.insert(file.path.clone());
-        let path = root.join(&file.path);
-        if bless {
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, &file.contents).unwrap();
-        }
-        assert_eq!(
-            std::fs::read_to_string(&path)
-                .unwrap_or_default()
-                .replace("\r\n", "\n"),
-            file.contents,
-            "{}; rerun with CRUCIBLE_BLESS=1 and read the diff",
-            file.path
-        );
-    }
-    assert!(!expected.is_empty(), "no generated file names a permission");
-    fn checked_in(dir: &std::path::Path, prefix: &str, out: &mut Vec<String>) {
-        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
-            if entry.path().is_dir() {
-                checked_in(&entry.path(), &format!("{name}/"), out);
-            } else {
-                out.push(name);
-            }
-        }
-    }
-    let mut files = Vec::new();
-    checked_in(&root, "", &mut files);
-    let stale: Vec<String> = files
-        .into_iter()
-        .filter(|path| !expected.contains(path))
-        .collect();
-    if bless {
-        for path in &stale {
-            std::fs::remove_file(root.join(path)).unwrap();
-        }
-    } else {
-        assert!(
-            stale.is_empty(),
-            "stale permission goldens {stale:?}; rerun with CRUCIBLE_BLESS=1"
-        );
-    }
+    permissions::assert_goldens(|service| {
+        emit(service, &options())
+            .unwrap()
+            .into_iter()
+            .map(|file| (file.path, file.contents))
+    });
 }
 
-/// The permissions fixture as a client sees it.
 fn permissions_service() -> crucible_ir::ir::Service {
-    let dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/permissions");
-    let compiled = crucible_lang::compile(&crucible_lang::load_package(&dir).unwrap(), None);
-    let rendered = compiled.render();
-    let full = compiled
-        .service
-        .unwrap_or_else(|| panic!("the fixture compiles:\n{rendered}"));
-    crucible_ir::project(&full, crucible_ir::Audience::External).unwrap()
+    let service = permission_fixture::leyline_with(std::convert::identity);
+    crucible_ir::project(&service, crucible_ir::Audience::External).unwrap()
 }
 
 /// `READ` names the same constant as `read`: one resource's permissions

@@ -13,9 +13,11 @@ use std::collections::BTreeSet;
 
 use crucible_codegen_common::documentation::with_notes;
 use crucible_codegen_common::permissions::constant_symbol;
-use crucible_codegen_common::roles::{ClientRole, client_roles, client_scopes, custom};
+use crucible_codegen_common::roles::{
+    CatalogueValue, ClientRole, ClientScope, client_roles, client_scopes, custom,
+};
 use crucible_ir::Diagnostics;
-use crucible_ir::ir::{DocNotes, Service};
+use crucible_ir::ir::Service;
 
 use crate::names::{enum_member, literal};
 use crate::python_doc;
@@ -76,7 +78,7 @@ fn enumeration(
     out: &mut String,
     name: &str,
     what: &str,
-    values: &[(&str, &str, Option<&str>, &DocNotes)],
+    values: &[CatalogueValue<'_>],
 ) {
     out.push_str(&format!("class {name}(OpenEnum):\n"));
     python_doc(
@@ -154,34 +156,14 @@ pub(crate) fn emit(service: &Service) -> String {
         &mut out,
         "Role",
         "role",
-        &roles
-            .iter()
-            .map(|r| {
-                (
-                    r.role.symbol.as_str(),
-                    r.value,
-                    r.role.docs.as_deref(),
-                    &r.role.notes,
-                )
-            })
-            .collect::<Vec<_>>(),
+        &roles.iter().map(ClientRole::constant).collect::<Vec<_>>(),
     );
     enumeration(
         service,
         &mut out,
         "Scope",
         "scope",
-        &scopes
-            .iter()
-            .map(|s| {
-                (
-                    s.scope.symbol.as_str(),
-                    s.value,
-                    s.scope.docs.as_deref(),
-                    &s.scope.notes,
-                )
-            })
-            .collect::<Vec<_>>(),
+        &scopes.iter().map(ClientScope::constant).collect::<Vec<_>>(),
     );
     out.push_str("@dataclass(frozen=True, kw_only=True)\nclass RolePermission:\n    \"\"\"One permission a role grants.\"\"\"\n    resource_type: str\n    \"\"\"The resource type a grant names.\"\"\"\n    permission: str\n    \"\"\"What grants store.\"\"\"\n\n\n@dataclass(frozen=True, kw_only=True)\nclass RoleDescription:\n    \"\"\"One role in the registry (`ROLES`).\"\"\"\n    value: str\n    \"\"\"What bindings store.\"\"\"\n    description: str\n    \"\"\"The model's documentation for it, empty when it has none.\"\"\"\n    scopes: tuple[str, ...]\n    \"\"\"The scope values it may be bound at, in catalogue order.\"\"\"\n    holders: tuple[str, ...]\n    \"\"\"The kinds of principal that may hold it; empty: any.\"\"\"\n    assigned_by: tuple[str, ...]\n    \"\"\"The roles whose holders alone may assign it; empty: whoever may write bindings.\"\"\"\n    permissions: tuple[RolePermission, ...]\n    \"\"\"What it grants: the permissions this client knows.\"\"\"\n\n\n");
     out.push_str(&format!(

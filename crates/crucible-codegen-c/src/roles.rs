@@ -10,9 +10,11 @@
 
 use crate::{File, Options, names};
 use crucible_codegen_common::permissions::{code_span, constant_symbol};
-use crucible_codegen_common::roles::{ClientRole, client_roles, client_scopes, custom};
+use crucible_codegen_common::roles::{
+    CatalogueValue, ClientRole, ClientScope, client_roles, client_scopes, custom,
+};
 use crucible_ir::ShapeId;
-use crucible_ir::ir::{DocNotes, Service};
+use crucible_ir::ir::Service;
 
 /// `weather_role_value`: never a model's `weather_role`, which a model
 /// `Role` (a `@roleTypes` enum) declares.
@@ -87,7 +89,7 @@ fn open_type(
     prefix: &str,
     native: &str,
     what: &str,
-    values: &[(&str, &str, Option<&str>, &DocNotes)],
+    values: &[CatalogueValue<'_>],
 ) -> String {
     let mut out = format!(
         "\n{}",
@@ -183,29 +185,9 @@ pub fn emit(service: &Service, options: &Options) -> Vec<File> {
     let mut header = format!(
         "#ifndef {guard}\n#define {guard}\n#include \"runtime/types.h\"\n\n#ifdef __cplusplus\nextern \"C\" {{\n#endif\n"
     );
-    let role_values: Vec<(&str, &str, Option<&str>, &DocNotes)> = roles
-        .iter()
-        .map(|r| {
-            (
-                r.role.symbol.as_str(),
-                r.value,
-                r.role.docs.as_deref(),
-                &r.role.notes,
-            )
-        })
-        .collect();
+    let role_values: Vec<CatalogueValue<'_>> = roles.iter().map(ClientRole::constant).collect();
     header.push_str(&open_type(service, p, &role_type(p), "role", &role_values));
-    let scope_values: Vec<(&str, &str, Option<&str>, &DocNotes)> = scopes
-        .iter()
-        .map(|s| {
-            (
-                s.scope.symbol.as_str(),
-                s.value,
-                s.scope.docs.as_deref(),
-                &s.scope.notes,
-            )
-        })
-        .collect();
+    let scope_values: Vec<CatalogueValue<'_>> = scopes.iter().map(ClientScope::constant).collect();
     header.push_str(&open_type(
         service,
         p,

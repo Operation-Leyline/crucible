@@ -293,6 +293,26 @@ fn a_cru_service_without_migrations_still_knows_its_release() {
     assert!(!code.contains("pub mod versions"));
 }
 
+/// Freeze the original permissions, then retire ReadNote after moving its resource.
+fn retire_read_note(name: &str, v1: &str, current: &str, policy: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    freeze(&dir, v1);
+    fs::write(
+        dir.join("crucible.toml"),
+        format!("{MANIFEST}\n[model.baseline]\npath = \"releases/v1.json\"\n{SDK_OFF}{policy}"),
+    )
+    .unwrap();
+    let current = &current[..current.find("readonly operation ReadNote").unwrap()];
+    fs::write(
+        dir.join("shop.cru"),
+        format!("{current}\nmigration \"v2\" from \"v1\" {{\n    remove operation ReadNote\n}}\n"),
+    )
+    .unwrap();
+    dir
+}
+
 /// A legacy handler's checks bind the old input positionally against the
 /// current resource description: a resource moved under another parent
 /// keeps its identifier count, so a binding would name the wrong instance.
@@ -336,24 +356,10 @@ readonly operation ReadNote reads Note {
     output { body: string }
 }
 "#;
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("versions-reparented");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    freeze(&dir, v1);
-    fs::write(
-        dir.join("crucible.toml"),
-        format!("{MANIFEST}\n[model.baseline]\npath = \"releases/v1.json\"\n{SDK_OFF}"),
-    )
-    .unwrap();
     let current = v1
         .replace("version \"v1\"", "version \"v2\"")
         .replace("resource Note in Shelf", "resource Note in Folder");
-    let current = current[..current.find("readonly operation ReadNote").unwrap()].to_owned();
-    fs::write(
-        dir.join("shop.cru"),
-        format!("{current}\nmigration \"v2\" from \"v1\" {{\n    remove operation ReadNote\n}}\n"),
-    )
-    .unwrap();
+    let dir = retire_read_note("versions-reparented", v1, &current, "");
     let message =
         "whose identifiers have changed since (`(shelfId, noteId)` then, `(folderId, noteId)` now)";
     let diagnostics = generate(&lower_refused(&dir, message), &Options::default()).unwrap_err();
@@ -400,24 +406,10 @@ readonly operation ReadNote reads Note {
     output { body: string }
 }
 "#;
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("versions-reparented-same-name");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    freeze(&dir, v1);
-    fs::write(
-        dir.join("crucible.toml"),
-        format!("{MANIFEST}\n[model.baseline]\npath = \"releases/v1.json\"\n{SDK_OFF}"),
-    )
-    .unwrap();
     let current = v1
         .replace("version \"v1\"", "version \"v2\"")
         .replace("resource Note in Shelf", "resource Note in Folder");
-    let current = current[..current.find("readonly operation ReadNote").unwrap()].to_owned();
-    fs::write(
-        dir.join("shop.cru"),
-        format!("{current}\nmigration \"v2\" from \"v1\" {{\n    remove operation ReadNote\n}}\n"),
-    )
-    .unwrap();
+    let dir = retire_read_note("versions-reparented-same-name", v1, &current, "");
     let message = "whose parent resources have changed since (`(shelf)` then, `(folder)` now)";
     let diagnostics = generate(&lower_refused(&dir, message), &Options::default()).unwrap_err();
     assert!(diagnostics.to_string().contains(message), "{diagnostics}");
@@ -452,25 +444,11 @@ readonly operation ReadNote reads Note {
     output { body: string }
 }
 "#;
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("versions-root-reparented");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    freeze(&dir, v1);
-    fs::write(
-        dir.join("crucible.toml"),
-        format!("{MANIFEST}\n[model.baseline]\npath = \"releases/v1.json\"\n{SDK_OFF}"),
-    )
-    .unwrap();
     let current = v1
         .replace("version \"v1\"", "version \"v2\"")
         .replace("resources [Note, Folder]", "resources [Folder]")
         .replace("resource Note {", "resource Note in Folder {");
-    let current = current[..current.find("readonly operation ReadNote").unwrap()].to_owned();
-    fs::write(
-        dir.join("shop.cru"),
-        format!("{current}\nmigration \"v2\" from \"v1\" {{\n    remove operation ReadNote\n}}\n"),
-    )
-    .unwrap();
+    let dir = retire_read_note("versions-root-reparented", v1, &current, "");
     let message = "whose parent resources have changed since (`()` then, `(Folder)` now)";
     let diagnostics = generate(&lower_refused(&dir, message), &Options::default()).unwrap_err();
     assert!(diagnostics.to_string().contains(message), "{diagnostics}");
@@ -511,17 +489,6 @@ readonly operation ReadNote reads Note {
     output { body: string }
 }
 "#;
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("versions-parent-renamed");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    freeze(&dir, v1);
-    fs::write(
-        dir.join("crucible.toml"),
-        format!(
-            "{MANIFEST}\n[model.baseline]\npath = \"releases/v1.json\"\n{SDK_OFF}{SHELF_COUNT}"
-        ),
-    )
-    .unwrap();
     let current = v1
         .replace("version \"v1\"", "version \"v2\"")
         .replace("resources [Shelf]", "resources [Bookshelf]")
@@ -530,12 +497,7 @@ readonly operation ReadNote reads Note {
             "@authorizationName(\"shelf\")\nresource Bookshelf {",
         )
         .replace("resource Note in Shelf", "resource Note in Bookshelf");
-    let current = current[..current.find("readonly operation ReadNote").unwrap()].to_owned();
-    fs::write(
-        dir.join("shop.cru"),
-        format!("{current}\nmigration \"v2\" from \"v1\" {{\n    remove operation ReadNote\n}}\n"),
-    )
-    .unwrap();
+    let dir = retire_read_note("versions-parent-renamed", v1, &current, SHELF_COUNT);
     generate(&lower(&dir), &Options::default())
         .expect("a parent shape rename is not a resource move");
 }

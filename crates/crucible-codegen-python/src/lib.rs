@@ -175,10 +175,7 @@ pub fn emit_unstamped(service: &Service, options: &Options) -> Result<Vec<File>,
     ];
     // The stream names are imported into the package and client modules only
     // when an operation streams, so only then may a model not take them.
-    let streaming = service
-        .operations
-        .iter()
-        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream);
+    let streaming = crucible_codegen_common::has_streams(service);
     let stream_reserved: &[&str] = if streaming {
         &[
             "ResponseStream",

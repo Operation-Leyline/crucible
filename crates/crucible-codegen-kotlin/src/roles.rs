@@ -12,9 +12,11 @@
 use std::collections::BTreeSet;
 
 use crucible_codegen_common::permissions::{constant_symbol, upper_snake};
-use crucible_codegen_common::roles::{ClientRole, client_roles, client_scopes, custom};
+use crucible_codegen_common::roles::{
+    CatalogueValue, ClientRole, ClientScope, client_roles, client_scopes, custom,
+};
 use crucible_ir::Diagnostics;
-use crucible_ir::ir::{DocNotes, Service};
+use crucible_ir::ir::Service;
 
 use super::{File, Links, code, kdoc, kdoc_linked, literal};
 
@@ -126,17 +128,7 @@ pub(crate) fn files(service: &Service, package: &str, source: &str) -> Vec<File>
                     "The roles of {}, by the values bindings store.",
                     code(prefix)
                 ),
-                roles
-                    .iter()
-                    .map(|r| {
-                        (
-                            r.role.symbol.as_str(),
-                            r.value,
-                            r.role.docs.as_deref(),
-                            &r.role.notes,
-                        )
-                    })
-                    .collect(),
+                roles.iter().map(ClientRole::constant).collect(),
             ),
         ),
         file(
@@ -148,17 +140,7 @@ pub(crate) fn files(service: &Service, package: &str, source: &str) -> Vec<File>
                     "The scopes a role of {} is bound at, by the values bindings store.",
                     code(prefix)
                 ),
-                scopes
-                    .iter()
-                    .map(|s| {
-                        (
-                            s.scope.symbol.as_str(),
-                            s.value,
-                            s.scope.docs.as_deref(),
-                            &s.scope.notes,
-                        )
-                    })
-                    .collect(),
+                scopes.iter().map(ClientScope::constant).collect(),
             ),
         ),
         file("RoleDescription", ROLE_DESCRIPTION.to_owned()),
@@ -180,7 +162,7 @@ fn enumeration(
     links: &Links<'_>,
     name: &str,
     summary: &str,
-    values: Vec<(&str, &str, Option<&str>, &DocNotes)>,
+    values: Vec<CatalogueValue<'_>>,
 ) -> String {
     let what = name.to_ascii_lowercase();
     let mut out = kdoc(

@@ -13,6 +13,12 @@ use super::{
     Runtime, Sdk, SdkFile,
 };
 
+mod channel;
+mod docs;
+
+use channel::channel;
+use docs::docs;
+
 const TOP_KEYS: &[&str] = &[
     "schema_version",
     "model",
@@ -20,22 +26,6 @@ const TOP_KEYS: &[&str] = &[
     "defaults",
     "sdk",
     "docs",
-];
-
-/// `[docs]`'s own keys; of the common keys it takes [`DOCS_COMMON_KEYS`].
-const DOCS_KEYS: &[&str] = &[
-    "package", "audience", "schemas", "openapi", "endpoint", "out", "version", "channel",
-];
-
-/// The common keys a reference package has a use for. The others describe
-/// a client package (a README it ships, its authors, its keywords).
-const DOCS_COMMON_KEYS: &[&str] = &[
-    "provenance",
-    "description",
-    "repository",
-    "homepage",
-    "license",
-    "private",
 ];
 
 /// The common keys: `[defaults]` holds only these, and every SDK takes them.
@@ -270,98 +260,35 @@ pub(super) fn parse(path: &Path, text: &str) -> Result<SdkFile, Errors> {
     })
 }
 
-/// `[docs]`: the API reference package (docs/sdk-releases.md, "Release the
-/// API reference").
-fn docs(context: &mut Context<'_>, table: &Table, defaults: &Common) -> Option<Docs> {
-    let at = |key: &str| format!("docs.{key}");
-    for key in table.keys() {
-        let key = key.as_str();
-        if COMMON_KEYS.contains(&key) && !DOCS_COMMON_KEYS.contains(&key) {
-            context.error(
-                &at(key),
-                format!("the reference package takes no `{key}`; it describes a client package"),
-            );
-        } else if !DOCS_KEYS.contains(&key) && !DOCS_COMMON_KEYS.contains(&key) {
-            context.error(&at(key), "unknown key");
-        }
-    }
-    let package = match table.get("package") {
-        Some(value) => string(context, &at("package"), value).filter(|name| {
-            let valid = npm_name(name);
-            if !valid {
-                context.error(
-                    &at("package"),
-                    format!("{name:?} is not an npm package name such as \"@scope/api-reference\""),
-                );
-            }
-            valid
-        }),
-        None => {
-            context.error(
-                "docs",
-                "set `package`: the npm package the reference is released as",
-            );
-            None
-        }
-    };
-    let audience = match table.get("audience") {
+fn audience(context: &mut Context<'_>, table: &Table, key: &str) -> crucible_ir::Audience {
+    match table.get("audience") {
         None => crucible_ir::Audience::External,
-        Some(value) => match string(context, &at("audience"), value).as_deref() {
+        Some(value) => match string(context, key, value).as_deref() {
             Some("internal") => crucible_ir::Audience::Internal,
             Some("external") | None => crucible_ir::Audience::External,
             Some(other) => {
                 context.error(
-                    &at("audience"),
+                    key,
                     format!("{other:?} is not \"external\" or \"internal\""),
                 );
                 crucible_ir::Audience::External
             }
         },
-    };
-    let schemas = match table.get("schemas") {
-        None => DocsSchemas::Inline,
-        Some(value) => match string(context, &at("schemas"), value).as_deref() {
-            Some("shared") => DocsSchemas::Shared,
-            Some("omit") => DocsSchemas::Omit,
-            Some("inline") | None => DocsSchemas::Inline,
-            Some(other) => {
-                context.error(
-                    &at("schemas"),
-                    format!("{other:?} is not \"inline\", \"shared\" or \"omit\""),
-                );
-                DocsSchemas::Inline
-            }
-        },
-    };
-    let openapi = table
-        .get("openapi")
-        .and_then(|value| boolean(context, &at("openapi"), value))
-        .unwrap_or(false);
-    // The server URL the OpenAPI document names: published, so it carries
-    // no credential, like an SDK's endpoint.
-    let endpoint = table
-        .get("endpoint")
-        .and_then(|value| string(context, &at("endpoint"), value))
-        .filter(
-            |endpoint| match crucible_codegen_common::metadata::url_problem(endpoint) {
-                Some(problem) => {
-                    context.error(&at("endpoint"), problem);
-                    false
-                }
-                None => true,
-            },
-        );
-    if table.contains_key("endpoint") && !openapi {
-        context.error(
-            &at("endpoint"),
-            "names the server of openapi.json; set `openapi = true` with it",
-        );
     }
+}
+
+/// Both package kinds require an output path and accept a plain three-part version floor.
+fn output(
+    context: &mut Context<'_>,
+    table: &Table,
+    section: &str,
+) -> (Option<String>, Option<String>) {
+    let at = |key: &str| format!("{section}.{key}");
     let out = match table.get("out") {
         Some(value) => path_value(context, &at("out"), value),
         None => {
             context.error(
-                "docs",
+                section,
                 "set `out`: where `crucible sdk generate` writes the package",
             );
             None
@@ -383,86 +310,7 @@ fn docs(context: &mut Context<'_>, table: &Table, defaults: &Common) -> Option<D
             }
             plain
         });
-    let channel = table
-        .get("channel")
-        .and_then(|value| channel(context, &at("channel"), value, None))
-        .filter(|channel| {
-            let npm = matches!(channel, Channel::Npm { .. });
-            if !npm {
-                context.error(
-                    &at("channel"),
-                    "the reference is released as an npm package: name an `npm` registry",
-                );
-            }
-            npm
-        });
-    let metadata = merge(common(context, "docs", table), defaults.clone());
-    // As for an SDK: private or internal content never defaults to, or
-    // reaches, a public registry.
-    if metadata.private {
-        match &channel {
-            None if !table.contains_key("channel") => context.error(
-                &at("channel"),
-                "a private reference names its channel, so it never reaches a public registry by default",
-            ),
-            Some(channel) if channel.is_public() => context.error(
-                &at("channel"),
-                "a private reference never goes to a public registry",
-            ),
-            Some(Channel::Npm {
-                access: Some(access),
-                ..
-            }) if access == "public" => context.error(
-                &at("channel.access"),
-                "a private reference is never published with npm access \"public\"",
-            ),
-            _ => {}
-        }
-    }
-    if audience == crucible_ir::Audience::Internal
-        && channel.as_ref().is_some_and(Channel::is_public)
-    {
-        context.error(
-            &at("channel"),
-            "an internal-audience reference never goes to a public registry",
-        );
-    }
-    Some(Docs {
-        package: package?,
-        audience,
-        schemas,
-        out: out?,
-        version,
-        openapi,
-        endpoint,
-        description: metadata.description,
-        repository: metadata.repository,
-        homepage: metadata.homepage,
-        license: metadata.license,
-        private: metadata.private,
-        provenance: metadata.provenance,
-        channel,
-    })
-}
-
-/// An npm package name: `name` or `@scope/name`, each part lowercase
-/// letters, digits, `-`, `.` and `_`, starting with a letter or digit.
-fn npm_name(name: &str) -> bool {
-    let part = |part: &str| {
-        part.bytes()
-            .next()
-            .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
-            && part.bytes().all(|byte| {
-                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-._".contains(&byte)
-            })
-    };
-    name.len() <= 214
-        && match name.strip_prefix('@') {
-            Some(scoped) => scoped
-                .split_once('/')
-                .is_some_and(|(scope, name)| part(scope) && part(name)),
-            None => part(name),
-        }
+    (out, version)
 }
 
 fn sdk(context: &mut Context<'_>, name: &str, table: &Table, defaults: &Common) -> Option<Sdk> {
@@ -531,21 +379,7 @@ fn sdk(context: &mut Context<'_>, name: &str, table: &Table, defaults: &Common) 
             }
         }
     }
-    let audience = match table.get("audience") {
-        None => crucible_ir::Audience::External,
-        Some(value) => match string(context, &at("audience"), value).as_deref() {
-            Some("external") => crucible_ir::Audience::External,
-            Some("internal") => crucible_ir::Audience::Internal,
-            Some(other) => {
-                context.error(
-                    &at("audience"),
-                    format!("{other:?} is not \"external\" or \"internal\""),
-                );
-                crucible_ir::Audience::External
-            }
-            None => crucible_ir::Audience::External,
-        },
-    };
+    let audience = audience(context, table, &at("audience"));
     // The release this SDK is a line of (decision 76). Whether the model
     // serves it is the generator's to say, against the chain it lowers.
     let api_version = table
@@ -563,32 +397,7 @@ fn sdk(context: &mut Context<'_>, name: &str, table: &Table, defaults: &Common) 
             }
             valid
         });
-    let out = match table.get("out") {
-        Some(value) => path_value(context, &at("out"), value),
-        None => {
-            context.error(
-                &format!("sdk.{name}"),
-                "set `out`: where `crucible sdk generate` writes the package",
-            );
-            None
-        }
-    };
-    let version = table
-        .get("version")
-        .and_then(|value| string(context, &at("version"), value))
-        .filter(|version| {
-            let plain = version.split('.').count() == 3
-                && version
-                    .split('.')
-                    .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()));
-            if !plain {
-                context.error(
-                    &at("version"),
-                    format!("{version:?} is not a version floor such as \"0.2.0\""),
-                );
-            }
-            plain
-        });
+    let (out, version) = output(context, table, &format!("sdk.{name}"));
     let test = match table.get("test") {
         None => Vec::new(),
         Some(Value::Array(commands)) => commands
@@ -906,163 +715,6 @@ fn merge(own: Common, defaults: Common) -> Metadata {
             .or(defaults.provenance)
             .unwrap_or(Provenance::Full),
     }
-}
-
-fn channel(
-    context: &mut Context<'_>,
-    at: &str,
-    value: &Value,
-    language: Option<Language>,
-) -> Option<Channel> {
-    let Value::Table(table) = value else {
-        context.error(
-            at,
-            "must be a table such as { git = \"..\" } or { npm = \"..\" }",
-        );
-        return None;
-    };
-    let kinds: Vec<&str> = ["npm", "git", "cargo", "pypi"]
-        .into_iter()
-        .filter(|kind| table.contains_key(*kind))
-        .collect();
-    let [kind] = kinds.as_slice() else {
-        context.error(at, "names exactly one of `npm`, `git`, `cargo` or `pypi`");
-        return None;
-    };
-    let allowed: &[&str] = match *kind {
-        "npm" => &["npm", "access", "dist_tag"],
-        "pypi" => &["pypi"],
-        "git" => &["git", "install_url", "branch", "path", "tag", "adopt"],
-        "cargo" => &["cargo"],
-        _ => unreachable!("known channel kind"),
-    };
-    for key in table.keys().filter(|key| !allowed.contains(&key.as_str())) {
-        context.error(
-            &format!("{at}.{key}"),
-            format!("a {kind} channel takes no `{key}`"),
-        );
-    }
-    let optional = |context: &mut Context<'_>, key: &str| {
-        table
-            .get(key)
-            .and_then(|value| string(context, &format!("{at}.{key}"), value))
-    };
-    // Every problem is reported before giving up on the channel.
-    let mut valid = true;
-    let url = string(context, &format!("{at}.{kind}"), &table[*kind]);
-    if *kind == "cargo" {
-        let registry = url?;
-        if language.is_some_and(|language| language != Language::Rust) {
-            context.error(
-                &format!("{at}.cargo"),
-                "a Cargo channel publishes Rust SDKs",
-            );
-        }
-        if let Some(problem) =
-            crucible_codegen_common::metadata::cargo_registry_name_problem(&registry)
-        {
-            context.error(&format!("{at}.cargo"), problem);
-            return None;
-        }
-        return Some(Channel::Cargo { registry });
-    }
-    if *kind == "pypi" {
-        let url = url?;
-        if language.is_some_and(|language| language != Language::Python) {
-            context.error(at, "a PyPI channel publishes Python SDKs");
-        }
-        let problems = [
-            crucible_codegen_common::metadata::url_problem(&url),
-            crucible_codegen_common::metadata::pypi_url_problem(&url),
-        ];
-        for problem in problems.into_iter().flatten() {
-            context.error(&format!("{at}.pypi"), problem);
-            valid = false;
-        }
-        return valid.then_some(Channel::Pypi { url });
-    }
-    if *kind == "npm" {
-        if let Some(language) = language
-            && language != Language::Ts
-        {
-            context.error(
-                &format!("{at}.npm"),
-                format!(
-                    "an npm channel publishes TypeScript SDKs, not {}",
-                    language.display()
-                ),
-            );
-        }
-        // A registry is an http(s) URL without credentials.
-        if let Some(problem) = url
-            .as_deref()
-            .and_then(crucible_codegen_common::metadata::url_problem)
-        {
-            context.error(&format!("{at}.npm"), problem);
-            valid = false;
-        }
-        let access = optional(context, "access");
-        if let Some(access) = &access
-            && !matches!(access.as_str(), "public" | "restricted")
-        {
-            context.error(
-                &format!("{at}.access"),
-                format!("{access:?} is not \"public\" or \"restricted\""),
-            );
-        }
-        let dist_tag = optional(context, "dist_tag").unwrap_or_else(|| "latest".into());
-        let url = url?;
-        return valid.then_some(Channel::Npm {
-            url,
-            access,
-            dist_tag,
-        });
-    }
-    if let Some(problem) = url
-        .as_deref()
-        .and_then(crucible_codegen_common::metadata::credential_problem)
-    {
-        context.error(&format!("{at}.git"), problem);
-        valid = false;
-    }
-    let install_url = optional(context, "install_url");
-    if let Some(problem) = install_url
-        .as_deref()
-        .and_then(crucible_codegen_common::metadata::url_problem)
-    {
-        context.error(&format!("{at}.install_url"), problem);
-        valid = false;
-    }
-    // The distribution repository's root is `.`; anything else stays inside it.
-    let path = match table.get("path") {
-        Some(Value::String(path)) if path == "." => Some(".".into()),
-        Some(value) => path_value(context, &format!("{at}.path"), value),
-        None => Some(".".into()),
-    };
-    let tag = optional(context, "tag").unwrap_or_else(|| "v{version}".into());
-    if !tag.contains("{version}") {
-        context.error(
-            &format!("{at}.tag"),
-            format!("{tag:?} has no {{version}}, so every release would take the same tag"),
-        );
-    }
-    let adopt = table
-        .get("adopt")
-        .and_then(|value| list(context, &format!("{at}.adopt"), value))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|path| path_ok(context, &format!("{at}.adopt"), path))
-        .collect();
-    let branch = optional(context, "branch").unwrap_or_else(|| "main".into());
-    let (url, path) = (url?, path?);
-    valid.then_some(Channel::Git {
-        url,
-        install_url,
-        branch,
-        path,
-        tag,
-        adopt,
-    })
 }
 
 fn valid_name(name: &str) -> bool {

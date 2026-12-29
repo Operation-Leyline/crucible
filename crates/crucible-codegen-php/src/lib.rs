@@ -8,6 +8,7 @@ mod roles;
 mod snippet;
 mod surface;
 
+use crucible_codegen_common::has_streams;
 use crucible_ir::{
     Diagnostics,
     ir::{Operation, Service, Shape},
@@ -183,13 +184,6 @@ pub fn capabilities() -> crucible_ir::Capabilities {
     ])
 }
 
-fn has_streams(service: &Service) -> bool {
-    service
-        .operations
-        .iter()
-        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
-}
-
 pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnostics> {
     service.require_capabilities(&capabilities())?;
     crucible_codegen_common::check_service_exception_name(service)?;
@@ -225,11 +219,12 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         "autoload":autoload
     }))
     .expect("manifest");
-    let provenance = serde_json::to_string_pretty(&serde_json::json!({
-        "generatorVersion":env!("CARGO_PKG_VERSION"), "service":service.id.to_string(),
-        "serviceVersion":service.version, "packageVersion":options.package_version,
-        "schemaSha256":format!("{:x}", Sha256::digest(schema.as_bytes()))
-    }))
+    let provenance = crucible_codegen_common::provenance::legacy_record(
+        service,
+        env!("CARGO_PKG_VERSION"),
+        Some(&options.package_version),
+        format!("{:x}", Sha256::digest(schema.as_bytes())),
+    )
     .expect("provenance");
     let mut files = models::emit(service, &options.namespace);
     for (path, contents) in [

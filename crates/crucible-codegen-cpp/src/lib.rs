@@ -267,10 +267,16 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         names::field,
     ))
     .expect("schema");
-    files.push(File {path:"crucible.json".into(),contents:serde_json::to_string_pretty(&serde_json::json!({
-        "generatorVersion":env!("CARGO_PKG_VERSION"), "service":service.id.to_string(),"serviceVersion":service.version,
-        "packageVersion":options.package_version,"schemaSha256":format!("{:x}",Sha256::digest(schema.as_bytes()))
-    })).expect("manifest")});
+    files.push(File {
+        path: "crucible.json".into(),
+        contents: crucible_codegen_common::provenance::legacy_record(
+            service,
+            env!("CARGO_PKG_VERSION"),
+            Some(&options.package_version),
+            format!("{:x}", Sha256::digest(schema.as_bytes())),
+        )
+        .expect("manifest"),
+    });
     files.push(File {path:format!("include/{package}/schema.hpp"),contents:format!("#pragma once\n#include \"runtime/codec.hpp\"\nnamespace {} {{ const runtime::Schema& schema(); }}\n",options.namespace)});
     // MSVC bounds individual string literals; join bounded chunks once at initialization.
     let characters: Vec<_> = schema.chars().collect();

@@ -93,12 +93,7 @@ pub fn emit_client_package(
     .into_iter()
     .filter(|name| !declared.contains(*name))
     .collect();
-    if service
-        .operations
-        .iter()
-        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
-        && !declared.contains("ResponseStream")
-    {
+    if crucible_codegen_common::has_streams(service) && !declared.contains("ResponseStream") {
         exports.push("ResponseStream");
     }
     // Always expose the complete runtime under a namespace. Top-level shortcuts

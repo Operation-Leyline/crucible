@@ -959,21 +959,9 @@ fn rpc_metadata_examples_and_shapes_match_reviewed_goldens() {
     golden("catalog-internal", CATALOG, Audience::Internal);
 }
 
-/// The typed permissions fixture, a `.cru` package; `edit` rewrites its
-/// source first.
-fn leyline_with(edit: impl Fn(String) -> String) -> crucible_ir::ir::Service {
-    let dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/permissions");
-    let mut package = crucible_lang::load_package(&dir).unwrap();
-    for file in &mut package.files {
-        file.text = edit(std::mem::take(&mut file.text));
-    }
-    let compiled = crucible_lang::compile(&package, None);
-    let rendered = compiled.render();
-    compiled
-        .service
-        .unwrap_or_else(|| panic!("the fixture compiles:\n{rendered}"))
-}
+#[path = "../../../tests/conformance/permission_fixture.rs"]
+mod permission_fixture;
+use permission_fixture::leyline_with;
 
 fn leyline() -> crucible_ir::ir::Service {
     leyline_with(|text| text)
