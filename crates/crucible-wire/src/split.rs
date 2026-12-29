@@ -244,6 +244,104 @@ fn not_a_structure() -> serde_json::Error {
     ser::Error::custom("an output with header members is a structure")
 }
 
+// Both serializers unwrap newtypes and reject the same scalar, sequence,
+// tuple and variant forms. Their accepted forms and error messages differ.
+macro_rules! common_serializer_methods {
+    ($error:ident) => {
+        fn serialize_bool(self, _: bool) -> serde_json::Result<()> {
+            Err($error())
+        }
+        fn serialize_i8(self, _: i8) -> serde_json::Result<()> {
+            Err($error())
+        }
+        fn serialize_i16(self, _: i16) -> serde_json::Result<()> {
+            Err($error())
+        }
+        fn serialize_i32(self, _: i32) -> serde_json::Result<()> {
+            Err($error())
+        }
+        fn serialize_i64(self, _: i64) -> serde_json::Result<()> {
+            Err($error())
+        }
+        fn serialize_u8(self, _: u8) -> serde_json::Result<()> {
+            Err($error())
+        }
+        fn serialize_u16(self, _: u16) -> serde_json::Result<()> {
+            Err($error())
+        }
+        fn serialize_u32(self, _: u32) -> serde_json::Result<()> {
+            Err($error())
+        }
+        fn serialize_u64(self, _: u64) -> serde_json::Result<()> {
+            Err($error())
+        }
+        fn serialize_f32(self, _: f32) -> serde_json::Result<()> {
+            Err($error())
+        }
+        fn serialize_f64(self, _: f64) -> serde_json::Result<()> {
+            Err($error())
+        }
+        fn serialize_char(self, _: char) -> serde_json::Result<()> {
+            Err($error())
+        }
+        fn serialize_unit_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+        ) -> serde_json::Result<()> {
+            Err($error())
+        }
+        fn serialize_newtype_struct<T: Serialize + ?Sized>(
+            self,
+            _: &'static str,
+            value: &T,
+        ) -> serde_json::Result<()> {
+            value.serialize(self)
+        }
+        fn serialize_newtype_variant<T: Serialize + ?Sized>(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: &T,
+        ) -> serde_json::Result<()> {
+            Err($error())
+        }
+        fn serialize_seq(self, _: Option<usize>) -> serde_json::Result<Self::SerializeSeq> {
+            Err($error())
+        }
+        fn serialize_tuple(self, _: usize) -> serde_json::Result<Self::SerializeTuple> {
+            Err($error())
+        }
+        fn serialize_tuple_struct(
+            self,
+            _: &'static str,
+            _: usize,
+        ) -> serde_json::Result<Self::SerializeTupleStruct> {
+            Err($error())
+        }
+        fn serialize_tuple_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: usize,
+        ) -> serde_json::Result<Self::SerializeTupleVariant> {
+            Err($error())
+        }
+        fn serialize_struct_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: usize,
+        ) -> serde_json::Result<Self::SerializeStructVariant> {
+            Err($error())
+        }
+    };
+}
+
 impl<'s> Serializer for Split<'s> {
     type Ok = ();
     type Error = serde_json::Error;
@@ -254,6 +352,8 @@ impl<'s> Serializer for Split<'s> {
     type SerializeMap = Entries<'s>;
     type SerializeStruct = Fields<'s>;
     type SerializeStructVariant = Impossible<(), serde_json::Error>;
+
+    common_serializer_methods!(not_a_structure);
 
     fn serialize_struct(self, _: &'static str, _: usize) -> serde_json::Result<Fields<'s>> {
         if !self.payload {
@@ -272,42 +372,6 @@ impl<'s> Serializer for Split<'s> {
         Ok(())
     }
 
-    fn serialize_bool(self, _: bool) -> serde_json::Result<()> {
-        Err(not_a_structure())
-    }
-    fn serialize_i8(self, _: i8) -> serde_json::Result<()> {
-        Err(not_a_structure())
-    }
-    fn serialize_i16(self, _: i16) -> serde_json::Result<()> {
-        Err(not_a_structure())
-    }
-    fn serialize_i32(self, _: i32) -> serde_json::Result<()> {
-        Err(not_a_structure())
-    }
-    fn serialize_i64(self, _: i64) -> serde_json::Result<()> {
-        Err(not_a_structure())
-    }
-    fn serialize_u8(self, _: u8) -> serde_json::Result<()> {
-        Err(not_a_structure())
-    }
-    fn serialize_u16(self, _: u16) -> serde_json::Result<()> {
-        Err(not_a_structure())
-    }
-    fn serialize_u32(self, _: u32) -> serde_json::Result<()> {
-        Err(not_a_structure())
-    }
-    fn serialize_u64(self, _: u64) -> serde_json::Result<()> {
-        Err(not_a_structure())
-    }
-    fn serialize_f32(self, _: f32) -> serde_json::Result<()> {
-        Err(not_a_structure())
-    }
-    fn serialize_f64(self, _: f64) -> serde_json::Result<()> {
-        Err(not_a_structure())
-    }
-    fn serialize_char(self, _: char) -> serde_json::Result<()> {
-        Err(not_a_structure())
-    }
     fn serialize_str(self, _: &str) -> serde_json::Result<()> {
         Err(not_a_structure())
     }
@@ -323,52 +387,6 @@ impl<'s> Serializer for Split<'s> {
     fn serialize_unit_struct(self, _: &'static str) -> serde_json::Result<()> {
         self.serialize_unit()
     }
-    fn serialize_unit_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-    ) -> serde_json::Result<()> {
-        Err(not_a_structure())
-    }
-    fn serialize_newtype_struct<T: Serialize + ?Sized>(
-        self,
-        _: &'static str,
-        value: &T,
-    ) -> serde_json::Result<()> {
-        value.serialize(self)
-    }
-    fn serialize_newtype_variant<T: Serialize + ?Sized>(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: &T,
-    ) -> serde_json::Result<()> {
-        Err(not_a_structure())
-    }
-    fn serialize_seq(self, _: Option<usize>) -> serde_json::Result<Self::SerializeSeq> {
-        Err(not_a_structure())
-    }
-    fn serialize_tuple(self, _: usize) -> serde_json::Result<Self::SerializeTuple> {
-        Err(not_a_structure())
-    }
-    fn serialize_tuple_struct(
-        self,
-        _: &'static str,
-        _: usize,
-    ) -> serde_json::Result<Self::SerializeTupleStruct> {
-        Err(not_a_structure())
-    }
-    fn serialize_tuple_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> serde_json::Result<Self::SerializeTupleVariant> {
-        Err(not_a_structure())
-    }
     fn serialize_map(self, _: Option<usize>) -> serde_json::Result<Self::SerializeMap> {
         if !self.payload {
             self.out.push(b'{');
@@ -380,15 +398,6 @@ impl<'s> Serializer for Split<'s> {
             },
             key: None,
         })
-    }
-    fn serialize_struct_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> serde_json::Result<Self::SerializeStructVariant> {
-        Err(not_a_structure())
     }
 }
 
@@ -414,6 +423,8 @@ impl Serializer for Raw<'_> {
     type SerializeStruct = Impossible<(), serde_json::Error>;
     type SerializeStructVariant = Impossible<(), serde_json::Error>;
 
+    common_serializer_methods!(not_a_blob);
+
     fn is_human_readable(&self) -> bool {
         false
     }
@@ -436,90 +447,8 @@ impl Serializer for Raw<'_> {
     fn serialize_unit(self) -> serde_json::Result<()> {
         Ok(())
     }
-    fn serialize_newtype_struct<T: Serialize + ?Sized>(
-        self,
-        _: &'static str,
-        value: &T,
-    ) -> serde_json::Result<()> {
-        value.serialize(self)
-    }
 
-    fn serialize_bool(self, _: bool) -> serde_json::Result<()> {
-        Err(not_a_blob())
-    }
-    fn serialize_i8(self, _: i8) -> serde_json::Result<()> {
-        Err(not_a_blob())
-    }
-    fn serialize_i16(self, _: i16) -> serde_json::Result<()> {
-        Err(not_a_blob())
-    }
-    fn serialize_i32(self, _: i32) -> serde_json::Result<()> {
-        Err(not_a_blob())
-    }
-    fn serialize_i64(self, _: i64) -> serde_json::Result<()> {
-        Err(not_a_blob())
-    }
-    fn serialize_u8(self, _: u8) -> serde_json::Result<()> {
-        Err(not_a_blob())
-    }
-    fn serialize_u16(self, _: u16) -> serde_json::Result<()> {
-        Err(not_a_blob())
-    }
-    fn serialize_u32(self, _: u32) -> serde_json::Result<()> {
-        Err(not_a_blob())
-    }
-    fn serialize_u64(self, _: u64) -> serde_json::Result<()> {
-        Err(not_a_blob())
-    }
-    fn serialize_f32(self, _: f32) -> serde_json::Result<()> {
-        Err(not_a_blob())
-    }
-    fn serialize_f64(self, _: f64) -> serde_json::Result<()> {
-        Err(not_a_blob())
-    }
-    fn serialize_char(self, _: char) -> serde_json::Result<()> {
-        Err(not_a_blob())
-    }
     fn serialize_unit_struct(self, _: &'static str) -> serde_json::Result<()> {
-        Err(not_a_blob())
-    }
-    fn serialize_unit_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-    ) -> serde_json::Result<()> {
-        Err(not_a_blob())
-    }
-    fn serialize_newtype_variant<T: Serialize + ?Sized>(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: &T,
-    ) -> serde_json::Result<()> {
-        Err(not_a_blob())
-    }
-    fn serialize_seq(self, _: Option<usize>) -> serde_json::Result<Self::SerializeSeq> {
-        Err(not_a_blob())
-    }
-    fn serialize_tuple(self, _: usize) -> serde_json::Result<Self::SerializeTuple> {
-        Err(not_a_blob())
-    }
-    fn serialize_tuple_struct(
-        self,
-        _: &'static str,
-        _: usize,
-    ) -> serde_json::Result<Self::SerializeTupleStruct> {
-        Err(not_a_blob())
-    }
-    fn serialize_tuple_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> serde_json::Result<Self::SerializeTupleVariant> {
         Err(not_a_blob())
     }
     fn serialize_map(self, _: Option<usize>) -> serde_json::Result<Self::SerializeMap> {
@@ -530,15 +459,6 @@ impl Serializer for Raw<'_> {
         _: &'static str,
         _: usize,
     ) -> serde_json::Result<Self::SerializeStruct> {
-        Err(not_a_blob())
-    }
-    fn serialize_struct_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> serde_json::Result<Self::SerializeStructVariant> {
         Err(not_a_blob())
     }
 }
