@@ -160,7 +160,7 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
     crucible_codegen_common::check_service_exception_name(service)?;
     let mut diagnostics = Diagnostics::default();
     let client_name = client_name(service);
-    let streaming = stream::supported(service);
+    let streaming = crucible_codegen_common::has_streams(service);
     if service.version.contains('\0')
         || options
             .endpoint

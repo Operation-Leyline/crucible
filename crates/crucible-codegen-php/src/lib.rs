@@ -8,6 +8,7 @@ mod roles;
 mod snippet;
 mod surface;
 
+use crucible_codegen_common::has_streams;
 use crucible_ir::{
     Diagnostics,
     ir::{Operation, Service, Shape},
@@ -181,13 +182,6 @@ pub fn capabilities() -> crucible_ir::Capabilities {
         Feature::Clearable,
         Feature::ServerStreaming,
     ])
-}
-
-fn has_streams(service: &Service) -> bool {
-    service
-        .operations
-        .iter()
-        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
 }
 
 pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnostics> {

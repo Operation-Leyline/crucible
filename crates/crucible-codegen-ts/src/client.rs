@@ -79,17 +79,11 @@ pub(crate) fn emit(service: &Service, options: &Options, links: &Links<'_>) -> S
         "import {{ {} }} from \"./runtime.js\";\n",
         runtime.join(", ")
     ));
-    header.push_str(
-        if service
-            .operations
-            .iter()
-            .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
-        {
-            "import type { ClientConfig, RequestOptions, ResponseStream } from \"./runtime.js\";\n"
-        } else {
-            "import type { ClientConfig, RequestOptions } from \"./runtime.js\";\n"
-        },
-    );
+    header.push_str(if crucible_codegen_common::has_streams(service) {
+        "import type { ClientConfig, RequestOptions, ResponseStream } from \"./runtime.js\";\n"
+    } else {
+        "import type { ClientConfig, RequestOptions } from \"./runtime.js\";\n"
+    });
     if out.contains("m.") {
         header.push_str("import type * as m from \"./models.js\";\n");
     }

@@ -454,11 +454,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
          Transport failures raise `NetworkError`; an exhausted `timeout` raises `TimeoutError`.",
         crucible_codegen_common::service_exception_name(service)
     );
-    if service
-        .operations
-        .iter()
-        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
-    {
+    if crucible_codegen_common::has_streams(service) {
         guide.streaming = "Streaming calls return ResponseStream[Item] or AsyncResponseStream[Item]. Use with/async with, or close/aclose, even before the first read. Cancellation events and the total timeout stay active between reads; streams never replay after successful headers. Sync streams own an async HTTPX transport and a demand-driven worker thread; when supplying http=, also supply stream_http_factory for a fresh owned AsyncClient. Streams request identity encoding and refuse encoded success responses; opening errors support bounded gzip/deflate decoding. max_stream_event_bytes bounds each frame and opening error body (default 1 MiB, minimum 256). Malformed profiles raise StreamProtocolError.".to_owned();
     }
     guide.retries = "Pass `max_attempts=` to the client to change the attempt limit (3, the \

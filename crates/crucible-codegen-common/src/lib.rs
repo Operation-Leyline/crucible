@@ -123,6 +123,14 @@ pub fn check_service_exception_name(service: &Service) -> Result<(), crucible_ir
     }
 }
 
+/// Whether any operation in the projected service returns a response stream.
+pub fn has_streams(service: &Service) -> bool {
+    service
+        .operations
+        .iter()
+        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
+}
+
 /// Validate bindings for streaming transports that require identity encoding.
 pub fn check_streaming_encoding_bindings(
     service: &Service,

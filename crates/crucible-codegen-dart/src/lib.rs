@@ -10,6 +10,7 @@ mod permissions;
 mod roles;
 mod snippet;
 mod surface;
+use crucible_codegen_common::has_streams;
 use crucible_ir::Diagnostics;
 use crucible_ir::ShapeId;
 use crucible_ir::ir::{Operation, Service, Shape, SimpleKind};
@@ -379,13 +380,6 @@ fn diagnose(service: &Service, options: &Options) -> Diagnostics {
         }
     }
     result
-}
-
-fn has_streams(service: &Service) -> bool {
-    service
-        .operations
-        .iter()
-        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
 }
 
 pub fn capabilities() -> crucible_ir::Capabilities {

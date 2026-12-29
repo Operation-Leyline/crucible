@@ -838,11 +838,7 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
         .clone()
         .or_else(|| service.title.clone())
         .unwrap_or_else(|| format!("Client for the `{}` service.", service.id.name()));
-    let operation_forms = if service
-        .operations
-        .iter()
-        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
-    {
+    let operation_forms = if crucible_codegen_common::has_streams(service) {
         "Buffered operations have asynchronous and blocking forms. Streaming operations open asynchronously and return a ResponseStream for native asynchronous iteration; dispose it even before enumeration. Failures surface as modeled errors, the service exception for any other error response, or a NetworkError when no response arrived."
     } else {
         "Every operation has an asynchronous form returning a Task and a blocking form that runs it on the thread pool. Failures surface as modeled errors, the service exception for any other error response, or a NetworkError when no response arrived."

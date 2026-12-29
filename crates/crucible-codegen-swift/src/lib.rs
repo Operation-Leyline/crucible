@@ -8,6 +8,7 @@ mod roles;
 mod snippet;
 mod surface;
 
+use crucible_codegen_common::has_streams;
 use crucible_ir::ir::{Operation, Service, Shape, SimpleKind};
 use crucible_ir::{Diagnostics, ShapeId};
 use sha2::{Digest, Sha256};
@@ -419,13 +420,6 @@ const STREAM_RUNTIME_TYPES: [&str; 6] = [
     "StreamClaim",
     "StreamCursor",
 ];
-
-fn has_streams(service: &Service) -> bool {
-    service
-        .operations
-        .iter()
-        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
-}
 
 pub fn capabilities() -> crucible_ir::Capabilities {
     use crucible_ir::Feature;

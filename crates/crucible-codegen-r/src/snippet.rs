@@ -534,7 +534,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
     guide.retries = "Set `max_attempts` in `client_config()` to change the attempt limit (3, \
         the first included); `max_attempts = 1` turns retries off."
         .to_owned();
-    if crate::stream::supported(service) {
+    if crucible_codegen_common::has_streams(service) {
         guide.install.insert(
             0,
             "# Streaming requires libcurl 7.54 or later with asynchronous DNS. Source installation requires its development files and GNU make.".into(),

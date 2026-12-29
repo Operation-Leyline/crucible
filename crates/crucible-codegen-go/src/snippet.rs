@@ -761,11 +761,7 @@ pub(crate) fn guide(service: &Service, options: &Options) -> Guide {
          `*{alias}.NetworkError`, and cancellation and deadlines keep their context errors.",
         exception = exported(&crucible_codegen_common::service_exception_name(service)),
     );
-    if service
-        .operations
-        .iter()
-        .any(|op| op.response_mode == crucible_ir::ir::ResponseMode::ServerStream)
-    {
+    if crucible_codegen_common::has_streams(service) {
         guide.streaming = "Streaming calls return *ResponseStream[Item]. Always defer Close; Next, Value and Err consume it on demand. The caller context and total timeout remain active through body consumption, including idle time before the first read. Closing releases only that response. Successful headers are never replayed. Config.MaxStreamEventBytes bounds frames and opening error bodies (default 1 MiB, minimum 256). Invalid profiles report *StreamProtocolError.".to_owned();
     }
     guide.retries = format!(
