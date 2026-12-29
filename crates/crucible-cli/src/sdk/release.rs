@@ -27,6 +27,7 @@ use crucible_sdk_release::{
 };
 
 use super::lockfile::Reconciled;
+use super::lower;
 
 /// The TypeScript compiler a release build pins, whatever range the
 /// package's `devDependencies` allow: `tsc` output varies by version.
@@ -109,22 +110,6 @@ impl PlanArgs {
             Err(errors.join("\n"))
         }
     }
-}
-
-/// The model, lowered once with every capability; each SDK projects its
-/// audience from it.
-fn lower(file: &SdkFile) -> Result<Service, String> {
-    let source = crate::Source {
-        model: file.join(&file.model),
-        service: file
-            .service
-            .as_ref()
-            .map(|id| id.parse().expect("the resolver checked the service ID")),
-        // Each SDK selects its own release from the current model.
-        api_version: None,
-    };
-    let all = crucible_ir::Capabilities::new(crucible_ir::Feature::ALL.iter().copied());
-    crate::lower_with_capabilities(&source, &all)
 }
 
 /// The channel, as `crucible-sdk-release` opens it.
