@@ -53,15 +53,7 @@ fn walk(
     recursive: &mut bool,
 ) {
     if shape == target {
-        out.push(
-            path.iter()
-                .map(|step| match step {
-                    Step::Field(name) => Step::Field(name.clone()),
-                    Step::Items => Step::Items,
-                    Step::Values => Step::Values,
-                })
-                .collect(),
-        );
+        out.push(path.clone());
     }
     if stack.contains(shape) {
         if reaches(service, shape, target, &mut BTreeSet::new()) {

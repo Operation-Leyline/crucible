@@ -18,6 +18,22 @@ struct Item {
     fill: bool,
 }
 
+impl Item {
+    fn hook(at: Vec<Step>, key: &str) -> Self {
+        let text = format!(
+            "Transform::Hook {{ at: {}, hook: {} }}",
+            segs(&at),
+            literal(key)
+        );
+        Self {
+            at,
+            text,
+            hook: true,
+            fill: false,
+        }
+    }
+}
+
 /// Generated code and whether the typed plan contains no conversion work.
 pub(super) struct ConversionPlan {
     pub(super) code: String,
@@ -600,17 +616,7 @@ pub(super) fn conversion(
                             diagnostics,
                         );
                         for at in ups {
-                            let text = format!(
-                                "Transform::Hook {{ at: {}, hook: {} }}",
-                                segs(&at),
-                                literal(&key)
-                            );
-                            upgrade.push(Item {
-                                at,
-                                text,
-                                hook: true,
-                                fill: false,
-                            });
+                            upgrade.push(Item::hook(at, &key));
                         }
                     }
                     let downs = places(
@@ -638,17 +644,7 @@ pub(super) fn conversion(
                             diagnostics,
                         );
                         for at in downs {
-                            let text = format!(
-                                "Transform::Hook {{ at: {}, hook: {} }}",
-                                segs(&at),
-                                literal(&key)
-                            );
-                            downgrade.push(Item {
-                                at,
-                                text,
-                                hook: true,
-                                fill: false,
-                            });
+                            downgrade.push(Item::hook(at, &key));
                         }
                     }
                     inside_error(new_shape, "a reshaped structure", diagnostics);
@@ -738,17 +734,7 @@ pub(super) fn conversion(
                         );
                         for mut at in ups {
                             at.push(Step::Field(old_member.name.clone()));
-                            let text = format!(
-                                "Transform::Hook {{ at: {}, hook: {} }}",
-                                segs(&at),
-                                literal(&key)
-                            );
-                            upgrade.push(Item {
-                                at,
-                                text,
-                                hook: true,
-                                fill: false,
-                            });
+                            upgrade.push(Item::hook(at, &key));
                         }
                     }
                     let downs = places(
@@ -776,17 +762,7 @@ pub(super) fn conversion(
                         );
                         for mut at in downs {
                             at.push(Step::Field(new_member.name.clone()));
-                            let text = format!(
-                                "Transform::Hook {{ at: {}, hook: {} }}",
-                                segs(&at),
-                                literal(&key)
-                            );
-                            downgrade.push(Item {
-                                at,
-                                text,
-                                hook: true,
-                                fill: false,
-                            });
+                            downgrade.push(Item::hook(at, &key));
                         }
                     }
                     inside_error(new_shape, "a retyped member", diagnostics);
