@@ -1,15 +1,12 @@
 """Generate, test over HTTP, and consume a Go SDK from a separate module."""
 import os
 import json
-from sdk_test_support import version_header_model
 from pathlib import Path
-import queue
 import shutil
 import subprocess
 import sys
 import tempfile
-import threading
-from sdk_test_support import describe_sdk, generator_command, snippets
+from sdk_test_support import describe_sdk, generator_command, snippets, version_header_model, weather
 from sdk_clearable import endpoint as clearable_endpoint, model as clearable_model
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -113,29 +110,9 @@ def qualify(output):
     shutil.copyfile(ROOT / "tests/conformance/malformed-errors.json", package / "malformed-errors.json")
     run(GO, "fmt", "./...", cwd=package)
     run(GO, "vet", "./...", cwd=package)
-    if not os.environ.get("WEATHER_BIN"):
-        run("cargo", "build", "--locked", "-q", "--manifest-path", "e2e/Cargo.toml", "-p", "weather-service")
-    target = Path(os.environ.get("CARGO_TARGET_DIR", "e2e/target"))
-    if not target.is_absolute():
-        target = ROOT / target
-    binary = Path(os.environ["WEATHER_BIN"]) if os.environ.get("WEATHER_BIN") else target / "debug" / ("weather-service.exe" if os.name == "nt" else "weather-service")
-    server = subprocess.Popen([str(binary)], cwd=ROOT, stdout=subprocess.PIPE, text=True,
-                              creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-    try:
-        started = queue.Queue()
-        def drain():
-            started.put(server.stdout.readline().strip())
-            for _ in server.stdout:
-                pass
-        threading.Thread(target=drain, daemon=True).start()
-        line = started.get(timeout=30)
-        if not line.startswith("listening on "):
-            raise RuntimeError("weather service failed to start: " + line)
-        env = dict(os.environ, WEATHER_URL="http://" + line.removeprefix("listening on "))
+    with weather(build=run, kill_on_timeout=False) as endpoint:
+        env = dict(os.environ, WEATHER_URL=endpoint)
         run(GO, "test", "-count=1", "-v", "./...", cwd=package, env=env)
-    finally:
-        server.terminate()
-        server.wait(timeout=10)
     consumer = output / "consumer"
     consumer.mkdir()
     (consumer / "go.mod").write_text(

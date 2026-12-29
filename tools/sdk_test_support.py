@@ -63,9 +63,10 @@ def snippets(document):
 
 
 @contextmanager
-def weather():
+def weather(*, build=run, kill_on_timeout=True):
+    """Go and Python use their own build runner and propagate shutdown timeouts."""
     if not os.environ.get("WEATHER_BIN"):
-        run("cargo", "build", "--locked", "-q", "--manifest-path", "e2e/Cargo.toml", "-p", "weather-service")
+        build("cargo", "build", "--locked", "-q", "--manifest-path", "e2e/Cargo.toml", "-p", "weather-service")
     target = Path(os.environ.get("CARGO_TARGET_DIR", "e2e/target"))
     if not target.is_absolute():
         target = ROOT / target
@@ -88,6 +89,8 @@ def weather():
         try:
             server.wait(timeout=10)
         except subprocess.TimeoutExpired:
+            if not kill_on_timeout:
+                raise
             server.kill()
             server.wait(timeout=10)
 
