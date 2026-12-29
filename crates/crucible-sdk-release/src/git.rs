@@ -131,6 +131,7 @@ pub struct GitTagChannel {
     config: GitChannelConfig,
     template: TagTemplate,
     runner: Box<dyn CommandRunner>,
+    git: String,
     /// An empty directory, the hooks path of every command.
     no_hooks: TempDir,
 }
@@ -183,14 +184,25 @@ impl GitTagChannel {
             config: config.clone(),
             template,
             runner,
+            git: "git".into(),
             no_hooks,
         })
+    }
+
+    /// Runs this program instead of `git`.
+    pub fn with_git(mut self, program: impl Into<String>) -> Self {
+        self.git = program.into();
+        self
+    }
+
+    pub fn template(&self) -> &TagTemplate {
+        &self.template
     }
 
     /// `git`, with no prompt for credentials, no line-ending conversion
     /// (the bytes written are the bytes tested) and no `ext::` transport.
     fn git(&self) -> CommandLine {
-        let mut command = CommandLine::new("git");
+        let mut command = CommandLine::new(&self.git);
         // Run from a hook, Git exports the repository it runs in; `-C`
         // does not override these, so every command would act there.
         for name in GIT_LOCAL_ENV {

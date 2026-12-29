@@ -279,6 +279,11 @@ impl NpmChannel {
         self
     }
 
+    /// Whether reads carry a credential.
+    pub fn authenticated(&self) -> bool {
+        self.credential.is_some()
+    }
+
     /// `reason`, with why a configured credential was skipped.
     fn without_credential(&self, reason: String) -> ChannelError {
         match &self.credential_note {
