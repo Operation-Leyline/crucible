@@ -630,6 +630,8 @@ fn configurations_are_checked() {
         .is_err()
     );
     assert!(make(NpmChannelConfig::new(REGISTRY, "Not/Valid")).is_err());
+    assert!(make(NpmChannelConfig::new(REGISTRY, "favicon.ico")).is_err());
+    assert!(make(NpmChannelConfig::new(REGISTRY, "@scope/favicon.ico")).is_ok());
     let mut tag = NpmChannelConfig::new(REGISTRY, PACKAGE);
     tag.dist_tag = "1.2.3".into();
     assert!(make(tag).is_err());
