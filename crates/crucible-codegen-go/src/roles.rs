@@ -12,9 +12,11 @@
 use std::collections::BTreeSet;
 
 use crucible_codegen_common::permissions::constant_symbol;
-use crucible_codegen_common::roles::{ClientRole, client_roles, client_scopes, custom};
+use crucible_codegen_common::roles::{
+    CatalogueValue, ClientRole, client_roles, custom, role_values, scope_values,
+};
 use crucible_ir::Diagnostics;
-use crucible_ir::ir::{DocNotes, Service};
+use crucible_ir::ir::Service;
 
 use crate::{exported, go_doc, go_doc_for, literal};
 
@@ -58,37 +60,6 @@ type RoleDescription struct {
 
 "#;
 
-/// One value of `Role` or `Scope`: its symbol, value, docs and notes.
-type Value<'a> = (&'a str, &'a str, Option<&'a str>, &'a DocNotes);
-
-fn roles(service: &Service) -> Vec<Value<'_>> {
-    client_roles(service)
-        .into_iter()
-        .map(|r| {
-            (
-                r.role.symbol.as_str(),
-                r.value,
-                r.role.docs.as_deref(),
-                &r.role.notes,
-            )
-        })
-        .collect()
-}
-
-fn scopes(service: &Service) -> Vec<Value<'_>> {
-    client_scopes(service)
-        .into_iter()
-        .map(|s| {
-            (
-                s.scope.symbol.as_str(),
-                s.value,
-                s.scope.docs.as_deref(),
-                &s.scope.notes,
-            )
-        })
-        .collect()
-}
-
 /// A value's Go constant: `RoleOwner`, `ScopeAllNotes`.
 fn constant(name: &str, symbol: &str) -> String {
     format!("{name}{}", exported(&constant_symbol(symbol)))
@@ -103,8 +74,8 @@ pub(crate) fn check(service: &Service, diagnostics: &mut Diagnostics) {
     }
     let mut names: BTreeSet<String> = FIXED_NAMES.map(str::to_owned).into();
     for (name, what, values) in [
-        ("Role", "role", roles(service)),
-        ("Scope", "scope", scopes(service)),
+        ("Role", "role", role_values(service)),
+        ("Scope", "scope", scope_values(service)),
     ] {
         for (symbol, ..) in values {
             let constant = constant(name, symbol);
@@ -121,7 +92,13 @@ pub(crate) fn check(service: &Service, diagnostics: &mut Diagnostics) {
 }
 
 /// One open string type and its constants.
-fn values(out: &mut String, service: &Service, name: &str, what: &str, values: &[Value<'_>]) {
+fn values(
+    out: &mut String,
+    service: &Service,
+    name: &str,
+    what: &str,
+    values: &[CatalogueValue<'_>],
+) {
     go_doc(
         out,
         // A sub-package: every doc link is text, as in `permissions`.
@@ -220,8 +197,8 @@ pub(crate) fn emit(service: &Service) -> Option<String> {
         exported(service.id.name())
     );
     out.push_str(RECORDS);
-    values(&mut out, service, "Role", "role", &roles(service));
-    values(&mut out, service, "Scope", "scope", &scopes(service));
+    values(&mut out, service, "Role", "role", &role_values(service));
+    values(&mut out, service, "Scope", "scope", &scope_values(service));
     go_doc(
         &mut out,
         (service, crate::links::Package::Permissions),

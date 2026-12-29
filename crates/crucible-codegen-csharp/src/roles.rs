@@ -12,9 +12,11 @@
 use std::collections::BTreeSet;
 
 use crucible_codegen_common::permissions::constant_symbol;
-use crucible_codegen_common::roles::{ClientRole, client_roles, client_scopes, custom};
+use crucible_codegen_common::roles::{
+    CatalogueValue, ClientRole, ClientScope, client_roles, client_scopes, custom,
+};
 use crucible_ir::Diagnostics;
-use crucible_ir::ir::{DocNotes, Service};
+use crucible_ir::ir::Service;
 
 use super::{File, Links, literal, param, pascal, xmldoc, xmldoc_with};
 
@@ -130,17 +132,7 @@ pub(crate) fn files(service: &Service, ns: &str) -> Vec<File> {
                 &links,
                 "Role",
                 &format!("The roles of {prefix}, by the values bindings store."),
-                roles
-                    .iter()
-                    .map(|r| {
-                        (
-                            r.role.symbol.as_str(),
-                            r.value,
-                            r.role.docs.as_deref(),
-                            &r.role.notes,
-                        )
-                    })
-                    .collect(),
+                roles.iter().map(ClientRole::constant).collect(),
             ),
         ),
         file(
@@ -151,17 +143,7 @@ pub(crate) fn files(service: &Service, ns: &str) -> Vec<File> {
                 &format!(
                     "The scopes a role of {prefix} is bound at, by the values bindings store."
                 ),
-                scopes
-                    .iter()
-                    .map(|s| {
-                        (
-                            s.scope.symbol.as_str(),
-                            s.value,
-                            s.scope.docs.as_deref(),
-                            &s.scope.notes,
-                        )
-                    })
-                    .collect(),
+                scopes.iter().map(ClientScope::constant).collect(),
             ),
         ),
         file("RoleDescription", ROLE_DESCRIPTION.to_owned()),
@@ -171,12 +153,7 @@ pub(crate) fn files(service: &Service, ns: &str) -> Vec<File> {
 }
 
 /// One open value record, `Role` or `Scope`.
-fn record(
-    links: &Links<'_>,
-    name: &str,
-    summary: &str,
-    values: Vec<(&str, &str, Option<&str>, &DocNotes)>,
-) -> String {
+fn record(links: &Links<'_>, name: &str, summary: &str, values: Vec<CatalogueValue<'_>>) -> String {
     let what = name.to_ascii_lowercase();
     let mut out = xmldoc(
         "",

@@ -11,9 +11,11 @@ use std::collections::BTreeSet;
 
 use crucible_codegen_common::docs;
 use crucible_codegen_common::permissions::constant_symbol;
-use crucible_codegen_common::roles::{ClientRole, client_roles, client_scopes, custom};
+use crucible_codegen_common::roles::{
+    CatalogueValue, ClientRole, ClientScope, client_roles, client_scopes, custom,
+};
 use crucible_ir::Diagnostics;
-use crucible_ir::ir::{DocNotes, Service, Shape};
+use crucible_ir::ir::{Service, Shape};
 
 use crate::models::yard;
 use crate::names::literal;
@@ -90,7 +92,7 @@ fn class(
     runtime: &str,
     name: &str,
     what: &str,
-    values: &[(&str, &str, Option<&str>, &DocNotes)],
+    values: &[CatalogueValue<'_>],
 ) {
     out.push_str(&docs::line_comment(
         "    ",
@@ -170,17 +172,7 @@ pub(crate) fn emit(service: &Service, module: &str) -> String {
         &runtime,
         "Role",
         "role",
-        &roles
-            .iter()
-            .map(|r| {
-                (
-                    r.role.symbol.as_str(),
-                    r.value,
-                    r.role.docs.as_deref(),
-                    &r.role.notes,
-                )
-            })
-            .collect::<Vec<_>>(),
+        &roles.iter().map(ClientRole::constant).collect::<Vec<_>>(),
     );
     class(
         service,
@@ -188,17 +180,7 @@ pub(crate) fn emit(service: &Service, module: &str) -> String {
         &runtime,
         "Scope",
         "scope",
-        &scopes
-            .iter()
-            .map(|s| {
-                (
-                    s.scope.symbol.as_str(),
-                    s.value,
-                    s.scope.docs.as_deref(),
-                    &s.scope.notes,
-                )
-            })
-            .collect::<Vec<_>>(),
+        &scopes.iter().map(ClientScope::constant).collect::<Vec<_>>(),
     );
     out.push_str(&docs::line_comment(
         "    ",

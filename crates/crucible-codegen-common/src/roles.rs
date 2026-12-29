@@ -15,7 +15,8 @@
 
 use crucible_ir::ShapeId;
 use crucible_ir::ir::{
-    ClauseGrants, Mode, Operation, Requirement, Role, RoleGrant, Scope, ScopeTarget, Service, Shape,
+    ClauseGrants, DocNotes, Mode, Operation, Requirement, Role, RoleGrant, Scope, ScopeTarget,
+    Service, Shape,
 };
 use serde_json::{Value, json};
 
@@ -409,6 +410,46 @@ pub struct ClientScope<'a> {
     pub value: &'a str,
     /// The model's documentation, trimmed; empty when it has none.
     pub description: &'a str,
+}
+
+/// A role or scope as an SDK constant. Its documentation keeps the
+/// model's original whitespace, unlike the registry's trimmed description.
+pub type CatalogueValue<'a> = (&'a str, &'a str, Option<&'a str>, &'a DocNotes);
+
+impl<'a> ClientRole<'a> {
+    pub fn constant(&self) -> CatalogueValue<'a> {
+        (
+            &self.role.symbol,
+            self.value,
+            self.role.docs.as_deref(),
+            &self.role.notes,
+        )
+    }
+}
+
+impl<'a> ClientScope<'a> {
+    pub fn constant(&self) -> CatalogueValue<'a> {
+        (
+            &self.scope.symbol,
+            self.value,
+            self.scope.docs.as_deref(),
+            &self.scope.notes,
+        )
+    }
+}
+
+pub fn role_values(service: &Service) -> Vec<CatalogueValue<'_>> {
+    client_roles(service)
+        .iter()
+        .map(ClientRole::constant)
+        .collect()
+}
+
+pub fn scope_values(service: &Service) -> Vec<CatalogueValue<'_>> {
+    client_scopes(service)
+        .iter()
+        .map(ClientScope::constant)
+        .collect()
 }
 
 /// The roles a client's registry lists: every public role, in catalogue

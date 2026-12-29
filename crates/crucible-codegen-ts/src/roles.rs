@@ -9,7 +9,9 @@
 
 use std::collections::BTreeSet;
 
-use crucible_codegen_common::roles::{ClientRole, ClientScope, client_roles, client_scopes};
+use crucible_codegen_common::roles::{
+    CatalogueValue, ClientRole, ClientScope, client_roles, client_scopes,
+};
 use crucible_ir::Diagnostics;
 use crucible_ir::ir::Service;
 
@@ -125,14 +127,7 @@ fn constants<'a>(
     service: &Service,
     name: &str,
     what: &str,
-    entries: impl Iterator<
-        Item = (
-            &'a str,
-            &'a str,
-            Option<&'a str>,
-            &'a crucible_ir::ir::DocNotes,
-        ),
-    >,
+    entries: impl Iterator<Item = CatalogueValue<'a>>,
     diagnostics: &mut Diagnostics,
 ) {
     doc(
@@ -228,14 +223,7 @@ pub(crate) fn emit(
         service,
         &format!("{prefix}Role"),
         "role",
-        roles.iter().map(|r| {
-            (
-                r.role.symbol.as_str(),
-                r.value,
-                r.role.docs.as_deref(),
-                &r.role.notes,
-            )
-        }),
+        roles.iter().map(ClientRole::constant),
         diagnostics,
     );
     constants(
@@ -244,14 +232,7 @@ pub(crate) fn emit(
         service,
         &format!("{prefix}Scope"),
         "scope",
-        scopes.iter().map(|s| {
-            (
-                s.scope.symbol.as_str(),
-                s.value,
-                s.scope.docs.as_deref(),
-                &s.scope.notes,
-            )
-        }),
+        scopes.iter().map(ClientScope::constant),
         diagnostics,
     );
     out.push_str("/** One permission a role grants. */\nexport interface RolePermission {\n  /** The resource type a grant names. */\n  readonly resourceType: string;\n  /** What grants store. */\n  readonly permission: string;\n}\n\n/** One role in the registry. */\nexport interface RoleDescription {\n  /** What bindings store. */\n  readonly value: string;\n  /** The model's documentation for it, empty when it has none. */\n  readonly description: string;\n  /** The scope values it may be bound at, in catalogue order. */\n  readonly scopes: readonly string[];\n  /** The kinds of principal that may hold it; empty: any. */\n  readonly holders: readonly string[];\n  /** The roles whose holders alone may assign it; empty: whoever may write bindings. */\n  readonly assignedBy: readonly string[];\n  /** What it grants: the permissions this client knows. */\n  readonly permissions: readonly RolePermission[];\n}\n\n");
