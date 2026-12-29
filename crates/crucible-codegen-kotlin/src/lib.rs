@@ -206,19 +206,13 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
             "Kotlin package must contain non-keyword identifiers separated by dots",
         );
     }
-    for (name, value) in [
-        ("groupId", &options.group_id),
-        ("artifactId", &options.artifact_id),
-        ("version", &options.package_version),
-    ] {
-        if value.is_empty()
-            || !value
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
-        {
-            diagnostics.push(&service.id, format!("invalid Maven {name}"));
-        }
-    }
+    crucible_codegen_common::metadata::check_maven_coordinates(
+        &service.id,
+        &options.group_id,
+        &options.artifact_id,
+        &options.package_version,
+        &mut diagnostics,
+    );
     let mut names = BTreeSet::from_iter(
         [
             "Unit",
@@ -590,20 +584,8 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
 }
 
 fn runtime(service: &Service, source: &str) -> String {
-    let source = crucible_codegen_common::service_exception_runtime(service, source);
-    let mut include = true;
-    let mut result = String::new();
-    for line in source.lines() {
-        match line.trim() {
-            "// BEGIN ERROR DOCUMENTATION" => include = service.error_docs_base.is_some(),
-            "// END ERROR DOCUMENTATION" => include = true,
-            _ if include => {
-                result.push_str(line);
-                result.push('\n');
-            }
-            _ => {}
-        }
-    }
+    let mut result = crucible_codegen_common::runtime_with_error_docs(service, source);
+    // Without documentation, Kotlin can return the decoded error directly.
     if service.error_docs_base.is_none() {
         result = result.replace(
             "            val decoded = codec.decode(target, JsonObject(body)) as ServiceError\n            decoded\n",

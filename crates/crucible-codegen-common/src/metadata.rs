@@ -2,6 +2,29 @@
 //! (docs/sdk-packaging.md, "The common keys"). Each generator maps the
 //! fields its ecosystem has a place for and drops the rest; none is invented.
 
+/// The Maven coordinates accepted by both JVM generators.
+pub fn check_maven_coordinates(
+    service: &crucible_ir::ShapeId,
+    group_id: &str,
+    artifact_id: &str,
+    version: &str,
+    diagnostics: &mut crucible_ir::Diagnostics,
+) {
+    for (name, value) in [
+        ("groupId", group_id),
+        ("artifactId", artifact_id),
+        ("version", version),
+    ] {
+        if value.is_empty()
+            || !value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+        {
+            diagnostics.push(service, format!("invalid Maven {name}"));
+        }
+    }
+}
+
 /// Common package metadata. Unset fields keep what a generator emits today.
 ///
 /// The README and license are carried as file contents, already read and

@@ -784,31 +784,16 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
     ] {
         files.push(File {
             path: format!("{name}.cs"),
-            contents: format!("{header}{}", runtime(service, body)),
+            contents: format!(
+                "{header}{}",
+                crucible_codegen_common::runtime_with_error_docs(service, body)
+            ),
         });
     }
     files.extend(permissions::files(service, ns));
     files.extend(roles::files(service, ns));
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
-}
-
-fn runtime(service: &Service, source: &str) -> String {
-    let source = crucible_codegen_common::service_exception_runtime(service, source);
-    let mut include = true;
-    let mut result = String::new();
-    for line in source.lines() {
-        match line.trim() {
-            "// BEGIN ERROR DOCUMENTATION" => include = service.error_docs_base.is_some(),
-            "// END ERROR DOCUMENTATION" => include = true,
-            _ if include => {
-                result.push_str(line);
-                result.push('\n');
-            }
-            _ => {}
-        }
-    }
-    result
 }
 
 #[cfg(test)]
