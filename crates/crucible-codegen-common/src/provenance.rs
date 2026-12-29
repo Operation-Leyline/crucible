@@ -6,6 +6,27 @@ use crucible_ir::{Audience, ir::Service};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+/// Legacy native SDK record. Keep the optional package version before the
+/// digest, since we serialize this map in insertion order. R has its
+/// own layout with an extra generator key and a different field order.
+pub fn legacy_record(
+    service: &Service,
+    generator_version: &str,
+    package_version: Option<&str>,
+    schema_sha256: String,
+) -> serde_json::Result<String> {
+    let mut record = serde_json::json!({
+        "generatorVersion": generator_version,
+        "service": service.id.to_string(),
+        "serviceVersion": service.version,
+    });
+    if let Some(version) = package_version {
+        record["packageVersion"] = version.into();
+    }
+    record["schemaSha256"] = schema_sha256.into();
+    serde_json::to_string_pretty(&record)
+}
+
 /// The provenance record's file name, at the package root.
 pub const PROVENANCE_FILE: &str = "crucible.json";
 /// The audience-projected compiled model's file name, beside it.

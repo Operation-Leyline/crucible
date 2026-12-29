@@ -561,7 +561,13 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
     let source = format!("Sources/{}", options.module_name);
     let schema = serde_json::to_string(&crucible_codegen_common::schema(service, field))
         .expect("schema serializes");
-    let provenance = serde_json::to_string_pretty(&serde_json::json!({"generatorVersion":env!("CARGO_PKG_VERSION"), "service":service.id.to_string(), "serviceVersion":service.version, "packageVersion":options.package_version, "schemaSha256":format!("{:x}",Sha256::digest(schema.as_bytes()))})).expect("serializes");
+    let provenance = crucible_codegen_common::provenance::legacy_record(
+        service,
+        env!("CARGO_PKG_VERSION"),
+        Some(&options.package_version),
+        format!("{:x}", Sha256::digest(schema.as_bytes())),
+    )
+    .expect("serializes");
     let mut files = vec![
         File {
             path: format!("{source}/{}.swift", client_name(service)),

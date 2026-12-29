@@ -285,11 +285,12 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
     });
     files.push(File {
         path: "crucible.json".into(),
-        contents: serde_json::to_string_pretty(&serde_json::json!({
-            "generatorVersion":env!("CARGO_PKG_VERSION"), "service":service.id.to_string(),
-            "serviceVersion":service.version,"packageVersion":options.package_version,
-            "schemaSha256":format!("{:x}",Sha256::digest(schema.as_bytes()))
-        }))
+        contents: crucible_codegen_common::provenance::legacy_record(
+            service,
+            env!("CARGO_PKG_VERSION"),
+            Some(&options.package_version),
+            format!("{:x}", Sha256::digest(schema.as_bytes())),
+        )
         .expect("provenance"),
     });
     let streaming = has_streams(service);
