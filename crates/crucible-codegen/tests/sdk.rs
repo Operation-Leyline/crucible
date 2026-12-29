@@ -1133,6 +1133,31 @@ out = "generated/docs"
 channel = { npm = "https://npm.pkg.github.com", access = "restricted" }
 "#;
 
+#[test]
+fn npm_package_names_in_sdk_files() {
+    let check = |name: &str| {
+        errors(
+            &REFERENCE
+                .replace("@example/weather-reference", name)
+                .replace("@example/weather", name),
+        )
+    };
+    for name in ["node_modules", "favicon.ico", "fs", "@scope/.hidden"] {
+        let found = check(name);
+        assert_error(&found, "docs.package", "is not an npm package name");
+        assert_error(&found, "sdk.ts.package", "is not an npm package name");
+    }
+    for name in [
+        "@scope/node_modules",
+        "@scope/favicon.ico",
+        "@scope/fs",
+        "@scope/_client",
+    ] {
+        let found = check(name);
+        assert!(found.is_empty(), "{name}: {found:?}");
+    }
+}
+
 /// `[docs]` declares the API reference package: its own keys, the common
 /// keys a reference has a use for (inherited from `[defaults]`), and an
 /// npm channel.

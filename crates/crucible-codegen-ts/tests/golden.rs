@@ -734,6 +734,13 @@ fn the_package_lists_provenance_it_does_not_write() {
 }
 
 #[test]
+fn npm_package_names_are_checked_before_emission() {
+    let service = weather();
+    assert!(emit(&service, &options("node_modules")).is_err());
+    assert!(emit(&service, &options("@scope/node_modules")).is_ok());
+}
+
+#[test]
 fn package_json_cannot_override_what_the_package_owns() {
     let service = weather();
     let mut options = options("weather");

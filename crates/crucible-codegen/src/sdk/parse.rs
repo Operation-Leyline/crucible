@@ -431,6 +431,14 @@ fn sdk(context: &mut Context<'_>, name: &str, table: &Table, defaults: &Common) 
         .get("channel")
         .and_then(|value| channel(context, &at("channel"), value, language));
     let options = options(context, name, table);
+    if let (Some(Language::Ts), Some(package)) = (language, &options.package)
+        && !crucible_codegen_common::metadata::npm_name(package)
+    {
+        context.error(
+            &at("package"),
+            format!("{package:?} is not an npm package name"),
+        );
+    }
     let own = common(context, &format!("sdk.{name}"), table);
     let metadata = merge(own.clone(), defaults.clone());
     if let Some(Language::Rust) = language {

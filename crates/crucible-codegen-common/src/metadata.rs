@@ -368,6 +368,80 @@ pub fn canonical_host(url: &str) -> Option<String> {
     (!host.is_empty()).then_some(host)
 }
 
+/// `validForNewPackages` in npm's validate-npm-package-name 8.0.0.
+#[doc(hidden)]
+pub fn npm_name(name: &str) -> bool {
+    // From lib/builtin-modules.json, omitting names the syntax already excludes.
+    const BUILTINS: &[&str] = &[
+        "assert",
+        "async_hooks",
+        "buffer",
+        "child_process",
+        "cluster",
+        "console",
+        "constants",
+        "crypto",
+        "dgram",
+        "diagnostics_channel",
+        "dns",
+        "domain",
+        "events",
+        "fs",
+        "http",
+        "http2",
+        "https",
+        "inspector",
+        "module",
+        "net",
+        "os",
+        "path",
+        "perf_hooks",
+        "process",
+        "punycode",
+        "querystring",
+        "readline",
+        "repl",
+        "stream",
+        "string_decoder",
+        "sys",
+        "timers",
+        "tls",
+        "trace_events",
+        "tty",
+        "url",
+        "util",
+        "v8",
+        "vm",
+        "wasi",
+        "worker_threads",
+        "zlib",
+    ];
+    if name.len() > 214 {
+        return false;
+    }
+    let ordinary = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-._".contains(&b);
+    // npm checks exclusions and leading hyphens and underscores on the whole
+    // name. The scope may contain all lowercase encodeURIComponent-safe bytes.
+    let package = if let Some(scoped) = name.strip_prefix('@') {
+        let Some((scope, package)) = scoped.split_once('/') else {
+            return false;
+        };
+        if scope.is_empty() || !scope.bytes().all(|b| ordinary(b) || b"~'!()*".contains(&b)) {
+            return false;
+        }
+        package
+    } else {
+        if name.starts_with(['-', '_'])
+            || matches!(name, "node_modules" | "favicon.ico")
+            || BUILTINS.contains(&name)
+        {
+            return false;
+        }
+        name
+    };
+    !package.is_empty() && !package.starts_with('.') && package.bytes().all(ordinary)
+}
+
 /// Whether an npm channel is configured for public installs.
 pub fn is_public_npm_channel(url: &str, access: Option<&str>, package: &str) -> bool {
     match access {
@@ -460,10 +534,53 @@ pub fn normalize_text(text: &str) -> String {
 mod tests {
     use super::{
         PackageMetadata, Registry, cargo_keyword_problems, credential_problem,
-        is_public_npm_registry, normalize_text, redact, url_problem,
+        is_public_npm_registry, normalize_text, npm_name, redact, url_problem,
     };
 
     const SECRET: &str = "sentinel-secret-7f3a";
+
+    #[test]
+    fn npm_package_names() {
+        for good in [
+            "@scope/sdk",
+            "example-sdk",
+            "test",
+            "sqlite",
+            "a.b_c",
+            "@scope/node_modules",
+            "@scope/favicon.ico",
+            "@scope/fs",
+            "@.scope/_pkg",
+            "@-scope/-pkg",
+            "@~'!()*/pkg",
+            &"a".repeat(214),
+        ] {
+            assert!(npm_name(good), "{good}");
+        }
+        for bad in [
+            "node_modules",
+            "favicon.ico",
+            "Node_Modules",
+            "FAVICON.ICO",
+            "fs",
+            "http",
+            "a.b_c~d",
+            "-pkg",
+            "@scope/.pkg",
+            "@scope/a!b",
+            &"a".repeat(215),
+            "",
+            "@scope",
+            "@/x",
+            "Upper",
+            ".hidden",
+            "a b",
+            "@s/../x",
+            "a/b",
+        ] {
+            assert!(!npm_name(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn urls_are_absolute_http_without_credentials() {

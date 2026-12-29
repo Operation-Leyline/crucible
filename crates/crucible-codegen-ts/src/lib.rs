@@ -254,6 +254,12 @@ pub fn emit(service: &Service, options: &Options) -> Result<Vec<File>, Diagnosti
             );
         }
     }
+    if !crucible_codegen_common::metadata::npm_name(&options.package_name) {
+        diagnostics.push(
+            &service.id,
+            format!("{:?} is not an npm package name", options.package_name),
+        );
+    }
     if let Some(overrides) = &options.package_json {
         match overrides.as_object() {
             Some(overrides) => {

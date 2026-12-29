@@ -36,7 +36,7 @@ pub(crate) fn docs(context: &mut Context<'_>, table: &Table, defaults: &Common) 
     }
     let package = match table.get("package") {
         Some(value) => string(context, &at("package"), value).filter(|name| {
-            let valid = npm_name(name);
+            let valid = crucible_codegen_common::metadata::npm_name(name);
             if !valid {
                 context.error(
                     &at("package"),
@@ -154,24 +154,4 @@ pub(crate) fn docs(context: &mut Context<'_>, table: &Table, defaults: &Common) 
         provenance: metadata.provenance,
         channel,
     })
-}
-
-/// An npm package name: `name` or `@scope/name`, each part lowercase
-/// letters, digits, `-`, `.` and `_`, starting with a letter or digit.
-fn npm_name(name: &str) -> bool {
-    let part = |part: &str| {
-        part.bytes()
-            .next()
-            .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
-            && part.bytes().all(|byte| {
-                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-._".contains(&byte)
-            })
-    };
-    name.len() <= 214
-        && match name.strip_prefix('@') {
-            Some(scoped) => scoped
-                .split_once('/')
-                .is_some_and(|(scope, name)| part(scope) && part(name)),
-            None => part(name),
-        }
 }

@@ -12,6 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crucible_codegen_common::metadata::npm_name;
 use semver::Version;
 use serde_json::Value;
 use url::Url;
@@ -149,7 +150,7 @@ impl NpmChannel {
             reason,
         };
         let registry = registry_url(&config.registry).map_err(invalid)?;
-        if !valid_package(&config.package) {
+        if !npm_name(&config.package) {
             return Err(invalid(format!(
                 "{:?} is not an npm package name",
                 config.package
@@ -847,28 +848,9 @@ fn dist_tag_problem(tag: &str) -> Option<String> {
     })
 }
 
-fn valid_package(name: &str) -> bool {
-    let part = |part: &str| {
-        !part.is_empty()
-            && !part.starts_with(['.', '_'])
-            && part.chars().all(|c| {
-                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.' | '_' | '~')
-            })
-    };
-    if name.len() > 214 {
-        return false;
-    }
-    match name.strip_prefix('@') {
-        Some(scoped) => scoped
-            .split_once('/')
-            .is_some_and(|(scope, bare)| part(scope) && part(bare)),
-        None => part(name),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{dist_tag_problem, registry_url, valid_package};
+    use super::{dist_tag_problem, registry_url};
 
     #[test]
     fn trusted_publishing_requires_public_npm_and_both_oidc_variables() {
@@ -988,18 +970,6 @@ mod tests {
             "not a url",
         ] {
             assert!(registry_url(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn package_names() {
-        for good in ["@operation-pigeon/sdk", "pigeon-sdk", "a.b_c~d"] {
-            assert!(valid_package(good), "{good}");
-        }
-        for bad in [
-            "", "@scope", "@/x", "Upper", ".hidden", "a b", "@s/../x", "a/b",
-        ] {
-            assert!(!valid_package(bad), "{bad}");
         }
     }
 }
