@@ -48,6 +48,8 @@ pub use client_options::ClientOptions;
 pub use client_package::{client_package_name, emit_client_package};
 pub use file::File;
 pub use names::escape_identifier;
+#[doc(hidden)]
+pub use names::snake;
 pub use runtime_dependency::RuntimeDependency;
 pub use scaffold::{ScaffoldOptions, Stub, file_stem, folder, module_name, scaffold};
 pub use surface::{guide_document, surface};

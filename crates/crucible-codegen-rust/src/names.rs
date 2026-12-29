@@ -77,7 +77,7 @@ pub(crate) fn check_type_names(service: &Service, diagnostics: &mut Diagnostics)
     }
 }
 
-pub(crate) fn snake(name: &str) -> String {
+pub fn snake(name: &str) -> String {
     words(name).join("_").to_ascii_lowercase()
 }
 
