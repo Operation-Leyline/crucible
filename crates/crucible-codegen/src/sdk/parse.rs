@@ -270,6 +270,59 @@ pub(super) fn parse(path: &Path, text: &str) -> Result<SdkFile, Errors> {
     })
 }
 
+fn audience(context: &mut Context<'_>, table: &Table, key: &str) -> crucible_ir::Audience {
+    match table.get("audience") {
+        None => crucible_ir::Audience::External,
+        Some(value) => match string(context, key, value).as_deref() {
+            Some("internal") => crucible_ir::Audience::Internal,
+            Some("external") | None => crucible_ir::Audience::External,
+            Some(other) => {
+                context.error(
+                    key,
+                    format!("{other:?} is not \"external\" or \"internal\""),
+                );
+                crucible_ir::Audience::External
+            }
+        },
+    }
+}
+
+/// Both package kinds require an output path and accept a plain three-part version floor.
+fn output(
+    context: &mut Context<'_>,
+    table: &Table,
+    section: &str,
+) -> (Option<String>, Option<String>) {
+    let at = |key: &str| format!("{section}.{key}");
+    let out = match table.get("out") {
+        Some(value) => path_value(context, &at("out"), value),
+        None => {
+            context.error(
+                section,
+                "set `out`: where `crucible sdk generate` writes the package",
+            );
+            None
+        }
+    };
+    let version = table
+        .get("version")
+        .and_then(|value| string(context, &at("version"), value))
+        .filter(|version| {
+            let plain = version.split('.').count() == 3
+                && version
+                    .split('.')
+                    .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()));
+            if !plain {
+                context.error(
+                    &at("version"),
+                    format!("{version:?} is not a version floor such as \"0.2.0\""),
+                );
+            }
+            plain
+        });
+    (out, version)
+}
+
 /// `[docs]`: the API reference package (docs/sdk-releases.md, "Release the
 /// API reference").
 fn docs(context: &mut Context<'_>, table: &Table, defaults: &Common) -> Option<Docs> {
@@ -304,20 +357,7 @@ fn docs(context: &mut Context<'_>, table: &Table, defaults: &Common) -> Option<D
             None
         }
     };
-    let audience = match table.get("audience") {
-        None => crucible_ir::Audience::External,
-        Some(value) => match string(context, &at("audience"), value).as_deref() {
-            Some("internal") => crucible_ir::Audience::Internal,
-            Some("external") | None => crucible_ir::Audience::External,
-            Some(other) => {
-                context.error(
-                    &at("audience"),
-                    format!("{other:?} is not \"external\" or \"internal\""),
-                );
-                crucible_ir::Audience::External
-            }
-        },
-    };
+    let audience = audience(context, table, &at("audience"));
     let schemas = match table.get("schemas") {
         None => DocsSchemas::Inline,
         Some(value) => match string(context, &at("schemas"), value).as_deref() {
@@ -357,32 +397,7 @@ fn docs(context: &mut Context<'_>, table: &Table, defaults: &Common) -> Option<D
             "names the server of openapi.json; set `openapi = true` with it",
         );
     }
-    let out = match table.get("out") {
-        Some(value) => path_value(context, &at("out"), value),
-        None => {
-            context.error(
-                "docs",
-                "set `out`: where `crucible sdk generate` writes the package",
-            );
-            None
-        }
-    };
-    let version = table
-        .get("version")
-        .and_then(|value| string(context, &at("version"), value))
-        .filter(|version| {
-            let plain = version.split('.').count() == 3
-                && version
-                    .split('.')
-                    .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()));
-            if !plain {
-                context.error(
-                    &at("version"),
-                    format!("{version:?} is not a version floor such as \"0.2.0\""),
-                );
-            }
-            plain
-        });
+    let (out, version) = output(context, table, "docs");
     let channel = table
         .get("channel")
         .and_then(|value| channel(context, &at("channel"), value, None))
@@ -531,21 +546,7 @@ fn sdk(context: &mut Context<'_>, name: &str, table: &Table, defaults: &Common) 
             }
         }
     }
-    let audience = match table.get("audience") {
-        None => crucible_ir::Audience::External,
-        Some(value) => match string(context, &at("audience"), value).as_deref() {
-            Some("external") => crucible_ir::Audience::External,
-            Some("internal") => crucible_ir::Audience::Internal,
-            Some(other) => {
-                context.error(
-                    &at("audience"),
-                    format!("{other:?} is not \"external\" or \"internal\""),
-                );
-                crucible_ir::Audience::External
-            }
-            None => crucible_ir::Audience::External,
-        },
-    };
+    let audience = audience(context, table, &at("audience"));
     // The release this SDK is a line of (decision 76). Whether the model
     // serves it is the generator's to say, against the chain it lowers.
     let api_version = table
@@ -563,32 +564,7 @@ fn sdk(context: &mut Context<'_>, name: &str, table: &Table, defaults: &Common) 
             }
             valid
         });
-    let out = match table.get("out") {
-        Some(value) => path_value(context, &at("out"), value),
-        None => {
-            context.error(
-                &format!("sdk.{name}"),
-                "set `out`: where `crucible sdk generate` writes the package",
-            );
-            None
-        }
-    };
-    let version = table
-        .get("version")
-        .and_then(|value| string(context, &at("version"), value))
-        .filter(|version| {
-            let plain = version.split('.').count() == 3
-                && version
-                    .split('.')
-                    .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()));
-            if !plain {
-                context.error(
-                    &at("version"),
-                    format!("{version:?} is not a version floor such as \"0.2.0\""),
-                );
-            }
-            plain
-        });
+    let (out, version) = output(context, table, &format!("sdk.{name}"));
     let test = match table.get("test") {
         None => Vec::new(),
         Some(Value::Array(commands)) => commands
