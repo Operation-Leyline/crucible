@@ -19,7 +19,7 @@ crucible-ir.workspace = true
 crucible-codegen-common.workspace = true
 serde_json.workspace = true
 # Rebases the pages' links for llms-full.txt.
-pulldown-cmark = { version = "0.13", default-features = false }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 
 [lints]
 workspace = true

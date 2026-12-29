@@ -70,7 +70,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
-pulldown-cmark = { version = "0.13", default-features = false }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 crucible-lang = { path = "../crucible-lang" }
 
 [lints]

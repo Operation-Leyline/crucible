@@ -66,7 +66,7 @@ serde = { version = "1", features = ["derive"] }
 # on `preserve_order`: features unify across a consumer's build, and a
 # service that hashes or compares JSON maps relies on their sorted order.
 # The generators, which only run at build time, opt in for stable output.
-serde_json = { version = "1", features = ["raw_value"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 thiserror = "2"
 
 [workspace.lints.rust]
