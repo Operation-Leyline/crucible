@@ -893,6 +893,8 @@ impl<'a> Context<'a> {
 }
 
 /// A literal as JSON, for a `require .. default` value.
+/// The guard checks duplicate keys separately. Model lowering also reports
+/// invalid numbers and duplicates at their source spans while converting.
 fn json(value: &Value) -> Json {
     match value {
         Value::Str(text) => Json::String(text.value.clone()),

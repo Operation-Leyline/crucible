@@ -1,5 +1,5 @@
 //! Hover: what the word under the caret means. A keyword, built-in type or
-//! built-in annotation explains itself from [`KEYWORDS`]; a declaration, or
+//! built-in annotation explains itself from [`keywords::KEYWORDS`]; a declaration, or
 //! a name that refers to one, shows its whole shape with its constraints; a
 //! member shows its type, whether it is required, its default and every
 //! constraint that applies to it. Code goes in fenced blocks tagged

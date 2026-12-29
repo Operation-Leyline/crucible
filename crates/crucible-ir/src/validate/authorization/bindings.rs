@@ -377,7 +377,6 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// The member paths a condition guarantees present when it holds.
 /// Every literal a condition compares a member with.
 pub(super) fn compared_values<'c>(
     condition: &'c Condition,
@@ -396,6 +395,7 @@ pub(super) fn compared_values<'c>(
     }
 }
 
+/// The member paths a condition guarantees present when it holds.
 pub(super) fn present(condition: &Condition) -> BTreeSet<Vec<String>> {
     let prefixes = |path: &[String]| -> BTreeSet<Vec<String>> {
         (1..=path.len()).map(|n| path[..n].to_vec()).collect()

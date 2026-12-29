@@ -1,7 +1,7 @@
 /// Contexts a [`KEYWORDS`] row applies in.
 const DECLARATION: &[&str] = &["declaration"];
 const ANYWHERE: &[&str] = &[];
-// Templates are not compiled yet, so words inside one explain nothing.
+// Operation keywords only match the operation context. Templates have their own context.
 const OPERATION: &[&str] = &["operation"];
 const SERVICE: &[&str] = &["service"];
 const RESOURCE: &[&str] = &["resource"];
