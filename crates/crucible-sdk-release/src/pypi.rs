@@ -675,7 +675,10 @@ fn wheel_records(bytes: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
         let entry = zip
             .by_index(index)
             .map_err(|error| format!("invalid wheel: {error}"))?;
-        let Some(name) = python_record(entry.name()) else {
+        let path = entry
+            .name()
+            .map_err(|error| format!("invalid wheel: {error}"))?;
+        let Some(name) = python_record(&path) else {
             continue;
         };
         let name = name.to_owned();
