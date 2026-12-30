@@ -6,7 +6,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use crucible_auth::{Algorithm, AuthError};
 use jsonwebtoken::EncodingKey;
 use rand::rngs::StdRng;
-use rand::{RngCore, SeedableRng};
+use rand::{Rng, SeedableRng};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -56,20 +56,20 @@ fn generate(algorithm: Algorithm, seed: u64) -> Result<KeyMaterial, AuthError> {
         Algorithm::RS256 => {
             use rsa::pkcs1::EncodeRsaPrivateKey;
             use rsa::traits::PublicKeyParts;
-            let key = rsa::RsaPrivateKey::new(&mut rng, 2048).map_err(|e| failed(&e))?;
+            let key = rsa::PrivateKey::new(&mut rng, 2048).map_err(|e| failed(&e))?;
             let der = key.to_pkcs1_der().map_err(|e| failed(&e))?;
             Ok(KeyMaterial {
                 encoding: EncodingKey::from_rsa_der(der.as_bytes()),
                 public: json!({
                     "kty": "RSA", "alg": "RS256", "use": "sig",
-                    "n": URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
-                    "e": URL_SAFE_NO_PAD.encode(key.e().to_bytes_be()),
+                    "n": URL_SAFE_NO_PAD.encode(key.n_bytes()),
+                    "e": URL_SAFE_NO_PAD.encode(key.e_bytes()),
                 }),
             })
         }
         Algorithm::ES256 => {
-            use p256::pkcs8::EncodePrivateKey;
-            let key = p256::SecretKey::random(&mut rng);
+            use p256::{elliptic_curve::Generate, pkcs8::EncodePrivateKey};
+            let key = p256::SecretKey::generate_from_rng(&mut rng);
             let der = key.to_pkcs8_der().map_err(|e| failed(&e))?;
             let point = key.public_key().to_sec1_bytes();
             Ok(KeyMaterial {

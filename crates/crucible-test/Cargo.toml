@@ -5,7 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 license-file.workspace = true
-# crucible-auth (jsonwebtoken 11) needs 1.88.
+# crucible-auth (jsonwebtoken 12) needs 1.88.
 rust-version = "1.88"
 publish.workspace = true
 repository.workspace = true
@@ -40,12 +40,12 @@ regex = "1"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 # Signing test tokens, with the backend crucible-auth verifies them with.
-jsonwebtoken = { version = "11.1", default-features = false, features = ["rust_crypto"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 # Seeded key generation, so a test's keys are the same on every run.
-rand = "0.8"
-rsa = "0.9"
-p256 = { version = "0.13", features = ["pkcs8"] }
-ed25519-dalek = { version = "2", features = ["pkcs8", "alloc"] }
+rand = "0.10"
+rsa = "0.10"
+p256 = { version = "0.14", features = ["pkcs8"] }
+ed25519-dalek = { version = "3", features = ["pkcs8", "alloc"] }
 
 [dev-dependencies]
 crucible-lang = { path = "../crucible-lang" }

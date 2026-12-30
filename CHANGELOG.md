@@ -178,6 +178,14 @@ version's section when it is prepared.
 
 ### Migration
 
+- **0.11.0** upgrades `crucible-auth` and `crucible-test` to `jsonwebtoken` 12.
+  For `IssuerConfig::algorithms`, replace `use jsonwebtoken::Algorithm;` from
+  version 11 with `use crucible_auth::Algorithm;`. Existing Crucible imports
+  and variant names still work. A shim cannot make two versions of the enum
+  the same Rust type. Tests passing a `Header` to `TestIssuer::mint_with`
+  need `jsonwebtoken` 12. Tokens with unsupported critical header extensions
+  now receive the usual credential refusal.
+
 - **0.11.0** changes `McpConfig::new()` and `McpConfig::default()` to expose
   no HTTP tools. Use `.allow_all_external()` to restore the 0.10.x catalog or
   [select tools explicitly](docs/mcp.md#choosing-http-tools). The same

@@ -26,6 +26,20 @@ release.
 
 ## 0.10.x to 0.11.0
 
+**Use the JWT algorithm from Crucible.** If you already use
+`crucible_auth::Algorithm` or the issuer presets, keep your configuration.
+If you import the enum from `jsonwebtoken` 11, change the import to
+`use crucible_auth::Algorithm;` and keep assignments such as
+`config.algorithms = vec![Algorithm::RS256];`. The field takes a concrete
+enum, so a shim cannot accept both versions. The verifier still accepts
+only RS256 and ES256. It now refuses tokens that mark an unsupported header
+extension as critical.
+
+If you pass JWT types between the two crates, including a `jsonwebtoken::Header`
+to `crucible_test::auth::TestIssuer::mint_with`, upgrade the direct dependency
+to `jsonwebtoken` 12. Crucible enables the same `rust_crypto` provider for
+signing and verification. No provider setup is needed with the defaults.
+
 **Choose the tools served over HTTP.** `McpConfig::new()` and
 `McpConfig::default()` now expose zero operations. To keep the 0.10.x catalog,
 use `McpConfig::new().allow_all_external()`. To review new operations before
