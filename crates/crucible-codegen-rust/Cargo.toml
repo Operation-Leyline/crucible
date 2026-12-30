@@ -21,7 +21,7 @@ crucible-revision.workspace = true
 # regex crate cannot run is a diagnostic rather than a startup panic.
 regex = "1"
 semver = "1"
-url = "2"
+url = "2.5.9"
 serde_json = { workspace = true, features = ["preserve_order"] }
 
 [lints]

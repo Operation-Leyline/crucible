@@ -31,7 +31,7 @@ thiserror.workspace = true
 # HTTPS only, with rustls and no C toolchain; redirects are followed by
 # `http::get`, which decides where a credential may go.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
-url = "2"
+url = "2.5.9"
 
 [lints]
 workspace = true

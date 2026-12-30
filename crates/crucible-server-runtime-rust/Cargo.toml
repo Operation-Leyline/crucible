@@ -64,7 +64,7 @@ serde = { version = "1", features = ["derive"] }
 serde_path_to_error = "0.1"
 serde_json.workspace = true
 tracing = "0.1"
-url = { version = "2", optional = true }
+url = { version = "2.5.9", optional = true }
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"], optional = true }
 hkdf = { version = "0.12", optional = true }
 sha2 = { version = "0.10", optional = true }
@@ -78,10 +78,10 @@ hyper = { version = "1", optional = true, features = ["server", "http1"] }
 hyper-util = { version = "0.1", optional = true, features = ["tokio"] }
 lambda_http = { version = "1.3", optional = true, default-features = false, features = ["apigw_rest", "apigw_http", "alb"] }
 lambda_runtime = { version = "1.4", optional = true }
-tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
+tokio = { version = "1.53.3", features = ["rt", "macros", "time", "sync"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing-subscriber = { version = "0.3", optional = true, features = ["env-filter", "json"] }
-url = "2"
+url = "2.5.9"
 uuid = { version = "1", features = ["v4", "fast-rng"] }
 
 [dev-dependencies]

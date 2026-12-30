@@ -28,7 +28,7 @@ serde.workspace = true
 sha2 = "0.10"
 subtle = "2"
 thiserror.workspace = true
-url = "2"
+url = "2.5.9"
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 getrandom = { version = "0.4", features = ["wasm_js"] }
@@ -39,7 +39,7 @@ crucible-wire = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
-tokio = { version = "1", features = ["net", "time", "sync", "rt"], optional = true }
+tokio = { version = "1.53.3", features = ["net", "time", "sync", "rt"], optional = true }
 crucible-auth = { version = "=0.10.1", path = "../crucible-auth", optional = true }
 crucible-server-runtime-rust = { version = "=0.10.1", path = "../crucible-server-runtime-rust", default-features = false, optional = true }
 

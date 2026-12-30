@@ -109,6 +109,12 @@ version's section when it is prepared.
 
 ### Changed
 
+- Rust clients and servers now preserve `-0` when they read and write a JSON
+  `document`. With `serde_json` 1.0.151 they wrote `0`. Typed integer fields
+  behave as before. Crucible raises its minimum dependency versions to
+  `serde_json` 1.0.157, `url` 2.5.9, `tokio` 1.53.3 and `pulldown-cmark`
+  0.13.6. The minimum Rust version remains 1.88.
+
 - **Breaking:** Rust and TypeScript HTTP and channel clients refuse to send a
   token or an `Authorization` header over an unencrypted connection, on every
   attempt and reconnect, before anything is sent. **Services that call each

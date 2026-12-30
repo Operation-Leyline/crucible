@@ -34,7 +34,7 @@ thiserror.workspace = true
 # A JWKS key that does not parse is skipped with a warning, not fatal to the set.
 tracing = "0.1"
 # rt: refresh-ahead re-reads API keys on a background task.
-tokio = { version = "1", features = ["rt", "sync", "time"] }
+tokio = { version = "1.53.3", features = ["rt", "sync", "time"] }
 rsa = { version = "0.9", optional = true }
 rand = { version = "0.8", optional = true }
 base64 = { version = "0.22", optional = true }

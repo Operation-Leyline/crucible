@@ -339,6 +339,22 @@ mod tests {
     }
 
     #[test]
+    fn negative_zero_in_a_document_and_an_integer_member() {
+        #[derive(Deserialize)]
+        struct Input {
+            count: i32,
+        }
+
+        let bytes = br#"{"count":-0}"#;
+        let document: serde_json::Value = from_slice(bytes).unwrap();
+        assert_eq!(serde_json::to_vec(&document).unwrap(), bytes);
+
+        // HTTP reads a typed body directly. MCP first reads its arguments as a JSON value.
+        assert!(from_slice::<Input>(bytes).is_err_and(|error| error.is_data()));
+        assert_eq!(from_value::<Input>(document).unwrap().count, 0);
+    }
+
+    #[test]
     fn plain_serde_json_reads_a_structure_from_an_array() {
         // What this module exists for: without it, these are accepted.
         assert!(serde_json::from_str::<Body>(r#"{"point":[1]}"#).is_ok());

@@ -18,11 +18,11 @@ crucible-ir.workspace = true
 sha2 = "0.10"
 toml = "0.8"
 serde_json = { workspace = true, features = ["preserve_order"] }
-pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 serde.workspace = true
 crucible-wire.workspace = true
 base64 = "0.22"
-url = "2"
+url = "2.5.9"
 regex = "1"
 
 [lints]
