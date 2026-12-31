@@ -7,7 +7,8 @@ use crate::{Algorithm, AuthError, IssuerConfig};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use jsonwebtoken::{EncodingKey, Header, encode};
 use rsa::{
-    RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, pkcs8::EncodePrivateKey, traits::PublicKeyParts,
+    Generate, PrivateKey, pkcs1::EncodeRsaPrivateKey, pkcs8::EncodePrivateKey,
+    traits::PublicKeyParts,
 };
 use serde_json::{Value, json};
 
@@ -25,14 +26,14 @@ impl TestTokenIssuer {
         issuer: impl Into<String>,
         kid: impl Into<String>,
     ) -> std::result::Result<Self, AuthError> {
-        let key = RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048)
+        let key = PrivateKey::new(&mut rand::rngs::SysRng, 2048)
             .map_err(|error| AuthError::Configuration(error.to_string()))?;
         let der = key
             .to_pkcs1_der()
             .map_err(|error| AuthError::Configuration(error.to_string()))?;
         let kid = kid.into();
         let public = json!({"kty":"RSA", "alg":"RS256", "use":"sig", "kid":kid,
-            "n": URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()), "e": URL_SAFE_NO_PAD.encode(key.e().to_bytes_be())});
+            "n": URL_SAFE_NO_PAD.encode(key.n_bytes()), "e": URL_SAFE_NO_PAD.encode(key.e_bytes())});
         Ok(Self {
             issuer: issuer.into(),
             kid,
@@ -46,7 +47,8 @@ impl TestTokenIssuer {
         issuer: impl Into<String>,
         kid: impl Into<String>,
     ) -> std::result::Result<Self, AuthError> {
-        let key = p256::SecretKey::random(&mut rand::rngs::OsRng);
+        let key = p256::SecretKey::try_generate()
+            .map_err(|error| AuthError::Configuration(error.to_string()))?;
         let der = key
             .to_pkcs8_der()
             .map_err(|error| AuthError::Configuration(error.to_string()))?;

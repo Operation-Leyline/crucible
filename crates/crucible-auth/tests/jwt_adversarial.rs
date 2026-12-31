@@ -14,7 +14,7 @@ async fn algorithms_signature_and_required_claims_fail_closed() {
     let forged = encode(
         &header,
         &claims,
-        &EncodingKey::from_secret(b"public-key-material"),
+        &EncodingKey::from_secret(b"public-key-material").unwrap(),
     )
     .unwrap();
     assert!(auth.verify(&forged).await.is_err());

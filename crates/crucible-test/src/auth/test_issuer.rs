@@ -243,7 +243,7 @@ impl TestIssuer {
         encode(
             &header,
             &claims.to_value(),
-            &EncodingKey::from_secret(secret.as_bytes()),
+            &EncodingKey::from_secret(secret.as_bytes()).expect("nonempty public JWK"),
         )
         .expect("HMAC signs any claims")
     }

@@ -2,13 +2,15 @@
 //! verifies, what they call negative is refused, and keys are deterministic.
 
 use axum::http::{HeaderMap, Request};
-use crucible_auth::{ApiKeyRecord, ApiKeyState, AuthenticateResult, Authenticator};
+use crucible_auth::{
+    ApiKeyRecord, ApiKeyState, AuthError, AuthenticateResult, Authenticator, JwtAuthenticator,
+};
 use crucible_server_runtime_rust::operation::AuthScheme;
 use crucible_test::auth::{
     Algorithm, NegativeCase, StaticTokens, TEST_AUDIENCE, TEST_ISSUER, TestApiKeys, TestIssuer,
     TokenKind, api_key_principal, malformed_bearers, principal,
 };
-use jsonwebtoken::{DecodingKey, Validation, decode, jwk::Jwk};
+use jsonwebtoken::{DecodingKey, Header, Validation, decode, jwk::Jwk};
 use serde_json::Value;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -58,6 +60,45 @@ async fn rs256_and_es256_tokens_verify_with_their_claims() {
             AuthenticateResult::Authenticated(_)
         ));
     }
+}
+
+#[tokio::test]
+async fn publishing_both_key_types_does_not_expand_the_algorithm_allowlist() {
+    let rsa = TestIssuer::rs256(TEST_ISSUER);
+    let ec = TestIssuer::es256(TEST_ISSUER);
+    let keys = serde_json::json!({"keys": [rsa.jwk(), ec.jwk()]});
+    let claims = rsa.claims("alice");
+    let mut config = rsa.issuer_config([TEST_AUDIENCE]);
+    let rsa_only = JwtAuthenticator::with_jwks(config.clone(), keys.clone()).unwrap();
+    assert!(rsa_only.verify(&rsa.mint(&claims)).await.is_ok());
+    let token = ec.mint(&claims);
+    assert!(matches!(
+        rsa_only.verify(&token).await,
+        Err(AuthError::Refused)
+    ));
+
+    config.algorithms.push(Algorithm::ES256);
+    let both = JwtAuthenticator::with_jwks(config, keys).unwrap();
+    assert!(both.verify(&token).await.is_ok());
+}
+
+#[tokio::test]
+async fn an_unknown_header_extension_is_refused_only_when_critical() {
+    let issuer = TestIssuer::es256(TEST_ISSUER);
+    let verifier = issuer.authenticator([TEST_AUDIENCE]).unwrap();
+    let claims = issuer.claims("alice").to_value();
+    let mut header = Header::new(issuer.algorithm());
+    header.kid = Some(issuer.kid().into());
+    header.extras.insert("example", true);
+    let token = issuer.mint_with(header.clone(), &claims);
+    assert_eq!(verifier.verify(&token).await.unwrap().subject, "alice");
+
+    header.crit = Some(vec!["example".into()]);
+    let token = issuer.mint_with(header, &claims);
+    assert!(matches!(
+        authenticate(&verifier, &bearer(&format!("Bearer {token}"))).await,
+        AuthenticateResult::Refused
+    ));
 }
 
 #[tokio::test]

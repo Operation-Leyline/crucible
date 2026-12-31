@@ -4,7 +4,7 @@ description = "Opt-in JWT/OIDC verification and model-driven authenticator chain
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-# jsonwebtoken 11 needs 1.88.
+# jsonwebtoken 12 needs 1.88.
 rust-version = "1.88"
 publish.workspace = true
 repository.workspace = true
@@ -23,11 +23,11 @@ crucible-server-runtime-rust = { version = "=0.10.1", path = "../crucible-server
 async-trait = "0.1"
 axum = "0.8"
 # Pure-Rust crypto backend: no C toolchain, and verification only uses public keys.
-jsonwebtoken = { version = "11.1", default-features = false, features = ["rust_crypto"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json", "stream"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
-# API-key digests; jsonwebtoken's rust_crypto backend already depends on it.
+# API-key digests.
 sha2 = "0.10"
 serde_json.workspace = true
 thiserror.workspace = true
@@ -35,10 +35,10 @@ thiserror.workspace = true
 tracing = "0.1"
 # rt: refresh-ahead re-reads API keys on a background task.
 tokio = { version = "1.53.3", features = ["rt", "sync", "time"] }
-rsa = { version = "0.9", optional = true }
-rand = { version = "0.8", optional = true }
+rsa = { version = "0.10", optional = true }
+rand = { version = "0.10", optional = true }
 base64 = { version = "0.22", optional = true }
-p256 = { version = "0.13", features = ["pkcs8"], optional = true }
+p256 = { version = "0.14", features = ["pkcs8"], optional = true }
 
 [dev-dependencies]
 # test-util: paused time, so deadline tests do not wait in real time.
