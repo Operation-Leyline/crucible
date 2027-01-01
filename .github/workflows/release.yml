@@ -45,6 +45,11 @@ jobs:
   # ci.yml also owns lean Cargo profiles, shared consumer targets and disk measurements.
   qualify:
     needs: preflight
+    # A called workflow can only narrow the caller's token: ci.yml's plan job
+    # reads the Actions API (actions: read) to find its last green main run.
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/ci.yml
   cli-artifacts:
     needs: preflight
