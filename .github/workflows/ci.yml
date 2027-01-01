@@ -106,8 +106,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { shared-key: qualification-tools-jammy, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: qualification-tools-jammy, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - name: Build the generator and HTTP fixture once
         run: |
           cargo build --locked -p crucible-cli
@@ -126,6 +127,9 @@ jobs:
           if-no-files-found: error
           # Kept two days for PR reruns; releases keep it longer.
           retention-days: ${{ github.event_name == 'pull_request' && 2 || 7 }}
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   service-cli:
     needs: [plan, rust, qualification-tools]
     if: always() && !cancelled() && needs.rust.result == 'success' && needs.plan.outputs.service_cli == 'true' && (needs.qualification-tools.result == 'success' || needs.plan.outputs.tools != 'true')
@@ -141,14 +145,18 @@ jobs:
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with: { toolchain: stable, components: clippy }
+      - uses: ./.github/actions/sccache
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.11' }
       - name: Qualify generated CLI and MCP stdio over fixture and Weather HTTP
         run: python tools/test-cli.py
         env:
           CARGO_BUILD_JOBS: '2'
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   cdk:
     needs: [plan, rust, qualification-tools]
     if: always() && !cancelled() && needs.rust.result == 'success' && needs.plan.outputs.cdk == 'true' && (needs.qualification-tools.result == 'success' || needs.plan.outputs.tools != 'true')
@@ -161,8 +169,9 @@ jobs:
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { workspaces: ". -> target/cdk-consumer-rust", save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, workspaces: ". -> target/cdk-consumer-rust", save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: '24' }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -176,6 +185,9 @@ jobs:
       - run: python tools/test-cdk.py --language all --work-dir "$RUNNER_TEMP/cdk-consumer"
         env:
           CARGO_BUILD_JOBS: '2'
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   terraform:
     needs: [plan, rust]
     if: needs.plan.outputs.terraform == 'true'
@@ -189,8 +201,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version: '1.26.x', cache: false }
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
@@ -207,6 +220,9 @@ jobs:
         env:
           CARGO_BUILD_JOBS: '2'
           TERRAFORM: '${{ matrix.engine }}'
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   c-linux:
     needs: [plan, rust, qualification-tools]
     if: always() && !cancelled() && needs.rust.result == 'success' && needs.plan.outputs.c == 'true' && (needs.qualification-tools.result == 'success' || needs.plan.outputs.tools != 'true')
@@ -220,9 +236,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
+        if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
-        with: { shared-key: native-jammy, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: native-jammy, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - run: sudo apt-get update && sudo apt-get install -y gcc cmake libcurl4-openssl-dev libssl-dev
       - run: python3 tools/install-yyjson.py --root target/yyjson --prefix target/yyjson/install
       - run: python3 tools/test-c.py
@@ -230,6 +248,9 @@ jobs:
           C_SANITIZE: '1'
           CARGO_BUILD_JOBS: '2'
           CMAKE_PREFIX_PATH: ${{ github.workspace }}/target/yyjson/install
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   r:
     needs: [plan, rust, qualification-tools]
     if: always() && !cancelled() && needs.rust.result == 'success' && needs.plan.outputs.r == 'true' && (needs.qualification-tools.result == 'success' || needs.plan.outputs.tools != 'true')
@@ -246,9 +267,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
+        if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
-        with: { shared-key: native-jammy, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: native-jammy, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
         with:
           r-version: ${{ matrix.r }}
@@ -258,6 +281,9 @@ jobs:
       - run: python3 tools/test-r.py
         env:
           CARGO_BUILD_JOBS: '2'
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   cpp-linux:
     needs: [plan, rust, qualification-tools]
     if: always() && !cancelled() && needs.rust.result == 'success' && needs.plan.outputs.cpp == 'true' && (needs.qualification-tools.result == 'success' || needs.plan.outputs.tools != 'true')
@@ -271,14 +297,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
+        if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
-        with: { shared-key: native-jammy, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: native-jammy, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - run: sudo apt-get update && sudo apt-get install -y g++ cmake libcurl4-openssl-dev libssl-dev
       - run: python3 tools/test-cpp.py
         env:
           CPP_SANITIZE: '1'
           CARGO_BUILD_JOBS: '2'
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   c-windows:
     needs: [plan, rust]
     if: needs.plan.outputs.c == 'true' && needs.plan.outputs.full == 'true'
@@ -289,8 +320,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: microsoft/vcpkg
@@ -319,6 +351,9 @@ jobs:
         env:
           CARGO_BUILD_JOBS: '2'
           CMAKE_PREFIX_PATH: ${{ github.workspace }}/target/yyjson/install
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   cpp-windows:
     needs: [plan, rust]
     if: needs.plan.outputs.cpp == 'true' && needs.plan.outputs.full == 'true'
@@ -329,8 +364,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: microsoft/vcpkg
@@ -357,6 +393,9 @@ jobs:
       - run: python tools/test-cpp.py
         env:
           CARGO_BUILD_JOBS: '2'
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   ruby:
     needs: [plan, rust, qualification-tools]
     if: always() && !cancelled() && needs.rust.result == 'success' && needs.plan.outputs.ruby == 'true' && (needs.qualification-tools.result == 'success' || needs.plan.outputs.tools != 'true')
@@ -373,12 +412,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
+        if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
-        with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with: { ruby-version: '${{ matrix.ruby }}' }
       - run: python3 tools/test-ruby.py
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   php:
     needs: [plan, rust, qualification-tools]
     if: always() && !cancelled() && needs.rust.result == 'success' && needs.plan.outputs.php == 'true' && (needs.qualification-tools.result == 'success' || needs.plan.outputs.tools != 'true')
@@ -395,9 +439,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
+        if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
-        with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '${{ matrix.php }}'
@@ -405,6 +451,9 @@ jobs:
           tools: composer:v2
           coverage: none
       - run: python3 tools/test-php.py
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   dart:
     needs: [plan, rust, qualification-tools]
     if: always() && !cancelled() && needs.rust.result == 'success' && needs.plan.outputs.dart == 'true' && (needs.qualification-tools.result == 'success' || needs.plan.outputs.tools != 'true')
@@ -421,12 +470,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
+        if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
-        with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
         with: { sdk: '${{ matrix.sdk }}' }
       - run: python3 tools/test-dart.py
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   swift-linux:
     needs: [plan, rust, qualification-tools]
     if: always() && !cancelled() && needs.rust.result == 'success' && needs.plan.outputs.swift == 'true' && (needs.qualification-tools.result == 'success' || needs.plan.outputs.tools != 'true')
@@ -442,10 +496,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
+        if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
-        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - run: python3 tools/test-swift.py
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   swift-apple:
     needs: [plan, rust]
     if: needs.plan.outputs.swift == 'true' && needs.plan.outputs.full == 'true'
@@ -456,8 +515,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - run: swift --version
       - run: python3 tools/test-swift.py
         env:
@@ -465,6 +525,9 @@ jobs:
       - name: Build the generated package for iOS Simulator
         working-directory: ${{ runner.temp }}/crucible-swift/sdk
         run: xcodebuild -scheme Weather -destination 'generic/platform=iOS Simulator' -derivedDataPath '${{ runner.temp }}/swift-ios' CODE_SIGNING_ALLOWED=NO build
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   kotlin:
     needs: [plan, rust, qualification-tools]
     if: always() && !cancelled() && needs.rust.result == 'success' && needs.plan.outputs.kotlin == 'true' && (needs.qualification-tools.result == 'success' || needs.plan.outputs.tools != 'true')
@@ -478,12 +541,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
+        if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
-        with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: '17' }
       - run: python tools/test-kotlin.py
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   kotlin-multiplatform:
     needs: [plan, rust, qualification-tools]
     if: always() && !cancelled() && needs.rust.result == 'success' && needs.plan.outputs.kotlin == 'true' && (needs.qualification-tools.result == 'success' || needs.plan.outputs.tools != 'true')
@@ -501,9 +569,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
+        if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
-        with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.12' }
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -543,6 +613,9 @@ jobs:
             ~/.konan
             !~/.konan/dependencies/cache
           key: konan-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/crucible-codegen-kotlin/runtime/build.gradle.kts', 'crates/crucible-codegen-kotlin/tests/multiplatform/build.gradle.kts') }}
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   kotlin-android:
     needs: [plan, rust, qualification-tools]
     if: always() && !cancelled() && needs.rust.result == 'success' && needs.plan.outputs.kotlin == 'true' && (needs.qualification-tools.result == 'success' || needs.plan.outputs.tools != 'true') && needs.plan.outputs.full == 'true'
@@ -557,9 +630,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
+        if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
-        with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
@@ -581,6 +656,9 @@ jobs:
           disk-size: 6G
           disable-animations: true
           script: python tools/test-kotlin-android.py
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   csharp:
     needs: [plan, rust, qualification-tools]
     if: always() && !cancelled() && needs.rust.result == 'success' && needs.plan.outputs.csharp == 'true' && (needs.qualification-tools.result == 'success' || needs.plan.outputs.tools != 'true')
@@ -594,12 +672,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
+        if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
-        with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with: { dotnet-version: '8.0.x' }
       - run: python tools/test-csharp.py
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   java:
     needs: [plan, rust, qualification-tools]
     if: always() && !cancelled() && needs.rust.result == 'success' && needs.plan.outputs.java == 'true' && (needs.qualification-tools.result == 'success' || needs.plan.outputs.tools != 'true')
@@ -613,9 +696,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
+        if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
-        with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: '17' }
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -624,6 +709,9 @@ jobs:
           key: maven-qualification-${{ runner.os }}-${{ hashFiles('crates/crucible-codegen-java/src/**', 'tools/test-java.py') }}
           restore-keys: maven-qualification-${{ runner.os }}-
       - run: python tools/test-java.py
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   go:
     needs: [plan, rust, qualification-tools]
     if: always() && !cancelled() && needs.rust.result == 'success' && needs.plan.outputs.go == 'true' && (needs.qualification-tools.result == 'success' || needs.plan.outputs.tools != 'true')
@@ -637,12 +725,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
+        if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
-        with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version: '1.24.x', cache: false }
       - run: python tools/test-go.py
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   python:
     needs: [plan, rust, qualification-tools]
     if: always() && !cancelled() && needs.rust.result == 'success' && needs.plan.outputs.python == 'true' && (needs.qualification-tools.result == 'success' || needs.plan.outputs.tools != 'true')
@@ -656,13 +749,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
+        if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
-        with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.11' }
       - run: python -m pip install 'httpx>=0.28,<1' mypy build twine
       - run: python tools/test-python.py
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
   rust:
     needs: plan
     if: needs.plan.outputs.rust == 'true'
@@ -682,8 +780,9 @@ jobs:
           df -h /
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with: { toolchain: stable, components: "rustfmt, clippy", targets: "wasm32-unknown-unknown" }
+      - uses: ./.github/actions/sccache
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --all-features --locked -- -D warnings
       - name: Disk after clippy
@@ -723,6 +822,9 @@ jobs:
           du -sh target 2>/dev/null || true
           du -sh target/consumer-tests 2>/dev/null || true
           du -sh e2e/target 2>/dev/null || true
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
 
   # Keep the published compiler requirement honest on the complete library surface.
   msrv:
@@ -735,11 +837,16 @@ jobs:
         with: { persist-credentials: false }
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with: { toolchain: '1.88.0' }
+      - uses: ./.github/actions/sccache
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          cache-targets: false
           key: msrv-1.88.0
           save-if: "${{ github.ref == 'refs/heads/main' }}"
       - run: cargo check --workspace --all-features --all-targets --locked
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
 
   # The generated TypeScript client, compiled and run against a fake fetch.
   typescript:
@@ -755,12 +862,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
+        if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os != 'Linux' || needs.plan.outputs.tools != 'true'
-        with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - run: bash tools/test-ts.sh
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
 
   # Native browser Fetch/CORS and stream ownership; no substituted fetch transport.
   browser-streaming:
@@ -775,8 +887,9 @@ jobs:
         if: runner.os == 'Linux' && needs.plan.outputs.tools == 'true'
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: native, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -792,6 +905,9 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
           retention-days: 7
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
 
   # The static API reference renderer, run under Node's built-in test runner
   # against the generator's describe.json goldens.
@@ -819,13 +935,17 @@ jobs:
         with: { persist-credentials: false }
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { workspaces: ". -> target\ne2e -> target", save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, workspaces: ". -> target\ne2e -> target", save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - run: cargo fmt --all --check --manifest-path e2e/Cargo.toml
       - run: cargo clippy --manifest-path e2e/Cargo.toml --all-targets --locked -- -D warnings
       - run: bash tools/test-e2e.sh
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
 
   # The stable surface, built the way downstream services build it: the
   # `crucible new` starter, e2e/weather-*, and a Leyline-shaped fixture
@@ -844,12 +964,16 @@ jobs:
         with: { persist-credentials: false }
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with: { toolchain: stable }
+      - uses: ./.github/actions/sccache
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { shared-key: consumers, workspaces: ". -> target\ne2e -> target", save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, shared-key: consumers, workspaces: ". -> target\ne2e -> target", save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - run: python3 tools/test-consumers.py
         env:
           CARGO_BUILD_JOBS: '2'
           CARGO_INCREMENTAL: '0'
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
 
   # The language server for editors, per platform, built on release (full)
   # runs only. The release attaches these; the crucible-intellij plugin
@@ -901,13 +1025,17 @@ jobs:
         with: { persist-credentials: false }
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with: { toolchain: stable, components: rustfmt }
+      - uses: ./.github/actions/sccache
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
+        with: { cache-targets: false, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: '3.11' }
       - run: python tools/test-onboarding.py
         env:
           CARGO_BUILD_JOBS: '2'
+      - name: sccache statistics
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: sccache --show-stats
 
   # A stable aggregate reports failures while allowing intentionally omitted jobs.
   ci:
