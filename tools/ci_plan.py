@@ -243,6 +243,10 @@ def pull_request_paths(event, diff):
         return None
 
 
+PUSH_EVERYTHING_PREFIXES = (".github/workflows/", ".github/actions/")
+PUSH_EVERYTHING_FILES = frozenset({"tools/ci_plan.py"})
+
+
 def push_paths(event, base, diff):
     """Paths changed since the last green main run, or None when unknown.
 
@@ -267,7 +271,13 @@ def select_groups(event_name, event, diff, base=None):
         # Pull requests run no CI, so main qualifies what changed since the
         # last green main run, and every language when that is unknown.
         paths = push_paths(event, base, diff)
-        return set(GROUPS) if paths is None else affected_groups(paths)
+        # A workflow, action or planner edit can change any job, and a green
+        # push becomes the next base, so a job it skipped would run nowhere
+        # until the weekly or release run. Pushes that touch them run everything.
+        if paths is None or any(path.startswith(PUSH_EVERYTHING_PREFIXES) or path in PUSH_EVERYTHING_FILES
+                                for path in paths):
+            return set(GROUPS)
+        return affected_groups(paths)
     if event_name != "pull_request":
         return set(GROUPS)
     paths = pull_request_paths(event, diff)
