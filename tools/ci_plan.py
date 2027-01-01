@@ -109,8 +109,8 @@ ONBOARDING_HOST_PATHS = (
     "crates/crucible-cli/src/starter",
 )
 ALL_HOSTS = ["ubuntu-latest", "windows-latest", "macos-latest"]
-# Runs that never reach the extra platforms: a merged commit was qualified as a
-# PR, and the weekly run is every language on Linux, where breaks show first.
+# Runs that never reach the extra platforms: pushes to main and the weekly run
+# qualify every language on Linux, where breaks show first.
 LINUX_ONLY_EVENTS = frozenset({"push", "schedule"})
 
 # Jobs whose selection builds the generator and HTTP fixture once per run
@@ -247,9 +247,9 @@ def select_groups(event_name, event, diff):
     if event_name in {"schedule", "workflow_dispatch"}:
         return set(GROUPS)
     if event_name == "push":
-        # PRs already qualified the change; the merged commit re-proves the
-        # Rust and HTTP gates and refreshes main's dependency caches.
-        return {"rust", "e2e"}
+        # Pull requests run no CI, so main qualifies every language on Linux.
+        # A run can also cover several merges, so no diff could choose less.
+        return set(GROUPS)
     if event_name != "pull_request":
         return set(GROUPS)
     paths = pull_request_paths(event, diff)

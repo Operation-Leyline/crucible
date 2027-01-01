@@ -42,7 +42,8 @@ compiling rather than editing it to pass, unless the policy allows the break.
 the current API, never a deprecated shim.
 
 Changes land by pull request (branch `claude/<slug>`, `gh pr create`); never push to main.
-Require green CI and one completed AI review before merging. Fix or explicitly
+Require one completed AI review before merging; CI runs on main after the merge,
+and a red main is fixed or reverted straight away. Fix or explicitly
 dismiss every finding with evidence. Any AI reviewer is sufficient; no named
 provider or second AI review is required.
 
