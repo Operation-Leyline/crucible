@@ -1,14 +1,10 @@
 name: CI
 
 on:
-  pull_request:
-    # Drafts run nothing; marking a PR ready for review qualifies it.
-    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
-  # Weekly, every language on Linux: PRs build only the languages their paths
-  # touch, so a generator or runtime break elsewhere would otherwise wait for
-  # the next release. macOS, Windows and Android stay release-only (minutes).
+  # Weekly, every language on Linux, as on every push to main. macOS, Windows
+  # and Android stay release-only (minutes).
   schedule:
     - cron: '17 5 * * 1'
   # Qualify a repair branch on every platform without starting a release.
@@ -17,8 +13,8 @@ on:
   workflow_call:
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -34,9 +30,8 @@ env:
 # LINUX_RUNNER / LINUX_RUNNER_2204 (and LINUX_RUNNER_2404 in sdk-release.yml)
 # name another runner label, e.g. ubicloud-standard-2. Unset them to switch back.
 jobs:
-  # PRs qualify affected Linux consumers; manual releases use the full matrix.
+  # Pushes to main qualify every Linux consumer; manual releases use the full matrix.
   plan:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
@@ -886,7 +881,7 @@ jobs:
 
   # A stable aggregate reports failures while allowing intentionally omitted jobs.
   ci:
-    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: always()
     needs: [plan, qualification-tools, service-cli, cdk, terraform, c-linux, r, cpp-linux, c-windows, cpp-windows, ruby, php, dart, swift-linux, swift-apple, kotlin, kotlin-multiplatform, kotlin-android, csharp, java, go, python, rust, msrv, typescript, browser-streaming, docs-site, e2e, consumers, onboarding, lsp-binaries]
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5

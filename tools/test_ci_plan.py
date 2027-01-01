@@ -220,9 +220,8 @@ class PlanTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertNotIn("consumers", affected_groups([path]))
-        for event in ("workflow_call", "workflow_dispatch", "schedule"):
+        for event in ("push", "workflow_call", "workflow_dispatch", "schedule"):
             self.assertIn("consumers", select_groups(event, {}, Mock()))
-        self.assertNotIn("consumers", select_groups("push", {}, Mock()))
         # A fixture-only edit needs the fixture, not every HTTP gate.
         self.assertEqual(affected_groups(["tests/consumers/leyline/Cargo.toml"]), {"rust", "consumers"})
 
@@ -321,7 +320,7 @@ class PlanTests(unittest.TestCase):
         diff = Mock(return_value=["crates/crucible-codegen-java/src/lib.rs"])
         self.assertEqual(select_groups("pull_request", EVENT, diff), {"rust", "java"})
         diff.assert_called_once_with("a" * 40, "b" * 40)
-        for name, expected in (("push", {"rust", "e2e"}), ("workflow_call", GROUPS),
+        for name, expected in (("push", GROUPS), ("workflow_call", GROUPS),
                                ("workflow_dispatch", GROUPS), ("unknown", GROUPS)):
             self.assertEqual(select_groups(name, {}, diff), expected)
         for event in ({}, None, {"pull_request": {"base": {"sha": "--bad"}, "head": {"sha": "b" * 40}}}):
@@ -497,11 +496,12 @@ class PlanTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         jobs = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|\Z)",
                               workflow.split("jobs:\n", 1)[1], re.MULTILINE | re.DOTALL))
-        self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", workflow)
-        for name in ("plan", "ci"):
-            self.assertIn("!github.event.pull_request.draft", jobs[name])
-        # Drafts skip plan, so every matrix built from its outputs needs a
-        # literal fallback; fromJSON('') fails the whole run.
+        # CI runs after merge: main runs queue and are never cancelled.
+        on = workflow.split("\non:\n", 1)[1].split("\nconcurrency:", 1)[0]
+        self.assertNotRegex(on, r"(?m)^  pull_request")
+        self.assertIn("cancel-in-progress: false", workflow)
+        # A skipped plan leaves empty outputs, so every matrix built from them
+        # needs a literal fallback; fromJSON('') fails the whole run.
         for name, body in jobs.items():
             for expression in re.findall(r"fromJSON\((.*)\) \}\}", body):
                 with self.subTest(job=name):
