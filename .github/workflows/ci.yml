@@ -129,6 +129,8 @@ jobs:
           retention-days: ${{ github.event_name == 'pull_request' && 2 || 7 }}
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   service-cli:
     needs: [plan, rust, qualification-tools]
@@ -156,6 +158,8 @@ jobs:
           CARGO_BUILD_JOBS: '2'
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   cdk:
     needs: [plan, rust, qualification-tools]
@@ -187,6 +191,8 @@ jobs:
           CARGO_BUILD_JOBS: '2'
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   terraform:
     needs: [plan, rust]
@@ -222,6 +228,8 @@ jobs:
           TERRAFORM: '${{ matrix.engine }}'
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   c-linux:
     needs: [plan, rust, qualification-tools]
@@ -250,6 +258,8 @@ jobs:
           CMAKE_PREFIX_PATH: ${{ github.workspace }}/target/yyjson/install
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   r:
     needs: [plan, rust, qualification-tools]
@@ -283,6 +293,8 @@ jobs:
           CARGO_BUILD_JOBS: '2'
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   cpp-linux:
     needs: [plan, rust, qualification-tools]
@@ -309,6 +321,8 @@ jobs:
           CARGO_BUILD_JOBS: '2'
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   c-windows:
     needs: [plan, rust]
@@ -353,6 +367,8 @@ jobs:
           CMAKE_PREFIX_PATH: ${{ github.workspace }}/target/yyjson/install
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   cpp-windows:
     needs: [plan, rust]
@@ -395,6 +411,8 @@ jobs:
           CARGO_BUILD_JOBS: '2'
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   ruby:
     needs: [plan, rust, qualification-tools]
@@ -422,6 +440,8 @@ jobs:
       - run: python3 tools/test-ruby.py
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   php:
     needs: [plan, rust, qualification-tools]
@@ -453,6 +473,8 @@ jobs:
       - run: python3 tools/test-php.py
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   dart:
     needs: [plan, rust, qualification-tools]
@@ -480,6 +502,8 @@ jobs:
       - run: python3 tools/test-dart.py
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   swift-linux:
     needs: [plan, rust, qualification-tools]
@@ -504,6 +528,8 @@ jobs:
       - run: python3 tools/test-swift.py
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   swift-apple:
     needs: [plan, rust]
@@ -527,6 +553,8 @@ jobs:
         run: xcodebuild -scheme Weather -destination 'generic/platform=iOS Simulator' -derivedDataPath '${{ runner.temp }}/swift-ios' CODE_SIGNING_ALLOWED=NO build
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   kotlin:
     needs: [plan, rust, qualification-tools]
@@ -551,6 +579,8 @@ jobs:
       - run: python tools/test-kotlin.py
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   kotlin-multiplatform:
     needs: [plan, rust, qualification-tools]
@@ -615,6 +645,8 @@ jobs:
           key: konan-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/crucible-codegen-kotlin/runtime/build.gradle.kts', 'crates/crucible-codegen-kotlin/tests/multiplatform/build.gradle.kts') }}
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   kotlin-android:
     needs: [plan, rust, qualification-tools]
@@ -658,6 +690,8 @@ jobs:
           script: python tools/test-kotlin-android.py
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   csharp:
     needs: [plan, rust, qualification-tools]
@@ -682,6 +716,8 @@ jobs:
       - run: python tools/test-csharp.py
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   java:
     needs: [plan, rust, qualification-tools]
@@ -711,6 +747,8 @@ jobs:
       - run: python tools/test-java.py
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   go:
     needs: [plan, rust, qualification-tools]
@@ -735,6 +773,8 @@ jobs:
       - run: python tools/test-go.py
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   python:
     needs: [plan, rust, qualification-tools]
@@ -760,6 +800,8 @@ jobs:
       - run: python tools/test-python.py
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
   rust:
     needs: plan
@@ -824,6 +866,8 @@ jobs:
           du -sh e2e/target 2>/dev/null || true
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
 
   # Keep the published compiler requirement honest on the complete library surface.
@@ -846,6 +890,8 @@ jobs:
       - run: cargo check --workspace --all-features --all-targets --locked
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
 
   # The generated TypeScript client, compiled and run against a fake fetch.
@@ -872,6 +918,8 @@ jobs:
       - run: bash tools/test-ts.sh
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
 
   # Native browser Fetch/CORS and stream ownership; no substituted fetch transport.
@@ -907,6 +955,8 @@ jobs:
           retention-days: 7
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
 
   # The static API reference renderer, run under Node's built-in test runner
@@ -945,6 +995,8 @@ jobs:
       - run: bash tools/test-e2e.sh
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
 
   # The stable surface, built the way downstream services build it: the
@@ -973,6 +1025,8 @@ jobs:
           CARGO_INCREMENTAL: '0'
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
 
   # The language server for editors, per platform, built on release (full)
@@ -1035,6 +1089,8 @@ jobs:
           CARGO_BUILD_JOBS: '2'
       - name: sccache statistics
         if: always() && env.RUSTC_WRAPPER == 'sccache'
+        # Statistics only: a cache service outage must not fail a green job.
+        continue-on-error: true
         run: sccache --show-stats
 
   # A stable aggregate reports failures while allowing intentionally omitted jobs.
