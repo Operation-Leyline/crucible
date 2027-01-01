@@ -353,6 +353,20 @@ class PlanTests(unittest.TestCase):
         self.assertIn("CI_PLAN_BASE: ${{ steps.base.outputs.sha }}", plan)
         self.assertIn("actions: read", plan)
 
+    def test_push_runs_everything_when_workflows_actions_or_the_planner_change(self):
+        base, push = "c" * 40, {"after": "d" * 40}
+        for path in (".github/workflows/ci.yml", ".github/workflows/release.yml",
+                     ".github/actions/sccache/action.yml", ".github/actions/qualification-tools/action.yml",
+                     "tools/ci_plan.py"):
+            with self.subTest(path=path):
+                diff = Mock(return_value=["README.md", path])
+                self.assertEqual(select_groups("push", push, diff, base), GROUPS)
+        # Pull requests keep the narrower mapping; unrelated paths stay narrow on push.
+        self.assertNotEqual(select_groups("pull_request", EVENT, Mock(return_value=[".github/workflows/ci.yml"])), GROUPS)
+        for paths in (["tools/test_ci_plan.py"], ["crates/crucible-codegen-java/src/lib.rs", "docs/releases.md"]):
+            self.assertEqual(select_groups("push", push, Mock(return_value=paths), base), affected_groups(paths))
+            self.assertNotEqual(affected_groups(paths), GROUPS)
+
     def test_onboarding_qualifies_every_host_only_when_provisioning_changes(self):
         def hosts(*paths):
             return onboarding_hosts("pull_request", EVENT, Mock(return_value=list(paths)))
