@@ -89,7 +89,8 @@ policy above and has a Migration entry; otherwise fix the change.
 The manual release runs every language, supported runtime version, Windows,
 Apple/native targets, and the Android emulator. A weekly scheduled run
 (Mondays, 05:17 UTC) builds and tests every language on Linux, so a break in a
-language no PR selected is normally caught by the next weekly run rather
+language no push run selected (pushes run what changed since the last green
+run on main) is normally caught by the next weekly run rather
 than at release (GitHub may delay or skip a scheduled run under load).
 Windows, Apple and Android failures are still found only by the manual run and
 can block a release after PRs have merged.

@@ -328,6 +328,31 @@ class PlanTests(unittest.TestCase):
         for error in (OSError("missing git"), subprocess.CalledProcessError(1, "git")):
             self.assertEqual(select_groups("pull_request", EVENT, Mock(side_effect=error)), GROUPS)
 
+    def test_push_selects_what_changed_since_the_last_green_run(self):
+        base, head = "c" * 40, "d" * 40
+        push = {"after": head}
+        diff = Mock(return_value=["crates/crucible-codegen-java/src/lib.rs", "README.md"])
+        self.assertEqual(select_groups("push", push, diff, base), {"rust", "java"})
+        diff.assert_called_once_with(base, head)
+        self.assertEqual(select_groups("push", push, Mock(return_value=[]), base), {"rust"})
+        # No usable base (first run, re-run, lookup failure) or a bad event selects everything.
+        for event, sha in ((push, None), (push, ""), (push, "--bad"), ({}, base),
+                           ({"after": "--bad"}, base), (None, base)):
+            with self.subTest(event=event, base=sha):
+                self.assertEqual(select_groups("push", event, diff, sha), GROUPS)
+        for error in (OSError("missing git"), subprocess.CalledProcessError(1, "git")):
+            self.assertEqual(select_groups("push", push, Mock(side_effect=error), base), GROUPS)
+        # Only pushes use the base: manual, weekly and release runs stay complete.
+        for name in ("workflow_dispatch", "workflow_call", "schedule"):
+            self.assertEqual(select_groups(name, push, diff, base), GROUPS)
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        plan = workflow.split("\n  plan:\n", 1)[1].split("\n  qualification-tools:\n", 1)[0]
+        self.assertIn("if: github.event_name == 'push' && github.run_attempt == '1'", plan)
+        self.assertIn("event=push&status=success&per_page=1", plan)
+        self.assertIn("git merge-base --is-ancestor", plan)
+        self.assertIn("CI_PLAN_BASE: ${{ steps.base.outputs.sha }}", plan)
+        self.assertIn("actions: read", plan)
+
     def test_onboarding_qualifies_every_host_only_when_provisioning_changes(self):
         def hosts(*paths):
             return onboarding_hosts("pull_request", EVENT, Mock(return_value=list(paths)))

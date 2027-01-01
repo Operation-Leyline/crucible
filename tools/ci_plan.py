@@ -243,13 +243,31 @@ def pull_request_paths(event, diff):
         return None
 
 
-def select_groups(event_name, event, diff):
+def push_paths(event, base, diff):
+    """Paths changed since the last green main run, or None when unknown.
+
+    A run on main can cover several merges (the concurrency queue keeps one
+    pending run), so the base is the commit of the last successful push run
+    of this workflow, found by ci.yml, never the previous push.
+    """
+    try:
+        head = event["after"]
+        if not all(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)
+                   for sha in (base, head)):
+            return None
+        return diff(base, head)
+    except (KeyError, TypeError, OSError, subprocess.CalledProcessError):
+        return None
+
+
+def select_groups(event_name, event, diff, base=None):
     if event_name in {"schedule", "workflow_dispatch"}:
         return set(GROUPS)
     if event_name == "push":
-        # Pull requests run no CI, so main qualifies every language on Linux.
-        # A run can also cover several merges, so no diff could choose less.
-        return set(GROUPS)
+        # Pull requests run no CI, so main qualifies what changed since the
+        # last green main run, and every language when that is unknown.
+        paths = push_paths(event, base, diff)
+        return set(GROUPS) if paths is None else affected_groups(paths)
     if event_name != "pull_request":
         return set(GROUPS)
     paths = pull_request_paths(event, diff)
@@ -282,7 +300,9 @@ def main():
         event = {}
     event_name = os.environ.get("GITHUB_EVENT_NAME", "")
     diff = functools.cache(changed_paths)
-    groups = select_groups(event_name, event, diff)
+    # Set by ci.yml only for the first attempt of a push run with a usable base.
+    base = os.environ.get("CI_PLAN_BASE") or None
+    groups = select_groups(event_name, event, diff, base)
     hosts = onboarding_hosts(event_name, event, diff)
     outputs = "".join(f"{group}={str(group in groups).lower()}\n" for group in sorted(GROUPS))
     # Build the generator and HTTP fixture once when any job reuses them.
